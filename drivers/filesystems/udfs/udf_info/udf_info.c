@@ -123,39 +123,50 @@ UDFDecompressUnicode(
     uint32 unicodeIndex = 0;
     uint32 byteIndex = 1;
     PWCHAR buff;
-    uint8* _CS0 = CS0+1;
+    uint8* _CS0 = CS0 + 1;
 
-    if (!Length) goto return_empty_str;
+    if (!Length) {
+        goto return_empty_str;
+    }
+
     // First check for valid compID.
-    switch(compID) {
+    switch (compID) {
     case UDF_COMP_ID_8: {
+        buff = (PWCHAR)MyAllocatePoolTag__(UDF_FILENAME_MT,
+                                          Length * sizeof(WCHAR),
+                                          MEM_FNAME_TAG);
+        if (!buff) {
+            goto return_empty_str;
+        }
 
-        buff = (PWCHAR)MyAllocatePoolTag__(UDF_FILENAME_MT, (Length)*sizeof(WCHAR), MEM_FNAME_TAG);
-        if (!buff) goto return_empty_str;
         UName->Buffer = buff;
 
         // Loop through all the bytes.
         while (byteIndex < Length) {
-            (*buff) = (*_CS0);
+            *buff = *_CS0;
             _CS0++;
             byteIndex++;
             buff++;
         }
-        unicodeIndex = byteIndex-1;
+        unicodeIndex = byteIndex - 1;
         break;
     }
     case UDF_COMP_ID_16: {
+        buff = (PWCHAR)MyAllocatePoolTag__(UDF_FILENAME_MT,
+                                          (Length - 1) + sizeof(WCHAR),
+                                          MEM_FNAME16_TAG);
+        if (!buff) {
+            goto return_empty_str;
+        }
 
-        buff = (PWCHAR)MyAllocatePoolTag__(UDF_FILENAME_MT, (Length-1)+sizeof(WCHAR), MEM_FNAME16_TAG);
-        if (!buff) goto return_empty_str;
         UName->Buffer = buff;
 
         // Loop through all the bytes.
         while (byteIndex < Length) {
             // Move the first byte to the high bits of the unicode char.
-            *buff = ((*_CS0) << 8) | (*(_CS0+1));
-            _CS0+=2;
-            byteIndex+=2;
+            *buff = (*_CS0 << 8) | *(_CS0 + 1);
+            _CS0 += 2;
+            byteIndex += 2;
             unicodeIndex++;
             buff++;
             ASSERT(byteIndex <= Length);
@@ -170,7 +181,9 @@ return_empty_str:
         return;
     }
     }
-    UName->MaximumLength = (UName->Length = (((uint16)unicodeIndex)*sizeof(WCHAR))) + sizeof(WCHAR);
+
+    UName->MaximumLength =
+        (UName->Length = ((uint16)unicodeIndex * sizeof(WCHAR))) + sizeof(WCHAR);
     UName->Buffer[unicodeIndex] = 0;
     if (valueCRC) {
         *valueCRC = UDFCrc(CS0 + 1, Length - 1, 0);
@@ -337,15 +350,23 @@ UDFBuildFileEntry(
 
     ASSERT(PartNum < Vcb->PartitionMaps);
     ASSERT(!ExtAttrSz);
+
     // calculate the length required
     l = (Extended ? sizeof(EXTENDED_FILE_ENTRY) : sizeof(FILE_ENTRY)) + ExtAttrSz;
-    if (l > Vcb->SectorSize) return STATUS_INVALID_PARAMETER;
+    if (l > Vcb->SectorSize) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
     // allocate block for FE
-    if (!NT_SUCCESS(status = UDFAllocateFESpace(IrpContext, Vcb, DirInfo, PartNum, &_FEExtInfo, l) ))
+    if (!NT_SUCCESS(status = UDFAllocateFESpace(IrpContext, Vcb, DirInfo,
+                                                PartNum, &_FEExtInfo, l))) {
         return status;
+    }
+
     // Allocate buffer for full sector to avoid stale in-ICB data
     // when FE block is reused after FreeFESpace
     uint32 feAllocLen = max(l, Vcb->SectorSize);
+
     // remember FE location for future hard link creation
 #ifdef UDF_DBG
     // Must acquire DlocResource before calling UDFFindDloc to prevent race conditions
@@ -353,13 +374,16 @@ UDFBuildFileEntry(
     ASSERT(UDFFindDloc(Vcb, _FEExtInfo.Mapping[0].extLocation) == (-1));
     UDFReleaseResource(&Vcb->DlocResource);
 #endif
-    if (!NT_SUCCESS(status = UDFStoreDloc(Vcb, FileInfo, _FEExtInfo.Mapping[0].extLocation))) {
+    if (!NT_SUCCESS(status = UDFStoreDloc(
+            Vcb, FileInfo, _FEExtInfo.Mapping[0].extLocation))) {
         ASSERT(status != STATUS_SHARING_PAUSED);
         UDFFreeFESpace(Vcb, DirInfo, &_FEExtInfo); // free
         MyFreePool__(_FEExtInfo.Mapping);
         return status;
     }
-    FileEntry = (PFILE_ENTRY)MyAllocatePoolTag__(NonPagedPool, feAllocLen, MEM_FE_TAG);
+
+    FileEntry = (PFILE_ENTRY)MyAllocatePoolTag__(
+        NonPagedPool, feAllocLen, MEM_FE_TAG);
     if (!FileEntry) {
         UDFRemoveDloc(Vcb, FileInfo->Dloc);
         FileInfo->Dloc = NULL;
@@ -367,9 +391,11 @@ UDFBuildFileEntry(
         MyFreePool__(_FEExtInfo.Mapping);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+
     FileInfo->Dloc->FELoc = _FEExtInfo;
 
     RtlZeroMemory((int8*)FileEntry, feAllocLen);
+
     // set up in-memory FE structure
     FileEntry->icbTag.flags = AllocMode;
     FileEntry->icbTag.fileType = UDF_FILE_TYPE_REGULAR;
@@ -378,7 +404,8 @@ UDFBuildFileEntry(
     FileEntry->icbTag.strategyType = 4;
 //    FileEntry->icbTag.strategyParameter = 0;
     FileEntry->descTag.tagIdent = Extended ? TID_EXTENDED_FILE_ENTRY : TID_FILE_ENTRY;
-    FileEntry->descTag.tagLocation = UDFPhysLbaToPart(Vcb, PartNum, _FEExtInfo.Mapping[0].extLocation);
+    FileEntry->descTag.tagLocation =
+        UDFPhysLbaToPart(Vcb, PartNum, _FEExtInfo.Mapping[0].extLocation);
     FileEntry->uid = -1;
     FileEntry->gid = -1;
 

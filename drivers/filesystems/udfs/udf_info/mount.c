@@ -66,6 +66,7 @@ UDFPrepareXSpaceBitmap(
     int8* _XSBM;
     uint16 Ident;
 
+    /* No bitmap descriptor is present in this partition header. */
     if (!(XSpaceBitmap->extLength)) {
         *XSl = 0;
         *XSBM = NULL;
@@ -84,13 +85,15 @@ UDFPrepareXSpaceBitmap(
     BS = Vcb->SectorSize;
     LBS = Vcb->SectorSize;
 
-    *XSl = sizeof(SPACE_BITMAP_DESC) + ((plen+7)>>3);
-    _XSBM = (int8*)DbgAllocatePool(NonPagedPool, (*XSl + BS - 1) & ~(BS-1) );
+    *XSl = sizeof(SPACE_BITMAP_DESC) + ((plen + 7) >> 3);
+    _XSBM = (int8*)DbgAllocatePool(
+        NonPagedPool, (*XSl + BS - 1) & ~(BS - 1));
     *XSBM = _XSBM;
     if (!_XSBM) {
         *XSl = 0;
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+
     TmpExt.extLength = 0;
     TmpExt.extLocation = 0;
     locAddr.logicalBlockNum = 0;
@@ -99,7 +102,8 @@ UDFPrepareXSpaceBitmap(
     case EXTENT_RECORDED_ALLOCATED: {
         locAddr.logicalBlockNum = XSpaceBitmap->extPosition;
         *XSl = min(XSpaceBitmap->extLength, *XSl);
-        UDFPrint(("XSpaceBitmap->extLength=%x, *XSl=%x\n", XSpaceBitmap->extLength, *XSl));
+        UDFPrint(("XSpaceBitmap->extLength=%x, *XSl=%x\n",
+                  XSpaceBitmap->extLength, *XSl));
         // TmpExt.extLength = XSpaceBitmap->extLength = *XSl;
         TmpExt.extLength = XSpaceBitmap->extLength;
         TmpExt.extLocation = UDFPartLbaToPhys(Vcb, &locAddr);
@@ -113,27 +117,36 @@ UDFPrepareXSpaceBitmap(
     }
     case EXTENT_NEXT_EXTENT_ALLOCDESC:
     case EXTENT_NOT_RECORDED_NOT_ALLOCATED: {
+
         // allocate space for bitmap
-        if (!NT_SUCCESS(status = UDFAllocFreeExtent(IrpContext, Vcb, *XSl,
-               UDFPartStart(Vcb, RefPartNum), UDFPartEnd(Vcb, RefPartNum), XSBMExtInfo, EXTENT_FLAG_ALLOC_SEQUENTIAL) )) {
+        if (!NT_SUCCESS(status = UDFAllocFreeExtent(
+                IrpContext, Vcb, *XSl,
+                UDFPartStart(Vcb, RefPartNum),
+                UDFPartEnd(Vcb, RefPartNum),
+                XSBMExtInfo, EXTENT_FLAG_ALLOC_SEQUENTIAL))) {
             DbgFreePool(_XSBM);
             *XSBM = NULL;
             *XSl = 0;
             return status;
         }
+
         if (XSBMExtInfo->Mapping[1].extLength) {
             UDFPrint(("Can't allocate space for Freed Space bitmap\n"));
             *XSl = 0;
         } else {
             *XSl = (uint32)(XSBMExtInfo->Length);
-            XSpaceBitmap->extPosition = UDFPhysLbaToPart(Vcb, RefPartNum, XSBMExtInfo->Mapping[0].extLocation);
+            XSpaceBitmap->extPosition =
+                UDFPhysLbaToPart(Vcb, RefPartNum,
+                                 XSBMExtInfo->Mapping[0].extLocation);
         }
         break;
     }
     case EXTENT_NOT_RECORDED_ALLOCATED: {
+
         // record Alloc-Not-Rec
         locAddr.logicalBlockNum = XSpaceBitmap->extPosition;
-        *XSl = min((XSpaceBitmap->extLength & UDF_EXTENT_LENGTH_MASK), *XSl);
+        *XSl = min((XSpaceBitmap->extLength & UDF_EXTENT_LENGTH_MASK),
+                   *XSl);
         TmpExt.extLength = XSpaceBitmap->extLength = *XSl;
         TmpExt.extLocation = UDFPartLbaToPhys(Vcb, &locAddr);
         if (TmpExt.extLocation == LBA_OUT_OF_EXTENT) {
@@ -153,19 +166,24 @@ UDFPrepareXSpaceBitmap(
 
     switch (XSpaceBitmap->extLength >> 30) {
     case EXTENT_RECORDED_ALLOCATED: {
+
         // read descriptor & bitmap
-        if ((!NT_SUCCESS(status = UDFReadTagged(IrpContext, Vcb, *XSBM, (j = TmpExt.extLocation),
-                             locAddr.logicalBlockNum, &Ident))) ||
-           (Ident != TID_SPACE_BITMAP_DESC) ||
-           (!NT_SUCCESS(status = UDFReadExtent(IrpContext, Vcb, XSBMExtInfo, 0, *XSl, FALSE, *XSBM))) ) {
+        if ((!NT_SUCCESS(status = UDFReadTagged(
+                 IrpContext, Vcb, *XSBM, (j = TmpExt.extLocation),
+                 locAddr.logicalBlockNum, &Ident))) ||
+            (Ident != TID_SPACE_BITMAP_DESC) ||
+            (!NT_SUCCESS(status = UDFReadExtent(
+                 IrpContext, Vcb, XSBMExtInfo, 0, *XSl, FALSE, *XSBM)))) {
             if (NT_SUCCESS(status)) {
                 BrutePoint();
                 status = STATUS_FILE_CORRUPT_ERROR;
             }
+
             if (XSBMExtInfo->Mapping) {
                 MyFreePool__(XSBMExtInfo->Mapping);
                 XSBMExtInfo->Mapping = NULL;
             }
+
             DbgFreePool(*XSBM);
             *XSl = 0;
             *XSBM = NULL;
@@ -186,7 +204,7 @@ UDFPrepareXSpaceBitmap(
 
     PSPACE_BITMAP_DESC XSDesc = (PSPACE_BITMAP_DESC)(*XSBM);
 
-    XSpaceBitmap->extLength = (*XSl + LBS -1) & ~(LBS-1);
+    XSpaceBitmap->extLength = (*XSl + LBS - 1) & ~(LBS - 1);
     RtlZeroMemory(*XSBM, *XSl);
     XSDesc->descTag.tagIdent = TID_SPACE_BITMAP_DESC;
     UDFSetUpTag(Vcb, &(XSDesc->descTag), 0, XSpaceBitmap->extPosition, 0);
@@ -3664,4 +3682,3 @@ try_exit:   NOTHING;
     return(RC);
 
 } // end UDFGetDiskInfoAndVerify()
-
