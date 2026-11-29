@@ -43,9 +43,13 @@ __fastcall UDFCheckArea(PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN lba_t LBA, IN u
             {
                 d = 1;
             }
-            RC = UDFReadWriteSectors(
-                IrpContext, Vcb, ((LONGLONG)(LBA + i)) << Vcb->SectorShift, d << Vcb->SectorShift,
-                TRUE, buff, FALSE);
+            RC = UDFReadWriteSectors(IrpContext,
+                                     Vcb,
+                                     ((LONGLONG)(LBA + i)) << Vcb->SectorShift,
+                                     d << Vcb->SectorShift,
+                                     TRUE,
+                                     buff,
+                                     FALSE);
 
             if (RC != STATUS_SUCCESS)
             {

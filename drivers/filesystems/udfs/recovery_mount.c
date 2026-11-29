@@ -46,52 +46,70 @@ UdfsRecoveryStatusText(UDFS_RECOVERY_PROBE_STATUS Status)
  * Nothing can be read from the keyboard this early in boot, so instead of
  * waiting for a key the message stays up for a few seconds. */
 static VOID
-UdfsRecoveryBootDetails(
-    const UDFS_RECOVERY_PROBE *Probe,
-    UDFS_RECOVERY_PROBE_STATUS Status,
-    PCSTR Phase)
+UdfsRecoveryBootDetails(const UDFS_RECOVERY_PROBE *Probe,
+                        UDFS_RECOVERY_PROBE_STATUS Status,
+                        PCSTR Phase)
 {
     CHAR line[200];
     LARGE_INTEGER delay;
 
     if (KeGetCurrentIrql() != PASSIVE_LEVEL || !InbvCheckDisplayOwnership())
         return;
-    RtlStringCbPrintfA(
-        line, sizeof(line), "UDF: %s stopped: %s (status %u, check line %lu)\r\n", Phase,
-        UdfsRecoveryStatusText(Status), (ULONG)Status, (ULONG)Probe->FailureLine);
+    RtlStringCbPrintfA(line,
+                       sizeof(line),
+                       "UDF: %s stopped: %s (status %u, check line %lu)\r\n",
+                       Phase,
+                       UdfsRecoveryStatusText(Status),
+                       (ULONG)Status,
+                       (ULONG)Probe->FailureLine);
     InbvDisplayString(line);
-    RtlStringCbPrintfA(
-        line, sizeof(line), "UDF: object %u:%lx, %lu files and %lu folders checked\r\n",
-        (ULONG)Probe->FailureObjectRef, (ULONG)Probe->FailureObjectLbn, (ULONG)Probe->FilesVisited,
-        (ULONG)Probe->DirectoriesVisited);
+    RtlStringCbPrintfA(line,
+                       sizeof(line),
+                       "UDF: object %u:%lx, %lu files and %lu folders checked\r\n",
+                       (ULONG)Probe->FailureObjectRef,
+                       (ULONG)Probe->FailureObjectLbn,
+                       (ULONG)Probe->FilesVisited,
+                       (ULONG)Probe->DirectoriesVisited);
     InbvDisplayString(line);
     if (Probe->FailureFeRecorded)
     {
-        RtlStringCbPrintfA(
-            line, sizeof(line),
-            "UDF: file entry CRC length %lu, descriptors at %lu, length %lu\r\n",
-            (ULONG)Probe->FailureFeCrcLength, (ULONG)Probe->FailureFeAdStart,
-            (ULONG)Probe->FailureFeAdLength);
+        RtlStringCbPrintfA(line,
+                           sizeof(line),
+                           "UDF: file entry CRC length %lu, descriptors at %lu, length %lu\r\n",
+                           (ULONG)Probe->FailureFeCrcLength,
+                           (ULONG)Probe->FailureFeAdStart,
+                           (ULONG)Probe->FailureFeAdLength);
         InbvDisplayString(line);
     }
     if (Probe->FailureFidRecorded)
     {
         const UCHAR *h = Probe->FailureFidHead;
         RtlStringCbPrintfA(
-            line, sizeof(line),
+            line,
+            sizeof(line),
             "UDF: bad folder entry at %lx of %lx: %02x %02x %02x %02x %02x %02x %02x %02x\r\n",
-            (ULONG)Probe->FailureFidOffset, (ULONG)Probe->FailureDirBytes, h[0], h[1], h[2], h[3],
-            h[4], h[5], h[6], h[7]);
+            (ULONG)Probe->FailureFidOffset,
+            (ULONG)Probe->FailureDirBytes,
+            h[0],
+            h[1],
+            h[2],
+            h[3],
+            h[4],
+            h[5],
+            h[6],
+            h[7]);
         InbvDisplayString(line);
     }
     if (Status == UdfsRecoveryProbeGraphMismatch)
     {
-        RtlStringCbPrintfA(
-            line, sizeof(line),
-            "UDF: unreferenced %lu/%lu, referenced but free %lu/%lu, shared %lu\r\n",
-            (ULONG)Probe->UnownedPhysicalBlocks, (ULONG)Probe->UnownedMetadataBlocks,
-            (ULONG)Probe->ReferencedFreePhysicalBlocks, (ULONG)Probe->ReferencedFreeMetadataBlocks,
-            (ULONG)Probe->OverlapBlocks);
+        RtlStringCbPrintfA(line,
+                           sizeof(line),
+                           "UDF: unreferenced %lu/%lu, referenced but free %lu/%lu, shared %lu\r\n",
+                           (ULONG)Probe->UnownedPhysicalBlocks,
+                           (ULONG)Probe->UnownedMetadataBlocks,
+                           (ULONG)Probe->ReferencedFreePhysicalBlocks,
+                           (ULONG)Probe->ReferencedFreeMetadataBlocks,
+                           (ULONG)Probe->OverlapBlocks);
         InbvDisplayString(line);
     }
     InbvDisplayString("UDF: continuing in 5 seconds...\r\n");
@@ -130,21 +148,23 @@ UdfsRecoveryPhaseBegin(UDFS_RECOVERY_MOUNT_IO *io, UDFS_RECOVERY_PHASE *phase)
 }
 
 static void
-UdfsRecoveryPhaseEnd(
-    UDFS_RECOVERY_MOUNT_IO *io,
-    UDFS_RECOVERY_PHASE *phase,
-    const char *name,
-    UDFS_RECOVERY_PROBE_STATUS status)
+UdfsRecoveryPhaseEnd(UDFS_RECOVERY_MOUNT_IO *io,
+                     UDFS_RECOVERY_PHASE *phase,
+                     const char *name,
+                     UDFS_RECOVERY_PROBE_STATUS status)
 {
     LARGE_INTEGER end = KeQueryPerformanceCounter(NULL);
     ULONG milliseconds = 0;
     if (phase->Frequency.QuadPart > 0 && end.QuadPart >= phase->Start.QuadPart)
         milliseconds =
             (ULONG)((end.QuadPart - phase->Start.QuadPart) * 1000 / phase->Frequency.QuadPart);
-    UDFPrint(
-        ("UDFS recovery: %s status %u, %lu ms, reads %lu writes %lu flushes %lu\n", name,
-         (ULONG)status, milliseconds, io->Reads - phase->Reads, io->Writes - phase->Writes,
-         io->Flushes - phase->Flushes));
+    UDFPrint(("UDFS recovery: %s status %u, %lu ms, reads %lu writes %lu flushes %lu\n",
+              name,
+              (ULONG)status,
+              milliseconds,
+              io->Reads - phase->Reads,
+              io->Writes - phase->Writes,
+              io->Flushes - phase->Flushes));
 }
 
 #define UDFS_RECOVERY_COUNT(io, field) (++(io)->field)
@@ -173,9 +193,13 @@ UdfsRecoverySectorIo(void *context, uint32_t lba, void *buffer, BOOLEAN write)
     iosb.Status = STATUS_UNSUCCESSFUL;
     iosb.Information = 0;
     KeInitializeEvent(&event, NotificationEvent, FALSE);
-    irp = IoBuildSynchronousFsdRequest(
-        write ? IRP_MJ_WRITE : IRP_MJ_READ, io->Target, buffer, UDFS_RECOVERY_SECTOR_SIZE, &offset,
-        &event, &iosb);
+    irp = IoBuildSynchronousFsdRequest(write ? IRP_MJ_WRITE : IRP_MJ_READ,
+                                       io->Target,
+                                       buffer,
+                                       UDFS_RECOVERY_SECTOR_SIZE,
+                                       &offset,
+                                       &event,
+                                       &iosb);
     if (!irp)
         return -1;
     stack = IoGetNextIrpStackLocation(irp);
@@ -202,10 +226,9 @@ UdfsRecoveryMountReadSector(void *context, uint32_t lba, uint8_t sector[UDFS_REC
 }
 
 static int
-UdfsRecoveryMountWriteSector(
-    void *context,
-    uint32_t lba,
-    const uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE])
+UdfsRecoveryMountWriteSector(void *context,
+                             uint32_t lba,
+                             const uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE])
 {
     return UdfsRecoverySectorIo(context, lba, (PVOID)sector, TRUE);
 }
@@ -223,8 +246,13 @@ UdfsRecoveryMountFlush(void *context)
     iosb.Status = STATUS_UNSUCCESSFUL;
     iosb.Information = 0;
     KeInitializeEvent(&event, NotificationEvent, FALSE);
-    irp = IoBuildSynchronousFsdRequest(
-        IRP_MJ_FLUSH_BUFFERS, io->Target, NULL, 0, NULL, &event, &iosb);
+    irp = IoBuildSynchronousFsdRequest(IRP_MJ_FLUSH_BUFFERS,
+                                       io->Target,
+                                       NULL,
+                                       0,
+                                       NULL,
+                                       &event,
+                                       &iosb);
     if (!irp)
         return -1;
     status = IoCallDriver(io->Target, irp);
@@ -291,9 +319,8 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
     }
     if (Vcb->TrackMap[Vcb->LastTrackNum].FirstLba != 0)
     {
-        UDFPrint(
-            ("UDFS recovery: skipped, last track starts at %lx\n",
-             (ULONG)Vcb->TrackMap[Vcb->LastTrackNum].FirstLba));
+        UDFPrint(("UDFS recovery: skipped, last track starts at %lx\n",
+                  (ULONG)Vcb->TrackMap[Vcb->LastTrackNum].FirstLba));
         return STATUS_SUCCESS;
     }
     if (Vcb->SessionEndLba == UINT32_MAX)
@@ -303,9 +330,8 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
     }
     if (Vcb->TargetDeviceObject->DeviceType != FILE_DEVICE_DISK)
     {
-        UDFPrint(
-            ("UDFS recovery: skipped, device type %lu\n",
-             (ULONG)Vcb->TargetDeviceObject->DeviceType));
+        UDFPrint(("UDFS recovery: skipped, device type %lu\n",
+                  (ULONG)Vcb->TargetDeviceObject->DeviceType));
         return STATUS_SUCCESS;
     }
 
@@ -329,9 +355,8 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
          * but never let an older CLOSED LVID authorize writes. */
         if (status == UdfsRecoveryProbeCorrupt || status == UdfsRecoveryProbeNoMemory)
             Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
-        UDFPrint(
-            ("UDFS recovery: descriptor/integrity probe refused %u; existing mount policy\n",
-             (ULONG)status));
+        UDFPrint(("UDFS recovery: descriptor/integrity probe refused %u; existing mount policy\n",
+                  (ULONG)status));
         return STATUS_SUCCESS;
     }
     if (integrityType != 0)
@@ -351,31 +376,52 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
     UdfsRecoveryPhaseBegin(&io, &phase);
     status = UdfsRecoveryProbeLayout(&reader, &before);
     UdfsRecoveryPhaseEnd(&io, &phase, "probe", status);
+    UDFPrint(("UDFS recovery: anchor %lx VDS %lx, probe %u at %lx\n",
+              (ULONG)before.AnchorLba,
+              (ULONG)before.VdsStartLba,
+              (ULONG)status,
+              (ULONG)before.FailureLba));
     UDFPrint(
-        ("UDFS recovery: anchor %lx VDS %lx, probe %u at %lx\n", (ULONG)before.AnchorLba,
-         (ULONG)before.VdsStartLba, (ULONG)status, (ULONG)before.FailureLba));
-    UDFPrint((
-        "UDFS recovery: files %lu dirs %lu, physical blocks %lu, object %u:%lx, check line %lu\n",
-        (ULONG)before.FilesVisited, (ULONG)before.DirectoriesVisited, (ULONG)before.PartitionBlocks,
-        (ULONG)before.FailureObjectRef, (ULONG)before.FailureObjectLbn, (ULONG)before.FailureLine));
+        ("UDFS recovery: files %lu dirs %lu, physical blocks %lu, object %u:%lx, check line %lu\n",
+         (ULONG)before.FilesVisited,
+         (ULONG)before.DirectoriesVisited,
+         (ULONG)before.PartitionBlocks,
+         (ULONG)before.FailureObjectRef,
+         (ULONG)before.FailureObjectLbn,
+         (ULONG)before.FailureLine));
     if (before.FailureFidRecorded)
-        UDFPrint((
-            "UDFS recovery: bad entry at %lx of %lx: "
-            "%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-            (ULONG)before.FailureFidOffset, (ULONG)before.FailureDirBytes, before.FailureFidHead[0],
-            before.FailureFidHead[1], before.FailureFidHead[2], before.FailureFidHead[3],
-            before.FailureFidHead[4], before.FailureFidHead[5], before.FailureFidHead[6],
-            before.FailureFidHead[7], before.FailureFidHead[8], before.FailureFidHead[9],
-            before.FailureFidHead[10], before.FailureFidHead[11], before.FailureFidHead[12],
-            before.FailureFidHead[13], before.FailureFidHead[14], before.FailureFidHead[15]));
-    if (status == UdfsRecoveryProbeGraphMismatch)
         UDFPrint(
-            ("UDFS recovery: in use but unreferenced %lu/%lu, referenced but free %lu/%lu, "
-             "shared %lu, dir fixes %lu/%lu/%lu (physical/metadata)\n",
-             (ULONG)before.UnownedPhysicalBlocks, (ULONG)before.UnownedMetadataBlocks,
-             (ULONG)before.ReferencedFreePhysicalBlocks, (ULONG)before.ReferencedFreeMetadataBlocks,
-             (ULONG)before.OverlapBlocks, (ULONG)before.FidSplitCount,
-             (ULONG)before.MirrorDirectorySplitCount, (ULONG)before.DirectoryLinkFixCount));
+            ("UDFS recovery: bad entry at %lx of %lx: "
+             "%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+             (ULONG)before.FailureFidOffset,
+             (ULONG)before.FailureDirBytes,
+             before.FailureFidHead[0],
+             before.FailureFidHead[1],
+             before.FailureFidHead[2],
+             before.FailureFidHead[3],
+             before.FailureFidHead[4],
+             before.FailureFidHead[5],
+             before.FailureFidHead[6],
+             before.FailureFidHead[7],
+             before.FailureFidHead[8],
+             before.FailureFidHead[9],
+             before.FailureFidHead[10],
+             before.FailureFidHead[11],
+             before.FailureFidHead[12],
+             before.FailureFidHead[13],
+             before.FailureFidHead[14],
+             before.FailureFidHead[15]));
+    if (status == UdfsRecoveryProbeGraphMismatch)
+        UDFPrint(("UDFS recovery: in use but unreferenced %lu/%lu, referenced but free %lu/%lu, "
+                  "shared %lu, dir fixes %lu/%lu/%lu (physical/metadata)\n",
+                  (ULONG)before.UnownedPhysicalBlocks,
+                  (ULONG)before.UnownedMetadataBlocks,
+                  (ULONG)before.ReferencedFreePhysicalBlocks,
+                  (ULONG)before.ReferencedFreeMetadataBlocks,
+                  (ULONG)before.OverlapBlocks,
+                  (ULONG)before.FidSplitCount,
+                  (ULONG)before.MirrorDirectorySplitCount,
+                  (ULONG)before.DirectoryLinkFixCount));
     /* The probe has not written anything yet. Incomplete validation keeps
      * the pre-existing dirty/read-only mount policy. */
     if (status == UdfsRecoveryProbeNoMemory || status == UdfsRecoveryProbeIoError)
@@ -386,8 +432,8 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
         (status != UdfsRecoveryProbeValidLayout && status != UdfsRecoveryProbeGraphMismatch &&
          status != UdfsRecoveryProbeLvidMismatch))
     {
-        UDFPrint((
-            "UDFS recovery: unsupported/corrupt state %u, existing mount policy\n", (ULONG)status));
+        UDFPrint(("UDFS recovery: unsupported/corrupt state %u, existing mount policy\n",
+                  (ULONG)status));
         if (status == UdfsRecoveryProbeValidLayout)
         {
             UdfsRecoveryBootMessage("UDF: no problems found.\r\n");
@@ -434,8 +480,10 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
     UDFPrint(
         ("UDFS recovery: %lu referenced-free physical, %lu referenced-free metadata, %lu unowned "
          "physical blocks; %lu bitmap sectors\n",
-         (ULONG)before.ReferencedFreePhysicalBlocks, (ULONG)before.ReferencedFreeMetadataBlocks,
-         (ULONG)before.UnownedPhysicalBlocks, (ULONG)plan->BitmapEditCount));
+         (ULONG)before.ReferencedFreePhysicalBlocks,
+         (ULONG)before.ReferencedFreeMetadataBlocks,
+         (ULONG)before.UnownedPhysicalBlocks,
+         (ULONG)plan->BitmapEditCount));
     if (before.UnownedPhysicalBlocks)
     {
         UDFPrint(("UDFS recovery: rolling back unlinked allocations after full FE/namespace check; "

@@ -255,15 +255,13 @@ UDFAttributesToUDF(IN PDIR_INDEX_ITEM FileDirNdx, IN tag *FileEntry, IN ULONG NT
     *attr |= (PERM_O_READ | PERM_G_READ | PERM_U_READ);
     if (!(NTAttr & FILE_ATTRIBUTE_READONLY))
     {
-        *attr |=
-            (PERM_O_WRITE | PERM_G_WRITE | PERM_U_WRITE | PERM_O_DELETE | PERM_G_DELETE |
-             PERM_U_DELETE | PERM_O_CHATTR | PERM_G_CHATTR | PERM_U_CHATTR);
+        *attr |= (PERM_O_WRITE | PERM_G_WRITE | PERM_U_WRITE | PERM_O_DELETE | PERM_G_DELETE |
+                  PERM_U_DELETE | PERM_O_CHATTR | PERM_G_CHATTR | PERM_U_CHATTR);
     }
     else
     {
-        *attr &=
-            ~(PERM_O_WRITE | PERM_G_WRITE | PERM_U_WRITE | PERM_O_DELETE | PERM_G_DELETE |
-              PERM_U_DELETE | PERM_O_CHATTR | PERM_G_CHATTR | PERM_U_CHATTR);
+        *attr &= ~(PERM_O_WRITE | PERM_G_WRITE | PERM_U_WRITE | PERM_O_DELETE | PERM_G_DELETE |
+                   PERM_U_DELETE | PERM_O_CHATTR | PERM_G_CHATTR | PERM_U_CHATTR);
     }
     FileDirNdx->SysAttr = NTAttr;
     if (FileDirNdx->FileInfo)
@@ -281,11 +279,10 @@ UDFAttributesToUDF(IN PDIR_INDEX_ITEM FileDirNdx, IN tag *FileEntry, IN ULONG NT
     This routine fills PFILE_BOTH_DIR_INFORMATION structure (NT)
  */
 NTSTATUS
-UDFFileDirInfoToNT(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PDIR_INDEX_ITEM FileDirNdx,
-    OUT PFILE_BOTH_DIR_INFORMATION NTFileInfo)
+UDFFileDirInfoToNT(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN PDIR_INDEX_ITEM FileDirNdx,
+                   OUT PFILE_BOTH_DIR_INFORMATION NTFileInfo)
 {
     PFILE_ENTRY FileEntry;
     UNICODE_STRING UdfName;
@@ -355,9 +352,8 @@ UDFFileDirInfoToNT(
         }
         ASSERT(FileEntry);
     }
-    else if (
-        !(FileDirNdx->FI_Flags & UDF_FI_FLAG_SYS_ATTR) ||
-        (FileDirNdx->FI_Flags & UDF_FI_FLAG_LINKED))
+    else if (!(FileDirNdx->FI_Flags & UDF_FI_FLAG_SYS_ATTR) ||
+             (FileDirNdx->FI_Flags & UDF_FI_FLAG_LINKED))
     {
         LONG_AD feloc;
 
@@ -410,9 +406,9 @@ UDFFileDirInfoToNT(
                 UDFTimeToNT(&(FileEntry->attrTime));
             // FileSize
             FileDirNdx->FileSize = NTFileInfo->EndOfFile.QuadPart = FileEntry->informationLength;
-            UDFPrint(
-                ("    informationLength=%I64x, lengthAllocDescs=%lx\n",
-                 FileEntry->informationLength, (ULONG)FileEntry->lengthAllocDescs));
+            UDFPrint(("    informationLength=%I64x, lengthAllocDescs=%lx\n",
+                      FileEntry->informationLength,
+                      (ULONG)FileEntry->lengthAllocDescs));
             // AllocSize
             FileDirNdx->AllocationSize = NTFileInfo->AllocationSize.QuadPart =
                 (FileEntry->informationLength + Vcb->SectorSize - 1) &
@@ -438,9 +434,9 @@ UDFFileDirInfoToNT(
                 UDFTimeToNT(&(ExFileEntry->attrTime));
             // FileSize
             FileDirNdx->FileSize = NTFileInfo->EndOfFile.QuadPart = ExFileEntry->informationLength;
-            UDFPrint(
-                ("    informationLength=%I64x, lengthAllocDescs=%lx\n",
-                 ExFileEntry->informationLength, (ULONG)ExFileEntry->lengthAllocDescs));
+            UDFPrint(("    informationLength=%I64x, lengthAllocDescs=%lx\n",
+                      ExFileEntry->informationLength,
+                      (ULONG)ExFileEntry->lengthAllocDescs));
             // AllocSize
             FileDirNdx->AllocationSize = NTFileInfo->AllocationSize.QuadPart =
                 (ExFileEntry->informationLength + Vcb->SectorSize - 1) &
@@ -487,9 +483,10 @@ get_name_only:
     if (!(FileDirNdx->FI_Flags & UDF_FI_FLAG_DOS))
     {
         UDFPrint(("  !UDF_FI_FLAG_DOS"));
-        UDFGetDirNdxShortName(
-            Vcb, FileDirNdx, (FileDirNdx->FI_Flags & UDF_FI_FLAG_KEEP_NAME) ? TRUE : FALSE,
-            &DosName);
+        UDFGetDirNdxShortName(Vcb,
+                              FileDirNdx,
+                              (FileDirNdx->FI_Flags & UDF_FI_FLAG_KEEP_NAME) ? TRUE : FALSE,
+                              &DosName);
         NTFileInfo->ShortNameLength = (UCHAR)DosName.Length;
     }
     // report zero EOF & AllocSize for Dirs
@@ -498,9 +495,9 @@ get_name_only:
         UDFPrint(("  FILE_DIRECTORY"));
         NTFileInfo->AllocationSize.QuadPart = NTFileInfo->EndOfFile.QuadPart = 0;
     }
-    UDFPrint(
-        ("  AllocationSize=%I64x, NTFileInfo->EndOfFile=%I64x", NTFileInfo->AllocationSize.QuadPart,
-         NTFileInfo->EndOfFile.QuadPart));
+    UDFPrint(("  AllocationSize=%I64x, NTFileInfo->EndOfFile=%I64x",
+              NTFileInfo->AllocationSize.QuadPart,
+              NTFileInfo->EndOfFile.QuadPart));
     // free tmp buffer (if any)
     UDFPrint(("\n"));
     if (FileEntry && !FileDirNdx->FileInfo)
@@ -512,12 +509,11 @@ get_name_only:
     This routine changes xxxTime field(s) in (Ext)FileEntry
  */
 VOID
-UDFSetFileXTime(
-    IN PUDF_FILE_INFO FileInfo,
-    IN LONGLONG *CrtTime,
-    IN LONGLONG *AccTime,
-    IN LONGLONG *AttrTime,
-    IN LONGLONG *ChgTime)
+UDFSetFileXTime(IN PUDF_FILE_INFO FileInfo,
+                IN LONGLONG *CrtTime,
+                IN LONGLONG *AccTime,
+                IN LONGLONG *AttrTime,
+                IN LONGLONG *ChgTime)
 {
     USHORT Ident;
     PDIR_INDEX_ITEM DirNdx;
@@ -592,12 +588,11 @@ UDFSetFileXTime(
     This routine gets xxxTime field(s) in (Ext)FileEntry
  */
 VOID
-UDFGetFileXTime(
-    IN PUDF_FILE_INFO FileInfo,
-    OUT LONGLONG *CrtTime,
-    OUT LONGLONG *AccTime,
-    OUT LONGLONG *AttrTime,
-    OUT LONGLONG *ChgTime)
+UDFGetFileXTime(IN PUDF_FILE_INFO FileInfo,
+                OUT LONGLONG *CrtTime,
+                OUT LONGLONG *AccTime,
+                OUT LONGLONG *AttrTime,
+                OUT LONGLONG *ChgTime)
 {
     USHORT Ident;
 
@@ -696,9 +691,8 @@ UDFDoesOSAllowFileToBeTargetForRename__(IN PUDF_FILE_INFO FileInfo)
     if (!FileInfo->ParentFile)
         return STATUS_ACCESS_DENIED;
 
-    if (UDFAttributesToNT(
-            UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo), FileInfo->Index),
-            FileInfo->Dloc->FileEntry) &
+    if (UDFAttributesToNT(UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo), FileInfo->Index),
+                          FileInfo->Dloc->FileEntry) &
         FILE_ATTRIBUTE_READONLY)
         return STATUS_ACCESS_DENIED;
 

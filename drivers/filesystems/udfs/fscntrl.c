@@ -80,9 +80,8 @@ UDFCommonFsControl(PIRP_CONTEXT IrpContext, PIRP Irp)
             break;
         default:
 
-            UDFPrintErr(
-                ("  UDFFSControl: STATUS_INVALID_DEVICE_REQUEST MinorFunction %x\n",
-                 (IrpSp)->MinorFunction));
+            UDFPrintErr(("  UDFFSControl: STATUS_INVALID_DEVICE_REQUEST MinorFunction %x\n",
+                         (IrpSp)->MinorFunction));
             UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
             Status = STATUS_INVALID_DEVICE_REQUEST;
             break;
@@ -123,10 +122,9 @@ UDFUserFsCtrlRequest(PIRP_CONTEXT IrpContext, PIRP Irp)
         {
             status = STATUS_INVALID_PARAMETER;
         }
-        else if (
-            !Irp->AssociatedIrp.SystemBuffer ||
-            IrpSp->Parameters.FileSystemControl.OutputBufferLength <
-                sizeof(fcb->Vcb->DirectoryAppendDiag))
+        else if (!Irp->AssociatedIrp.SystemBuffer ||
+                 IrpSp->Parameters.FileSystemControl.OutputBufferLength <
+                     sizeof(fcb->Vcb->DirectoryAppendDiag))
         {
             status = STATUS_BUFFER_TOO_SMALL;
         }
@@ -163,10 +161,9 @@ UDFUserFsCtrlRequest(PIRP_CONTEXT IrpContext, PIRP Irp)
         {
             status = STATUS_INVALID_PARAMETER;
         }
-        else if (
-            !Irp->AssociatedIrp.SystemBuffer ||
-            IrpSp->Parameters.FileSystemControl.OutputBufferLength <
-                sizeof(fcb->Vcb->MetadataBatchDiag))
+        else if (!Irp->AssociatedIrp.SystemBuffer ||
+                 IrpSp->Parameters.FileSystemControl.OutputBufferLength <
+                     sizeof(fcb->Vcb->MetadataBatchDiag))
         {
             status = STATUS_BUFFER_TOO_SMALL;
         }
@@ -388,9 +385,8 @@ UDFUserFsCtrlRequest(PIRP_CONTEXT IrpContext, PIRP Irp)
         //  We don't support any of the known or unknown requests.
         default:
 
-            UDFPrintErr(
-                ("UDFUserFsCtrlRequest: STATUS_INVALID_DEVICE_REQUEST for %x\n",
-                 IrpSp->Parameters.FileSystemControl.FsControlCode));
+            UDFPrintErr(("UDFUserFsCtrlRequest: STATUS_INVALID_DEVICE_REQUEST for %x\n",
+                         IrpSp->Parameters.FileSystemControl.FsControlCode));
 
             UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
             RC = STATUS_INVALID_DEVICE_REQUEST;
@@ -467,10 +463,16 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
     }
 
     //  Do a CheckVerify here to lift the MediaChange ticker from the driver
-    RC = UDFPerformDevIoCtrl(
-        (RealDevice->DeviceType == FILE_DEVICE_CD_ROM ? IOCTL_CDROM_CHECK_VERIFY
-                                                      : IOCTL_DISK_CHECK_VERIFY),
-        DeviceObjectWeTalkTo, NULL, 0, &MediaChangeCount, sizeof(ULONG), TRUE, &Iosb);
+    RC = UDFPerformDevIoCtrl((RealDevice->DeviceType == FILE_DEVICE_CD_ROM
+                                  ? IOCTL_CDROM_CHECK_VERIFY
+                                  : IOCTL_DISK_CHECK_VERIFY),
+                             DeviceObjectWeTalkTo,
+                             NULL,
+                             0,
+                             &MediaChangeCount,
+                             sizeof(ULONG),
+                             TRUE,
+                             &Iosb);
 
     if (!NT_SUCCESS(RC))
     {
@@ -479,10 +481,16 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         return RC;
     }
 
-    RC = UDFPerformDevIoCtrl(
-        (RealDevice->DeviceType == FILE_DEVICE_CD_ROM ? IOCTL_CDROM_GET_DRIVE_GEOMETRY
-                                                      : IOCTL_DISK_GET_DRIVE_GEOMETRY),
-        DeviceObjectWeTalkTo, NULL, 0, &DiskGeometry, sizeof(DISK_GEOMETRY), TRUE, NULL);
+    RC = UDFPerformDevIoCtrl((RealDevice->DeviceType == FILE_DEVICE_CD_ROM
+                                  ? IOCTL_CDROM_GET_DRIVE_GEOMETRY
+                                  : IOCTL_DISK_GET_DRIVE_GEOMETRY),
+                             DeviceObjectWeTalkTo,
+                             NULL,
+                             0,
+                             &DiskGeometry,
+                             sizeof(DISK_GEOMETRY),
+                             TRUE,
+                             NULL);
 
     if (!NT_SUCCESS(RC))
     {
@@ -516,9 +524,13 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         // Get our device object and alignment requirement.
         // Device extension == VCB
         UDFPrint(("UDFMountVolume: create device\n"));
-        RC = IoCreateDevice(
-            UdfData.DriverObject, sizeof(struct VOLUME_DEVICE_OBJECT) - sizeof(DEVICE_OBJECT), NULL,
-            FsDeviceType, 0, FALSE, (PDEVICE_OBJECT *)&VolDo);
+        RC = IoCreateDevice(UdfData.DriverObject,
+                            sizeof(struct VOLUME_DEVICE_OBJECT) - sizeof(DEVICE_OBJECT),
+                            NULL,
+                            FsDeviceType,
+                            0,
+                            FALSE,
+                            (PDEVICE_OBJECT *)&VolDo);
 
         if (!NT_SUCCESS(RC))
             try_return(RC);
@@ -552,8 +564,12 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         // Initialize the Vcb.  This routine will raise on an allocation
         // failure.
 
-        UDFInitializeVCB(
-            IrpContext, &VolDo->Vcb, DeviceObjectWeTalkTo, Vpb, &DiskGeometry, MediaChangeCount);
+        UDFInitializeVCB(IrpContext,
+                         &VolDo->Vcb,
+                         DeviceObjectWeTalkTo,
+                         Vpb,
+                         &DiskGeometry,
+                         MediaChangeCount);
 
         //  Show that we initialized the Vcb and can cleanup with the Vcb.
 
@@ -631,9 +647,14 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         }
 
         if ((Vcb->TargetDeviceObject->DeviceType == FILE_DEVICE_DISK) &&
-            (UDFPerformDevIoCtrl(
-                 IOCTL_DISK_IS_WRITABLE, Vcb->TargetDeviceObject, NULL, 0, NULL, 0, TRUE, NULL) ==
-             STATUS_MEDIA_WRITE_PROTECTED))
+            (UDFPerformDevIoCtrl(IOCTL_DISK_IS_WRITABLE,
+                                 Vcb->TargetDeviceObject,
+                                 NULL,
+                                 0,
+                                 NULL,
+                                 0,
+                                 TRUE,
+                                 NULL) == STATUS_MEDIA_WRITE_PROTECTED))
         {
             Vcb->VcbState |= VCB_STATE_MEDIA_WRITE_PROTECT;
         }
@@ -1207,10 +1228,9 @@ UDFPurgeVolume(_In_ PIRP_CONTEXT IrpContext, _In_ PVCB Vcb)
 }
 
 _Requires_lock_held_(_Global_critical_region_) _Requires_lock_held_(Vcb->VcbResource) NTSTATUS
-    UDFLockVolumeInternal(
-        _In_ PIRP_CONTEXT IrpContext,
-        _Inout_ PVCB Vcb,
-        _In_opt_ PFILE_OBJECT FileObject)
+    UDFLockVolumeInternal(_In_ PIRP_CONTEXT IrpContext,
+                          _Inout_ PVCB Vcb,
+                          _In_opt_ PFILE_OBJECT FileObject)
 
 /*++
 
@@ -1599,9 +1619,9 @@ UDFGetVolumeBitmap(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
             if (Irp->RequestorMode != KernelMode)
             {
 
-                ProbeForRead(
-                    IrpSp->Parameters.FileSystemControl.Type3InputBuffer, InputBufferLength,
-                    sizeof(UCHAR));
+                ProbeForRead(IrpSp->Parameters.FileSystemControl.Type3InputBuffer,
+                             InputBufferLength,
+                             sizeof(UCHAR));
 
                 ProbeForWrite(OutputBuffer, OutputBufferLength, sizeof(UCHAR));
             }
@@ -1799,16 +1819,15 @@ UDFGetRetrievalPointers(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
 
             if (Irp->RequestorMode != KernelMode)
             {
-                ProbeForRead(
-                    IrpSp->Parameters.FileSystemControl.Type3InputBuffer, InputBufferLength,
-                    sizeof(UCHAR));
+                ProbeForRead(IrpSp->Parameters.FileSystemControl.Type3InputBuffer,
+                             InputBufferLength,
+                             sizeof(UCHAR));
                 ProbeForWrite(OutputBuffer, OutputBufferLength, sizeof(UCHAR));
             }
             StartingVcn = InputBuffer->StartingVcn;
         }
-        _SEH2_EXCEPT(
-            Irp->RequestorMode != KernelMode ? EXCEPTION_EXECUTE_HANDLER
-                                             : EXCEPTION_CONTINUE_SEARCH)
+        _SEH2_EXCEPT(Irp->RequestorMode != KernelMode ? EXCEPTION_EXECUTE_HANDLER
+                                                      : EXCEPTION_CONTINUE_SEARCH)
         {
 
             RC = _SEH2_GetExceptionCode();
@@ -1838,9 +1857,12 @@ UDFGetRetrievalPointers(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         SubExtInfoSz = (OutputBufferLength - FIELD_OFFSET(RETRIEVAL_POINTERS_BUFFER, Extents[0])) /
                        (sizeof(LARGE_INTEGER) * 2);
         // re-use AllocationSize as NextVcn
-        RC = UDFReadFileLocation__(
-            Vcb, FileInfo, StartingVcn.QuadPart << LBSh, &SubMapping, &SubExtInfoSz,
-            &AllocationSize);
+        RC = UDFReadFileLocation__(Vcb,
+                                   FileInfo,
+                                   StartingVcn.QuadPart << LBSh,
+                                   &SubMapping,
+                                   &SubExtInfoSz,
+                                   &AllocationSize);
         if (!NT_SUCCESS(RC))
             try_return(RC);
 
@@ -2044,8 +2066,12 @@ UDFInvalidateVolumes(_In_ PIRP_CONTEXT IrpContext, _In_ PIRP Irp)
     }
 #endif
 
-    Status = ObReferenceObjectByHandle(
-        Handle, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileToMarkBad, NULL);
+    Status = ObReferenceObjectByHandle(Handle,
+                                       0,
+                                       *IoFileObjectType,
+                                       KernelMode,
+                                       (PVOID *)&FileToMarkBad,
+                                       NULL);
 
     if (!NT_SUCCESS(Status))
     {

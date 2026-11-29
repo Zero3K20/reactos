@@ -142,11 +142,10 @@ RetagLvid(uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE], uint32_t lba)
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-ReadSector(
-    const UDFS_RECOVERY_READER *reader,
-    UDFS_RECOVERY_PROBE *result,
-    uint32_t lba,
-    uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE])
+ReadSector(const UDFS_RECOVERY_READER *reader,
+           UDFS_RECOVERY_PROBE *result,
+           uint32_t lba,
+           uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE])
 {
     if (lba >= reader->SectorCount)
     {
@@ -194,12 +193,11 @@ StableLvidBodyMatches(const uint8_t *previous, const uint8_t *current)
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-NormalizeOpenLvidTag(
-    uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE],
-    uint32_t lba,
-    uint8_t allowMode,
-    const uint8_t *previousClosed,
-    uint8_t *repairedMode)
+NormalizeOpenLvidTag(uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE],
+                     uint32_t lba,
+                     uint8_t allowMode,
+                     const uint8_t *previousClosed,
+                     uint8_t *repairedMode)
 {
     UDFS_RECOVERY_PROBE_STATUS status = ValidateTag(sector, 9, lba);
     uint32_t i, checksum = 0;
@@ -269,11 +267,10 @@ NormalizeOpenLvidTag(
  * extent. A slot is useful only for the linked final LVID it names. The
  * generation is CRC protected and never inferred from a damaged final tag. */
 static int
-JournalOpenValid(
-    const uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE],
-    uint32_t slotLba,
-    uint32_t finalLba,
-    const uint8_t previousClosed[UDFS_RECOVERY_SECTOR_SIZE])
+JournalOpenValid(const uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE],
+                 uint32_t slotLba,
+                 uint32_t finalLba,
+                 const uint8_t previousClosed[UDFS_RECOVERY_SECTOR_SIZE])
 {
     return ValidateTag(sector, 9, slotLba) == UdfsRecoveryProbeValidLayout &&
            Read16(sector + 10) == UDFS_JOURNAL_CRC_LENGTH && Read32(sector + 28) == 0 &&
@@ -315,14 +312,13 @@ ValidLvidRecordingTime(const uint8_t *time)
  * match the current checkpoint; a conflicting inactive body is not
  * silently discarded. The caller provides scratch to avoid more stack. */
 static int
-TornInactiveJournalReplaceable(
-    const uint8_t before[UDFS_RECOVERY_SECTOR_SIZE],
-    const uint8_t after[UDFS_RECOVERY_SECTOR_SIZE],
-    const uint8_t active[UDFS_RECOVERY_SECTOR_SIZE],
-    uint32_t slotLba,
-    uint32_t finalLba,
-    const uint8_t precedingClosed[UDFS_RECOVERY_SECTOR_SIZE],
-    uint8_t scratch[UDFS_RECOVERY_SECTOR_SIZE])
+TornInactiveJournalReplaceable(const uint8_t before[UDFS_RECOVERY_SECTOR_SIZE],
+                               const uint8_t after[UDFS_RECOVERY_SECTOR_SIZE],
+                               const uint8_t active[UDFS_RECOVERY_SECTOR_SIZE],
+                               uint32_t slotLba,
+                               uint32_t finalLba,
+                               const uint8_t precedingClosed[UDFS_RECOVERY_SECTOR_SIZE],
+                               uint8_t scratch[UDFS_RECOVERY_SECTOR_SIZE])
 {
     uint32_t split;
     uint64_t oldGeneration;
@@ -363,13 +359,12 @@ JournalHeaderMatches(const uint8_t *raw, const uint8_t *journal, uint32_t finalL
  * mark. Never guess bytes from the 16-bit CRC or use an unlinked sector as a
  * checkpoint until its target and immutable body have been checked. */
 static UDFS_RECOVERY_PROBE_STATUS
-NormalizeLvidFromJournal(
-    uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE],
-    uint32_t finalLba,
-    const uint8_t journal[UDFS_RECOVERY_SECTOR_SIZE],
-    uint32_t journalLba,
-    const uint8_t *previousJournal,
-    uint8_t *repairedMode)
+NormalizeLvidFromJournal(uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE],
+                         uint32_t finalLba,
+                         const uint8_t journal[UDFS_RECOVERY_SECTOR_SIZE],
+                         uint32_t journalLba,
+                         const uint8_t *previousJournal,
+                         uint8_t *repairedMode)
 {
     uint8_t normalized[UDFS_RECOVERY_SECTOR_SIZE];
     UDFS_RECOVERY_PROBE_STATUS rawStatus = ValidateTag(sector, 9, finalLba);
@@ -415,9 +410,8 @@ NormalizeLvidFromJournal(
                 return UdfsRecoveryProbeCorrupt;
         }
     }
-    else if (
-        !JournalHeaderMatches(sector, journal, finalLba) &&
-        (!previousJournal || !JournalHeaderMatches(sector, previousJournal, finalLba)))
+    else if (!JournalHeaderMatches(sector, journal, finalLba) &&
+             (!previousJournal || !JournalHeaderMatches(sector, previousJournal, finalLba)))
         return UdfsRecoveryProbeCorrupt;
     if (ValidateTag(normalized, 9, finalLba) != UdfsRecoveryProbeValidLayout)
         return UdfsRecoveryProbeCorrupt;
@@ -432,10 +426,9 @@ NormalizeLvidFromJournal(
  * namespace walk later decides which count is correct; no copy wins merely
  * because it is primary or newer-looking. */
 static int
-DirectoryFePairDiffersOnlyInLinkCount(
-    const uint8_t mainSector[UDFS_RECOVERY_SECTOR_SIZE],
-    const uint8_t mirror[UDFS_RECOVERY_SECTOR_SIZE],
-    uint32_t lbn)
+DirectoryFePairDiffersOnlyInLinkCount(const uint8_t mainSector[UDFS_RECOVERY_SECTOR_SIZE],
+                                      const uint8_t mirror[UDFS_RECOVERY_SECTOR_SIZE],
+                                      uint32_t lbn)
 {
     uint16_t kind = Read16(mainSector), a = Read16(mainSector + 48);
     uint16_t b = Read16(mirror + 48);
@@ -476,13 +469,12 @@ ValidFidRecordInSector(const uint8_t *fid, uint32_t available, uint32_t lbn, uin
 /* One complete directory FID changes from live to deleted.  A torn sector,
  * changed name or neighboring record is not an eligible recovery hint. */
 static int
-DirectoryFidPairLiveDeleted(
-    const uint8_t mainSector[UDFS_RECOVERY_SECTOR_SIZE],
-    const uint8_t mirror[UDFS_RECOVERY_SECTOR_SIZE],
-    uint32_t lbn,
-    int *liveOnMirror,
-    uint32_t *childLbn,
-    uint32_t *recordOffset)
+DirectoryFidPairLiveDeleted(const uint8_t mainSector[UDFS_RECOVERY_SECTOR_SIZE],
+                            const uint8_t mirror[UDFS_RECOVERY_SECTOR_SIZE],
+                            uint32_t lbn,
+                            int *liveOnMirror,
+                            uint32_t *childLbn,
+                            uint32_t *recordOffset)
 {
     uint32_t offset, matches = 0;
     for (offset = 0; offset <= UDFS_RECOVERY_SECTOR_SIZE - 40; offset += 4)
@@ -541,12 +533,11 @@ DirectoryFidPairLiveDeleted(
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-ReadFileExtents(
-    const UDFS_RECOVERY_READER *reader,
-    UDFS_RECOVERY_PROBE *result,
-    uint32_t feLbn,
-    uint8_t expectedType,
-    RECOVERY_EXTENT_LIST *extents)
+ReadFileExtents(const UDFS_RECOVERY_READER *reader,
+                UDFS_RECOVERY_PROBE *result,
+                uint32_t feLbn,
+                uint8_t expectedType,
+                RECOVERY_EXTENT_LIST *extents)
 {
     uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE];
     uint32_t lba, attrLength, adLength, start, offset, mode;
@@ -629,12 +620,11 @@ RangesOverlap(const RECOVERY_EXTENT *left, const RECOVERY_EXTENT *right)
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-MapExtentByte(
-    const UDFS_RECOVERY_PROBE *result,
-    const RECOVERY_EXTENT_LIST *extents,
-    uint64_t offset,
-    uint32_t *lba,
-    uint32_t *sectorOffset)
+MapExtentByte(const UDFS_RECOVERY_PROBE *result,
+              const RECOVERY_EXTENT_LIST *extents,
+              uint64_t offset,
+              uint32_t *lba,
+              uint32_t *sectorOffset)
 {
     uint32_t i;
     if (offset >= extents->FileBytes)
@@ -664,13 +654,12 @@ MapExtentByte(
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-ReadCachedByte(
-    const UDFS_RECOVERY_READER *reader,
-    UDFS_RECOVERY_PROBE *result,
-    RECOVERY_SECTOR_CACHE *cache,
-    uint32_t lba,
-    uint32_t offset,
-    uint8_t *value)
+ReadCachedByte(const UDFS_RECOVERY_READER *reader,
+               UDFS_RECOVERY_PROBE *result,
+               RECOVERY_SECTOR_CACHE *cache,
+               uint32_t lba,
+               uint32_t offset,
+               uint8_t *value)
 {
     UDFS_RECOVERY_PROBE_STATUS status;
     if (offset >= UDFS_RECOVERY_SECTOR_SIZE)
@@ -688,11 +677,10 @@ ReadCachedByte(
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-MapMetadataBlock(
-    const UDFS_RECOVERY_PROBE *result,
-    const RECOVERY_EXTENT_LIST *extents,
-    uint32_t block,
-    uint32_t *lba)
+MapMetadataBlock(const UDFS_RECOVERY_PROBE *result,
+                 const RECOVERY_EXTENT_LIST *extents,
+                 uint32_t block,
+                 uint32_t *lba)
 {
     uint32_t i;
     if (block >= result->MetadataBlocks)
@@ -796,8 +784,12 @@ GraphMetadataBitIsFree(RECOVERY_GRAPH *graph, uint32_t lbn, int *freeBit)
     status = MapExtentByte(graph->Result, graph->BitmapFile, 24ULL + (lbn >> 3), &lba, &offset);
     if (status != UdfsRecoveryProbeValidLayout)
         return status;
-    status = ReadCachedByte(
-        graph->Reader, graph->Result, &graph->MetadataBitmapCache, lba, offset, &value);
+    status = ReadCachedByte(graph->Reader,
+                            graph->Result,
+                            &graph->MetadataBitmapCache,
+                            lba,
+                            offset,
+                            &value);
     if (status == UdfsRecoveryProbeValidLayout)
         *freeBit = (value >> (lbn & 7)) & 1;
     return status;
@@ -817,8 +809,8 @@ GraphRecordUniqueId(RECOVERY_GRAPH *graph, uint64_t id, int root)
         if (graph->UniqueIdCapacity >= 2 * 1024 * 1024)
             return UdfsRecoveryProbeUnsupported;
         capacity = graph->UniqueIdCapacity ? graph->UniqueIdCapacity * 2 : 1024;
-        replacement = (uint64_t *)graph->Reader->Allocate(
-            graph->Reader->Context, (size_t)capacity * sizeof(*replacement));
+        replacement = (uint64_t *)graph->Reader->Allocate(graph->Reader->Context,
+                                                          (size_t)capacity * sizeof(*replacement));
         if (!replacement)
             return UdfsRecoveryProbeNoMemory;
         memset(replacement, 0, (size_t)capacity * sizeof(*replacement));
@@ -964,12 +956,11 @@ FirstByteBit(uint8_t value)
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-BitmapSetRange(
-    const UDFS_RECOVERY_READER *reader,
-    RECOVERY_BITMAP *bitmap,
-    uint32_t first,
-    uint32_t count,
-    uint32_t *alreadySet)
+BitmapSetRange(const UDFS_RECOVERY_READER *reader,
+               RECOVERY_BITMAP *bitmap,
+               uint32_t first,
+               uint32_t count,
+               uint32_t *alreadySet)
 {
     *alreadySet = 0;
     if (first > bitmap->BitCount || count > bitmap->BitCount - first)
@@ -1088,11 +1079,10 @@ GraphOwn(RECOVERY_GRAPH *graph, uint16_t ref, uint32_t lbn, uint32_t bytes)
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-GraphReadLogical(
-    RECOVERY_GRAPH *graph,
-    uint16_t ref,
-    uint32_t lbn,
-    uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE])
+GraphReadLogical(RECOVERY_GRAPH *graph,
+                 uint16_t ref,
+                 uint32_t lbn,
+                 uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE])
 {
     UDFS_RECOVERY_PROBE_STATUS status;
     uint32_t physical;
@@ -1123,16 +1113,15 @@ GraphReadLogical(
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-GraphPush(
-    RECOVERY_GRAPH *graph,
-    uint16_t ref,
-    uint32_t lbn,
-    uint32_t bytes,
-    int directory,
-    uint16_t parentRef,
-    uint32_t parentLbn,
-    uint8_t streamRole,
-    uint64_t streamOwnerUniqueId)
+GraphPush(RECOVERY_GRAPH *graph,
+          uint16_t ref,
+          uint32_t lbn,
+          uint32_t bytes,
+          int directory,
+          uint16_t parentRef,
+          uint32_t parentLbn,
+          uint8_t streamRole,
+          uint64_t streamOwnerUniqueId)
 {
     RECOVERY_GRAPH_ENTRY *replacement;
     uint32_t capacity;
@@ -1141,8 +1130,9 @@ GraphPush(
         if (graph->QueueCapacity >= 1024 * 1024)
             return GRAPH_FAIL(UdfsRecoveryProbeUnsupported);
         capacity = graph->QueueCapacity ? graph->QueueCapacity * 2 : 1024;
-        replacement = (RECOVERY_GRAPH_ENTRY *)graph->Reader->Allocate(
-            graph->Reader->Context, (size_t)capacity * sizeof(*replacement));
+        replacement = (RECOVERY_GRAPH_ENTRY *)graph->Reader->Allocate(graph->Reader->Context,
+                                                                      (size_t)capacity *
+                                                                          sizeof(*replacement));
         if (!replacement)
             return UdfsRecoveryProbeNoMemory;
         if (graph->Queue)
@@ -1236,14 +1226,13 @@ GraphVisit(RECOVERY_GRAPH *graph, const RECOVERY_GRAPH_ENTRY *entry, int *alread
 #define RECOVERY_MAX_AD_CONTINUATIONS 65536U
 
 static UDFS_RECOVERY_PROBE_STATUS
-GraphParseFileAds(
-    RECOVERY_GRAPH *graph,
-    const RECOVERY_GRAPH_ENTRY *file,
-    const uint8_t fe[UDFS_RECOVERY_SECTOR_SIZE],
-    RECOVERY_EXTENT_LIST *dataExtents,
-    uint32_t *inlineStart,
-    uint32_t *inlineLength,
-    uint32_t *modeOut)
+GraphParseFileAds(RECOVERY_GRAPH *graph,
+                  const RECOVERY_GRAPH_ENTRY *file,
+                  const uint8_t fe[UDFS_RECOVERY_SECTOR_SIZE],
+                  RECOVERY_EXTENT_LIST *dataExtents,
+                  uint32_t *inlineStart,
+                  uint32_t *inlineLength,
+                  uint32_t *modeOut)
 {
     uint8_t source[UDFS_RECOVERY_SECTOR_SIZE];
     uint32_t mode = Read16(fe + 34) & 7;
@@ -1403,15 +1392,14 @@ GraphParseFileAds(
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-GraphReadDirectory(
-    RECOVERY_GRAPH *graph,
-    const RECOVERY_GRAPH_ENTRY *file,
-    const uint8_t fe[UDFS_RECOVERY_SECTOR_SIZE],
-    const RECOVERY_EXTENT_LIST *extents,
-    uint32_t inlineStart,
-    uint32_t mode,
-    uint8_t **directory,
-    uint32_t *length)
+GraphReadDirectory(RECOVERY_GRAPH *graph,
+                   const RECOVERY_GRAPH_ENTRY *file,
+                   const uint8_t fe[UDFS_RECOVERY_SECTOR_SIZE],
+                   const RECOVERY_EXTENT_LIST *extents,
+                   uint32_t inlineStart,
+                   uint32_t mode,
+                   uint8_t **directory,
+                   uint32_t *length)
 {
     UDFS_RECOVERY_PROBE_STATUS status;
     uint32_t copied = 0, i;
@@ -1440,8 +1428,10 @@ GraphReadDirectory(
                 take = available;
             if (take > UDFS_RECOVERY_SECTOR_SIZE)
                 take = UDFS_RECOVERY_SECTOR_SIZE;
-            status = GraphReadLogical(
-                graph, extent->Ref, extent->Lbn + byteOffset / UDFS_RECOVERY_SECTOR_SIZE, sector);
+            status = GraphReadLogical(graph,
+                                      extent->Ref,
+                                      extent->Lbn + byteOffset / UDFS_RECOVERY_SECTOR_SIZE,
+                                      sector);
             if (status != UdfsRecoveryProbeValidLayout)
                 return GRAPH_FAIL(status);
             memcpy(*directory + copied, sector, take);
@@ -1453,16 +1443,15 @@ GraphReadDirectory(
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-GraphScanFids(
-    RECOVERY_GRAPH *graph,
-    const RECOVERY_GRAPH_ENTRY *directoryFile,
-    const RECOVERY_EXTENT_LIST *extents,
-    uint32_t mode,
-    const uint8_t *directory,
-    uint32_t length,
-    uint16_t links,
-    RECOVERY_NAME_SLOT *names,
-    uint32_t nameCapacity)
+GraphScanFids(RECOVERY_GRAPH *graph,
+              const RECOVERY_GRAPH_ENTRY *directoryFile,
+              const RECOVERY_EXTENT_LIST *extents,
+              uint32_t mode,
+              const uint8_t *directory,
+              uint32_t length,
+              uint16_t links,
+              RECOVERY_NAME_SLOT *names,
+              uint32_t nameCapacity)
 {
     uint32_t offset = 0, parents = 0, subdirectories = 0;
     while (offset < length)
@@ -1488,9 +1477,9 @@ GraphScanFids(
                 graph->Result->FailureFidRecorded = 1;
                 graph->Result->FailureFidOffset = offset;
                 graph->Result->FailureDirBytes = length;
-                memcpy(
-                    graph->Result->FailureFidHead, fid,
-                    length - offset < 16 ? length - offset : 16);
+                memcpy(graph->Result->FailureFidHead,
+                       fid,
+                       length - offset < 16 ? length - offset : 16);
             }
             return GRAPH_FAIL(UdfsRecoveryProbeCorrupt);
         }
@@ -1574,10 +1563,15 @@ GraphScanFids(
                 subdirectories++;
             else if (directoryFile->StreamRole != 1)
                 graph->FileReferences++;
-            status = GraphPush(
-                graph, Read16(fid + 28), Read32(fid + 24), icbBytes, (attributes & 2) != 0,
-                directoryFile->Ref, directoryFile->Lbn, directoryFile->StreamRole == 1 ? 2 : 0,
-                directoryFile->StreamOwnerUniqueId);
+            status = GraphPush(graph,
+                               Read16(fid + 28),
+                               Read32(fid + 24),
+                               icbBytes,
+                               (attributes & 2) != 0,
+                               directoryFile->Ref,
+                               directoryFile->Lbn,
+                               directoryFile->StreamRole == 1 ? 2 : 0,
+                               directoryFile->StreamOwnerUniqueId);
             if (status != UdfsRecoveryProbeValidLayout)
                 return GRAPH_FAIL(status);
         }
@@ -1719,9 +1713,10 @@ GraphProcessFile(RECOVERY_GRAPH *graph, const RECOVERY_GRAPH_ENTRY *file)
     }
     else
     {
-        status = GraphRecordUniqueId(
-            graph, uniqueId,
-            file->Directory && file->Ref == file->ParentRef && file->Lbn == file->ParentLbn);
+        status = GraphRecordUniqueId(graph,
+                                     uniqueId,
+                                     file->Directory && file->Ref == file->ParentRef &&
+                                         file->Lbn == file->ParentLbn);
         if (status != UdfsRecoveryProbeValidLayout)
             return GRAPH_FAIL(status);
     }
@@ -1735,9 +1730,15 @@ GraphProcessFile(RECOVERY_GRAPH *graph, const RECOVERY_GRAPH_ENTRY *file)
         return GRAPH_FAIL(status);
     if (streamIcbBytes)
     {
-        status = GraphPush(
-            graph, Read16(fe + 160), Read32(fe + 156), streamIcbBytes, 0, file->Ref, file->Lbn, 1,
-            uniqueId);
+        status = GraphPush(graph,
+                           Read16(fe + 160),
+                           Read32(fe + 156),
+                           streamIcbBytes,
+                           0,
+                           file->Ref,
+                           file->Lbn,
+                           1,
+                           uniqueId);
         if (status != UdfsRecoveryProbeValidLayout)
             return GRAPH_FAIL(status);
     }
@@ -1761,16 +1762,22 @@ GraphProcessFile(RECOVERY_GRAPH *graph, const RECOVERY_GRAPH_ENTRY *file)
         uint32_t capacity = 1;
         while (capacity < 2 * (dirLength / 40 + 1))
             capacity <<= 1;
-        names = (RECOVERY_NAME_SLOT *)graph->Reader->Allocate(
-            graph->Reader->Context, (size_t)capacity * sizeof(*names));
+        names = (RECOVERY_NAME_SLOT *)graph->Reader->Allocate(graph->Reader->Context,
+                                                              (size_t)capacity * sizeof(*names));
         if (!names)
             status = UdfsRecoveryProbeNoMemory;
         else
         {
             memset(names, 0, (size_t)capacity * sizeof(*names));
-            status = GraphScanFids(
-                graph, file, dataExtents, mode, directory, dirLength, Read16(fe + 48), names,
-                capacity);
+            status = GraphScanFids(graph,
+                                   file,
+                                   dataExtents,
+                                   mode,
+                                   directory,
+                                   dirLength,
+                                   Read16(fe + 48),
+                                   names,
+                                   capacity);
         }
     }
     if (names)
@@ -1784,12 +1791,11 @@ GraphProcessFile(RECOVERY_GRAPH *graph, const RECOVERY_GRAPH_ENTRY *file)
  * namespace walk. The heap-allocated plan bounds distinct sectors, so a batch
  * of creates need not fit a guessed one-file crash pattern. */
 static UDFS_RECOVERY_PROBE_STATUS
-PlanOwnedMetadataBlock(
-    const UDFS_RECOVERY_READER *reader,
-    UDFS_RECOVERY_PROBE *result,
-    const RECOVERY_EXTENT_LIST *bitmapFile,
-    UDFS_RECOVERY_REPAIR_PLAN *plan,
-    uint32_t lbn)
+PlanOwnedMetadataBlock(const UDFS_RECOVERY_READER *reader,
+                       UDFS_RECOVERY_PROBE *result,
+                       const RECOVERY_EXTENT_LIST *bitmapFile,
+                       UDFS_RECOVERY_REPAIR_PLAN *plan,
+                       uint32_t lbn)
 {
     uint32_t lba, offset, i;
     uint8_t mask = (uint8_t)(1U << (lbn & 7));
@@ -1877,12 +1883,11 @@ PlanOwnedMetadataBlock(
  * namespace graph; owned-to-free is used only by the separately checked
  * uncommitted-allocation rollback gate. */
 static UDFS_RECOVERY_PROBE_STATUS
-PlanPhysicalBitmapBlock(
-    const UDFS_RECOVERY_READER *reader,
-    UDFS_RECOVERY_PROBE *result,
-    UDFS_RECOVERY_REPAIR_PLAN *plan,
-    uint32_t lbn,
-    int makeFree)
+PlanPhysicalBitmapBlock(const UDFS_RECOVERY_READER *reader,
+                        UDFS_RECOVERY_PROBE *result,
+                        UDFS_RECOVERY_REPAIR_PLAN *plan,
+                        uint32_t lbn,
+                        int makeFree)
 {
     uint64_t byteOffset = 24ULL + (lbn >> 3);
     uint64_t address = (uint64_t)result->PartitionStart + result->PhysicalBitmapLbn +
@@ -1939,12 +1944,11 @@ PlanPhysicalBitmapBlock(
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-PlanParentLinkCount(
-    const UDFS_RECOVERY_READER *reader,
-    UDFS_RECOVERY_PROBE *result,
-    const RECOVERY_EXTENT_LIST *mainFile,
-    const RECOVERY_EXTENT_LIST *mirrorFile,
-    UDFS_RECOVERY_REPAIR_PLAN *plan)
+PlanParentLinkCount(const UDFS_RECOVERY_READER *reader,
+                    UDFS_RECOVERY_PROBE *result,
+                    const RECOVERY_EXTENT_LIST *mainFile,
+                    const RECOVERY_EXTENT_LIST *mirrorFile,
+                    UDFS_RECOVERY_REPAIR_PLAN *plan)
 {
     uint32_t lba[2], i;
     UDFS_RECOVERY_PROBE_STATUS status;
@@ -1997,26 +2001,28 @@ PlanParentLinkCount(
     if (result->MirrorDirectorySplitCount)
     {
         if (result->MirrorDirectoryLbn != result->DirectoryLinkFixParentLbn ||
-            !DirectoryFePairDiffersOnlyInLinkCount(
-                plan->FeEdits[0].Before, plan->FeEdits[1].Before,
-                result->DirectoryLinkFixParentLbn))
+            !DirectoryFePairDiffersOnlyInLinkCount(plan->FeEdits[0].Before,
+                                                   plan->FeEdits[1].Before,
+                                                   result->DirectoryLinkFixParentLbn))
             return UdfsRecoveryProbeCorrupt;
     }
-    else if (
-        RecoveryDifference(
-            plan->FeEdits[0].Before, plan->FeEdits[1].Before, UDFS_RECOVERY_SECTOR_SIZE) != 0)
+    else if (RecoveryDifference(plan->FeEdits[0].Before,
+                                plan->FeEdits[1].Before,
+                                UDFS_RECOVERY_SECTOR_SIZE) != 0)
         return UdfsRecoveryProbeCorrupt;
     if (Read16(plan->FeEdits[0].Before + 48) != result->DirectoryLinkFixExpected &&
         Read16(plan->FeEdits[1].Before + 48) != result->DirectoryLinkFixExpected &&
         result->MirrorDirectorySplitCount)
         return UdfsRecoveryProbeCorrupt;
-    if (RecoveryDifference(
-            plan->FeEdits[0].Before, plan->FeEdits[0].After, UDFS_RECOVERY_SECTOR_SIZE) != 0)
+    if (RecoveryDifference(plan->FeEdits[0].Before,
+                           plan->FeEdits[0].After,
+                           UDFS_RECOVERY_SECTOR_SIZE) != 0)
     {
         plan->FeEditCount = 1;
     }
-    if (RecoveryDifference(
-            plan->FeEdits[1].Before, plan->FeEdits[1].After, UDFS_RECOVERY_SECTOR_SIZE) != 0)
+    if (RecoveryDifference(plan->FeEdits[1].Before,
+                           plan->FeEdits[1].After,
+                           UDFS_RECOVERY_SECTOR_SIZE) != 0)
     {
         if (plan->FeEditCount)
             plan->FeEditCount = 2;
@@ -2032,10 +2038,9 @@ PlanParentLinkCount(
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-PlanLiveFidCopy(
-    const UDFS_RECOVERY_READER *reader,
-    UDFS_RECOVERY_PROBE *result,
-    UDFS_RECOVERY_REPAIR_PLAN *plan)
+PlanLiveFidCopy(const UDFS_RECOVERY_READER *reader,
+                UDFS_RECOVERY_PROBE *result,
+                UDFS_RECOVERY_REPAIR_PLAN *plan)
 {
     uint8_t mainSector[UDFS_RECOVERY_SECTOR_SIZE];
     uint8_t mirror[UDFS_RECOVERY_SECTOR_SIZE];
@@ -2052,8 +2057,12 @@ PlanLiveFidCopy(
     status = ReadSector(reader, result, result->FidSplitMirrorLba, mirror);
     if (status != UdfsRecoveryProbeValidLayout)
         return status;
-    if (!DirectoryFidPairLiveDeleted(
-            mainSector, mirror, result->FidSplitLbn, &liveOnMirror, &child, &offset) ||
+    if (!DirectoryFidPairLiveDeleted(mainSector,
+                                     mirror,
+                                     result->FidSplitLbn,
+                                     &liveOnMirror,
+                                     &child,
+                                     &offset) ||
         (uint8_t)liveOnMirror != result->FidSplitLiveOnMirror ||
         child != result->FidSplitChildLbn || offset != result->FidSplitRecordOffset)
         return UdfsRecoveryProbeCorrupt;
@@ -2074,10 +2083,9 @@ PlanLiveFidCopy(
  * be the otherwise unowned physical allocation. Empty FEs carry no AD and
  * cannot own that allocation. Check all free slots, not only the first one. */
 static UDFS_RECOVERY_PROBE_STATUS
-GraphCheckFreeMetadataFes(
-    RECOVERY_GRAPH *graph,
-    const RECOVERY_EXTENT_LIST *mirrorFile,
-    uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE])
+GraphCheckFreeMetadataFes(RECOVERY_GRAPH *graph,
+                          const RECOVERY_EXTENT_LIST *mirrorFile,
+                          uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE])
 {
     uint32_t lbn, copy;
     UDFS_RECOVERY_PROBE *result = graph->Result;
@@ -2118,16 +2126,15 @@ GraphCheckFreeMetadataFes(
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-GraphRun(
-    const UDFS_RECOVERY_READER *reader,
-    UDFS_RECOVERY_PROBE *result,
-    const RECOVERY_EXTENT_LIST *mainFile,
-    const RECOVERY_EXTENT_LIST *mirrorFile,
-    const RECOVERY_EXTENT_LIST *bitmapFile,
-    const uint8_t lvd[UDFS_RECOVERY_SECTOR_SIZE],
-    uint32_t bitmapExtentBytes,
-    UDFS_RECOVERY_REPAIR_PLAN *plan,
-    uint8_t fsd[UDFS_RECOVERY_SECTOR_SIZE])
+GraphRun(const UDFS_RECOVERY_READER *reader,
+         UDFS_RECOVERY_PROBE *result,
+         const RECOVERY_EXTENT_LIST *mainFile,
+         const RECOVERY_EXTENT_LIST *mirrorFile,
+         const RECOVERY_EXTENT_LIST *bitmapFile,
+         const uint8_t lvd[UDFS_RECOVERY_SECTOR_SIZE],
+         uint32_t bitmapExtentBytes,
+         UDFS_RECOVERY_REPAIR_PLAN *plan,
+         uint8_t fsd[UDFS_RECOVERY_SECTOR_SIZE])
 {
     RECOVERY_GRAPH *graph;
     UDFS_RECOVERY_PROBE_STATUS status = UdfsRecoveryProbeValidLayout;
@@ -2146,8 +2153,9 @@ GraphRun(
     graph->Metadata = mainFile;
     graph->BitmapFile = bitmapFile;
     graph->ScratchExtents = (RECOVERY_EXTENT_LIST *)reader->Allocate(
-        reader->Context, sizeof(*graph->ScratchExtents) +
-                             (size_t)UDFS_RECOVERY_MAX_DIR_EXTENTS * sizeof(RECOVERY_EXTENT));
+        reader->Context,
+        sizeof(*graph->ScratchExtents) +
+            (size_t)UDFS_RECOVERY_MAX_DIR_EXTENTS * sizeof(RECOVERY_EXTENT));
     if (graph->ScratchExtents)
     {
         memset(graph->ScratchExtents, 0, sizeof(*graph->ScratchExtents));
@@ -2238,9 +2246,15 @@ GraphRun(
         status = GRAPH_FAIL(UdfsRecoveryProbeUnsupported);
         goto done;
     }
-    status = GraphPush(
-        graph, Read16(fsd + 408), Read32(fsd + 404), rootEncoded & 0x3fffffff, 1, Read16(fsd + 408),
-        Read32(fsd + 404), 0, 0);
+    status = GraphPush(graph,
+                       Read16(fsd + 408),
+                       Read32(fsd + 404),
+                       rootEncoded & 0x3fffffff,
+                       1,
+                       Read16(fsd + 408),
+                       Read32(fsd + 404),
+                       0,
+                       0);
     if (status != UdfsRecoveryProbeValidLayout)
         goto done;
 
@@ -2268,11 +2282,13 @@ GraphRun(
         uint32_t first = i * 8, remaining = result->PartitionBlocks - first;
         uint8_t value, owned, referencedFree, unowned;
         uint8_t mask = remaining < 8 ? (uint8_t)((1U << remaining) - 1) : 0xff;
-        status = ReadCachedByte(
-            reader, result, &graph->PhysicalBitmapCache,
-            result->PartitionStart + result->PhysicalBitmapLbn +
-                byteOffset / UDFS_RECOVERY_SECTOR_SIZE,
-            byteOffset % UDFS_RECOVERY_SECTOR_SIZE, &value);
+        status = ReadCachedByte(reader,
+                                result,
+                                &graph->PhysicalBitmapCache,
+                                result->PartitionStart + result->PhysicalBitmapLbn +
+                                    byteOffset / UDFS_RECOVERY_SECTOR_SIZE,
+                                byteOffset % UDFS_RECOVERY_SECTOR_SIZE,
+                                &value);
         if (status != UdfsRecoveryProbeValidLayout)
             goto done;
         owned = BitmapReadByte(&graph->PhysicalOwned, i);
@@ -2322,8 +2338,12 @@ GraphRun(
         status = MapExtentByte(result, bitmapFile, 24ULL + (i >> 3), &bitmapLba, &bitmapOffset);
         if (status != UdfsRecoveryProbeValidLayout)
             goto done;
-        status = ReadCachedByte(
-            reader, result, &graph->MetadataBitmapCache, bitmapLba, bitmapOffset, &value);
+        status = ReadCachedByte(reader,
+                                result,
+                                &graph->MetadataBitmapCache,
+                                bitmapLba,
+                                bitmapOffset,
+                                &value);
         if (status != UdfsRecoveryProbeValidLayout)
             goto done;
         if ((value >> (i & 7)) & 1)
@@ -2345,8 +2365,9 @@ GraphRun(
                     status = ReadSector(reader, result, mirrorLba, graph->PhysicalBitmapCache.Data);
                     if (status != UdfsRecoveryProbeValidLayout)
                         goto done;
-                    if (RecoveryDifference(
-                            fsd, graph->PhysicalBitmapCache.Data, UDFS_RECOVERY_SECTOR_SIZE) != 0)
+                    if (RecoveryDifference(fsd,
+                                           graph->PhysicalBitmapCache.Data,
+                                           UDFS_RECOVERY_SECTOR_SIZE) != 0)
                     {
                         result->FailureLba = mainLba;
                         status = GRAPH_FAIL(UdfsRecoveryProbeCorrupt);
@@ -2488,14 +2509,13 @@ RecoveryAnchorCandidates(uint32_t sectorCount, uint32_t anchors[8])
  * anchor order (duplicate session/track candidates omitted), and never select
  * another anchor merely because an accepted anchor's ownership graph fails. */
 static UDFS_RECOVERY_PROBE_STATUS
-ReadRecoveryDescriptors(
-    const UDFS_RECOVERY_READER *reader,
-    UDFS_RECOVERY_PROBE *result,
-    uint32_t start,
-    uint32_t bytes,
-    uint8_t *sector,
-    uint8_t *pd,
-    uint8_t *lvd)
+ReadRecoveryDescriptors(const UDFS_RECOVERY_READER *reader,
+                        UDFS_RECOVERY_PROBE *result,
+                        uint32_t start,
+                        uint32_t bytes,
+                        uint8_t *sector,
+                        uint8_t *pd,
+                        uint8_t *lvd)
 {
     UDFS_RECOVERY_PROBE_STATUS status;
     uint32_t i, count;
@@ -2562,12 +2582,11 @@ ReadRecoveryDescriptors(
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-SelectRecoveryDescriptors(
-    const UDFS_RECOVERY_READER *reader,
-    UDFS_RECOVERY_PROBE *result,
-    uint8_t *sector,
-    uint8_t *pd,
-    uint8_t *lvd)
+SelectRecoveryDescriptors(const UDFS_RECOVERY_READER *reader,
+                          UDFS_RECOVERY_PROBE *result,
+                          uint8_t *sector,
+                          uint8_t *pd,
+                          uint8_t *lvd)
 {
     UDFS_RECOVERY_PROBE_STATUS status = UdfsRecoveryProbeCorrupt;
     uint32_t anchors[8];
@@ -2624,17 +2643,16 @@ typedef struct _RECOVERY_INTEGRITY_WORK
  * current extent. The earlier CLOSED descriptor must not hide a later OPEN
  * checkpoint. Bound both each extent and the total walk before any repair. */
 static UDFS_RECOVERY_PROBE_STATUS
-ReadPrevailingIntegrityWorker(
-    const UDFS_RECOVERY_READER *reader,
-    UDFS_RECOVERY_PROBE *result,
-    uint32_t extentBytes,
-    uint32_t extentLba,
-    uint8_t *sector,
-    uint8_t *prevailing,
-    uint32_t *prevailingLba,
-    uint8_t *integrityType,
-    uint8_t *checksumRepair,
-    RECOVERY_INTEGRITY_WORK *work)
+ReadPrevailingIntegrityWorker(const UDFS_RECOVERY_READER *reader,
+                              UDFS_RECOVERY_PROBE *result,
+                              uint32_t extentBytes,
+                              uint32_t extentLba,
+                              uint8_t *sector,
+                              uint8_t *prevailing,
+                              uint32_t *prevailingLba,
+                              uint8_t *integrityType,
+                              uint8_t *checksumRepair,
+                              RECOVERY_INTEGRITY_WORK *work)
 {
     uint32_t visited = 0;
     uint32_t anchors[8];
@@ -2755,14 +2773,16 @@ ReadPrevailingIntegrityWorker(
             }
             if (kind != 9)
                 return UdfsRecoveryProbeCorrupt;
-            status = NormalizeOpenLvidTag(
-                sector, lba,
-                linkedFromClosed && count == 1 && i == 0 && Read16(sector + 2) == previousVersion &&
-                        Read16(sector + 6) == previousSerial &&
-                        Read16(sector + 10) == previousCrcLength
-                    ? 2
-                    : 0,
-                linkedFromClosed ? previousClosed : NULL, &repaired);
+            status = NormalizeOpenLvidTag(sector,
+                                          lba,
+                                          linkedFromClosed && count == 1 && i == 0 &&
+                                                  Read16(sector + 2) == previousVersion &&
+                                                  Read16(sector + 6) == previousSerial &&
+                                                  Read16(sector + 10) == previousCrcLength
+                                              ? 2
+                                              : 0,
+                                          linkedFromClosed ? previousClosed : NULL,
+                                          &repaired);
             if (status == UdfsRecoveryProbeValidLayout &&
                 ((linkedFromClosed && count == 1 && i == 0) ||
                  (unlinkedLegacyCandidate && lba == journalTargetLba)) &&
@@ -2786,12 +2806,15 @@ ReadPrevailingIntegrityWorker(
                         uint64_t gap = journalGeneration - targetGeneration;
                         if (gap != 1 && !(gap == 2 && Read32(journalOpen + 162) == 1))
                             return UdfsRecoveryProbeCorrupt;
-                        status = NormalizeLvidFromJournal(
-                            sector, lba, journalOpen, journalOpenLba,
-                            olderGeneration && olderGeneration + 1 == journalGeneration
-                                ? olderJournal
-                                : NULL,
-                            &repaired);
+                        status = NormalizeLvidFromJournal(sector,
+                                                          lba,
+                                                          journalOpen,
+                                                          journalOpenLba,
+                                                          olderGeneration && olderGeneration + 1 ==
+                                                                                 journalGeneration
+                                                              ? olderJournal
+                                                              : NULL,
+                                                          &repaired);
                     }
                     else if (targetGeneration == journalGeneration)
                     {
@@ -2814,7 +2837,10 @@ ReadPrevailingIntegrityWorker(
                 ((linkedFromClosed && count == 1 && i == 0) || unlinkedLegacyCandidate))
             {
                 status = NormalizeLvidFromJournal(
-                    sector, lba, journalOpen, journalOpenLba,
+                    sector,
+                    lba,
+                    journalOpen,
+                    journalOpenLba,
                     olderGeneration && olderGeneration + 1 == journalGeneration ? olderJournal
                                                                                 : NULL,
                     &repaired);
@@ -3009,16 +3035,15 @@ ReadPrevailingIntegrityWorker(
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-ReadPrevailingIntegrity(
-    const UDFS_RECOVERY_READER *reader,
-    UDFS_RECOVERY_PROBE *result,
-    uint32_t extentBytes,
-    uint32_t extentLba,
-    uint8_t *sector,
-    uint8_t *prevailing,
-    uint32_t *prevailingLba,
-    uint8_t *integrityType,
-    uint8_t *checksumRepair)
+ReadPrevailingIntegrity(const UDFS_RECOVERY_READER *reader,
+                        UDFS_RECOVERY_PROBE *result,
+                        uint32_t extentBytes,
+                        uint32_t extentLba,
+                        uint8_t *sector,
+                        uint8_t *prevailing,
+                        uint32_t *prevailingLba,
+                        uint8_t *integrityType,
+                        uint8_t *checksumRepair)
 {
     RECOVERY_INTEGRITY_WORK *work;
     UDFS_RECOVERY_PROBE_STATUS status;
@@ -3029,9 +3054,16 @@ ReadPrevailingIntegrity(
     if (!work)
         return UdfsRecoveryProbeNoMemory;
     memset(work, 0, sizeof(*work));
-    status = ReadPrevailingIntegrityWorker(
-        reader, result, extentBytes, extentLba, sector, prevailing, prevailingLba, integrityType,
-        checksumRepair, work);
+    status = ReadPrevailingIntegrityWorker(reader,
+                                           result,
+                                           extentBytes,
+                                           extentLba,
+                                           sector,
+                                           prevailing,
+                                           prevailingLba,
+                                           integrityType,
+                                           checksumRepair,
+                                           work);
     reader->Free(reader->Context, work);
     return status;
 }
@@ -3087,18 +3119,24 @@ UdfsRecoveryPeekIntegrity(const UDFS_RECOVERY_READER *reader, uint8_t *integrity
 
     extentBytes = Read32(lvd + 432) & 0x3fffffff;
     extentLba = Read32(lvd + 436);
-    status = ReadPrevailingIntegrity(
-        reader, scratch, extentBytes, extentLba, sector, NULL, NULL, integrityType, NULL);
+    status = ReadPrevailingIntegrity(reader,
+                                     scratch,
+                                     extentBytes,
+                                     extentLba,
+                                     sector,
+                                     NULL,
+                                     NULL,
+                                     integrityType,
+                                     NULL);
 done:
     reader->Free(reader->Context, work);
     return status;
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-ProbeLayout(
-    const UDFS_RECOVERY_READER *reader,
-    UDFS_RECOVERY_PROBE *result,
-    UDFS_RECOVERY_REPAIR_PLAN *plan)
+ProbeLayout(const UDFS_RECOVERY_READER *reader,
+            UDFS_RECOVERY_PROBE *result,
+            UDFS_RECOVERY_REPAIR_PLAN *plan)
 {
     RECOVERY_LAYOUT_WORK *work;
     uint8_t *sector, *pd, *lvd;
@@ -3208,10 +3246,10 @@ ProbeLayout(
                     goto done;
                 }
     }
-    else if (
-        mainFile->Count != mirrorFile->Count ||
-        RecoveryDifference(
-            mainFile->Items, mirrorFile->Items, mainFile->Count * sizeof(RECOVERY_EXTENT)) != 0)
+    else if (mainFile->Count != mirrorFile->Count ||
+             RecoveryDifference(mainFile->Items,
+                                mirrorFile->Items,
+                                mainFile->Count * sizeof(RECOVERY_EXTENT)) != 0)
     {
         status = UdfsRecoveryProbeCorrupt;
         goto done;
@@ -3298,11 +3336,13 @@ ProbeLayout(
         uint32_t byteOffset = 24 + i;
         uint32_t remaining = result->PartitionBlocks - i * 8;
         uint8_t value;
-        status = ReadCachedByte(
-            reader, result, physicalCache,
-            result->PartitionStart + result->PhysicalBitmapLbn +
-                byteOffset / UDFS_RECOVERY_SECTOR_SIZE,
-            byteOffset % UDFS_RECOVERY_SECTOR_SIZE, &value);
+        status = ReadCachedByte(reader,
+                                result,
+                                physicalCache,
+                                result->PartitionStart + result->PhysicalBitmapLbn +
+                                    byteOffset / UDFS_RECOVERY_SECTOR_SIZE,
+                                byteOffset % UDFS_RECOVERY_SECTOR_SIZE,
+                                &value);
         if (status != UdfsRecoveryProbeValidLayout)
             goto done;
         if (remaining < 8)
@@ -3356,8 +3396,12 @@ ProbeLayout(
                     result->MirrorDirectoryMainLinks = Read16(mainSector + 48);
                     result->MirrorDirectoryMirrorLinks = Read16(mirrorSector + 48);
                 }
-                else if (DirectoryFidPairLiveDeleted(
-                             mainSector, mirrorSector, i, &liveOnMirror, &childLbn, &recordOffset))
+                else if (DirectoryFidPairLiveDeleted(mainSector,
+                                                     mirrorSector,
+                                                     i,
+                                                     &liveOnMirror,
+                                                     &childLbn,
+                                                     &recordOffset))
                 {
                     result->FidSplitCount = 1;
                     result->FidSplitLbn = i;
@@ -3379,9 +3423,15 @@ ProbeLayout(
     }
     result->BitmapContentsScanned = 1;
 
-    status = ReadPrevailingIntegrity(
-        reader, result, Read32(lvd + 432) & 0x3fffffff, Read32(lvd + 436), sector, prevailingLvid,
-        &result->PrevailingLvidLba, &result->LvidIntegrityType, &result->LvidTagRepairMode);
+    status = ReadPrevailingIntegrity(reader,
+                                     result,
+                                     Read32(lvd + 432) & 0x3fffffff,
+                                     Read32(lvd + 436),
+                                     sector,
+                                     prevailingLvid,
+                                     &result->PrevailingLvidLba,
+                                     &result->LvidIntegrityType,
+                                     &result->LvidTagRepairMode);
     if (status != UdfsRecoveryProbeValidLayout)
         goto done;
     if (Read16(prevailingLvid + 10) < 136 - 16)
@@ -3406,8 +3456,15 @@ ProbeLayout(
                                 result->LvidMetadataFreeBlocks == result->MetadataFreeBlocks &&
                                 result->LvidPhysicalSizeBlocks == result->PartitionBlocks &&
                                 result->LvidMetadataSizeBlocks == result->MetadataBlocks;
-    status = GraphRun(
-        reader, result, mainFile, mirrorFile, bitmapFile, lvd, bitmapExtentBytes, plan, sector);
+    status = GraphRun(reader,
+                      result,
+                      mainFile,
+                      mirrorFile,
+                      bitmapFile,
+                      lvd,
+                      bitmapExtentBytes,
+                      plan,
+                      sector);
     if (result->OwnershipGraphScanned)
         result->LvidCountersMatch = result->LvidCountersMatch &&
                                     result->LvidFileCount == result->FilesVisited &&
@@ -3523,12 +3580,11 @@ typedef struct _LEGACY_BOOTSTRAP_SCRATCH
  * their existing recovery policy. The validated first LVID and both empty
  * slots become part of the stale-plan check in ApplyRepair. */
 static UDFS_RECOVERY_PROBE_STATUS
-PrepareLegacyJournalBootstrapInner(
-    const UDFS_RECOVERY_READER *reader,
-    const UDFS_RECOVERY_PROBE *probe,
-    const uint8_t recordingTime[12],
-    UDFS_RECOVERY_REPAIR_PLAN *plan,
-    LEGACY_BOOTSTRAP_SCRATCH *scratch)
+PrepareLegacyJournalBootstrapInner(const UDFS_RECOVERY_READER *reader,
+                                   const UDFS_RECOVERY_PROBE *probe,
+                                   const uint8_t recordingTime[12],
+                                   UDFS_RECOVERY_REPAIR_PLAN *plan,
+                                   LEGACY_BOOTSTRAP_SCRATCH *scratch)
 {
     UDFS_RECOVERY_PROBE *check = &scratch->Check;
     UDFS_RECOVERY_PROBE_STATUS status;
@@ -3624,11 +3680,10 @@ PrepareLegacyJournalBootstrapInner(
 }
 
 static UDFS_RECOVERY_PROBE_STATUS
-PrepareLegacyJournalBootstrap(
-    const UDFS_RECOVERY_READER *reader,
-    const UDFS_RECOVERY_PROBE *probe,
-    const uint8_t recordingTime[12],
-    UDFS_RECOVERY_REPAIR_PLAN *plan)
+PrepareLegacyJournalBootstrap(const UDFS_RECOVERY_READER *reader,
+                              const UDFS_RECOVERY_PROBE *probe,
+                              const uint8_t recordingTime[12],
+                              UDFS_RECOVERY_REPAIR_PLAN *plan)
 {
     LEGACY_BOOTSTRAP_SCRATCH *scratch;
     UDFS_RECOVERY_PROBE_STATUS status;
@@ -3674,11 +3729,10 @@ BootstrapSlotReplaceable(const uint8_t *before, const uint8_t *after)
 }
 
 UDFS_RECOVERY_PROBE_STATUS
-UdfsRecoveryPrepareRepair(
-    const UDFS_RECOVERY_READER *reader,
-    const UDFS_RECOVERY_PROBE *probe,
-    const uint8_t recordingTime[12],
-    UDFS_RECOVERY_REPAIR_PLAN *plan)
+UdfsRecoveryPrepareRepair(const UDFS_RECOVERY_READER *reader,
+                          const UDFS_RECOVERY_PROBE *probe,
+                          const uint8_t recordingTime[12],
+                          UDFS_RECOVERY_REPAIR_PLAN *plan)
 {
     UDFS_RECOVERY_PROBE check;
     UDFS_RECOVERY_PROBE_STATUS status;
@@ -3742,9 +3796,10 @@ UdfsRecoveryPrepareRepair(
         status = ReadSector(reader, &check, plan->JournalOpenLvidLba, plan->JournalOpenLvid);
         if (status != UdfsRecoveryProbeValidLayout)
             goto done;
-        if (!JournalOpenValid(
-                plan->JournalOpenLvid, plan->JournalOpenLvidLba, edit->Lba,
-                plan->PrecedingClosedLvid) ||
+        if (!JournalOpenValid(plan->JournalOpenLvid,
+                              plan->JournalOpenLvidLba,
+                              edit->Lba,
+                              plan->PrecedingClosedLvid) ||
             Read64(plan->JournalOpenLvid + 150) != probe->JournalGeneration)
         {
             status = UdfsRecoveryProbeCorrupt;
@@ -3759,18 +3814,24 @@ UdfsRecoveryPrepareRepair(
             status = UdfsRecoveryProbeCorrupt;
             goto done;
         }
-        status = ReadSector(
-            reader, &check, plan->JournalNextLvidEdit.Lba, plan->JournalNextLvidEdit.Before);
+        status = ReadSector(reader,
+                            &check,
+                            plan->JournalNextLvidEdit.Lba,
+                            plan->JournalNextLvidEdit.Before);
         if (status != UdfsRecoveryProbeValidLayout)
             goto done;
-        if (JournalOpenValid(
-                plan->JournalNextLvidEdit.Before, plan->JournalNextLvidEdit.Lba, edit->Lba,
-                plan->PrecedingClosedLvid) &&
+        if (JournalOpenValid(plan->JournalNextLvidEdit.Before,
+                             plan->JournalNextLvidEdit.Lba,
+                             edit->Lba,
+                             plan->PrecedingClosedLvid) &&
             Read64(plan->JournalNextLvidEdit.Before + 150) + 1 == probe->JournalGeneration)
             previousJournal = plan->JournalNextLvidEdit.Before;
-        status = NormalizeLvidFromJournal(
-            normalizedLvid, edit->Lba, plan->JournalOpenLvid, plan->JournalOpenLvidLba,
-            previousJournal, &repaired);
+        status = NormalizeLvidFromJournal(normalizedLvid,
+                                          edit->Lba,
+                                          plan->JournalOpenLvid,
+                                          plan->JournalOpenLvidLba,
+                                          previousJournal,
+                                          &repaired);
     }
     else if (probe->LvidTagRepairMode == 0 && probe->JournalOpenLvidLba)
     {
@@ -3794,13 +3855,16 @@ UdfsRecoveryPrepareRepair(
         status = ReadSector(reader, &check, plan->JournalOpenLvidLba, plan->JournalOpenLvid);
         if (status != UdfsRecoveryProbeValidLayout)
             goto done;
-        status = ReadSector(
-            reader, &check, plan->JournalNextLvidEdit.Lba, plan->JournalNextLvidEdit.Before);
+        status = ReadSector(reader,
+                            &check,
+                            plan->JournalNextLvidEdit.Lba,
+                            plan->JournalNextLvidEdit.Before);
         if (status != UdfsRecoveryProbeValidLayout)
             goto done;
-        if (!JournalOpenValid(
-                plan->JournalOpenLvid, plan->JournalOpenLvidLba, edit->Lba,
-                plan->PrecedingClosedLvid) ||
+        if (!JournalOpenValid(plan->JournalOpenLvid,
+                              plan->JournalOpenLvidLba,
+                              edit->Lba,
+                              plan->PrecedingClosedLvid) ||
             Read64(plan->JournalOpenLvid + 150) != probe->JournalGeneration)
         {
             status = UdfsRecoveryProbeCorrupt;
@@ -3821,9 +3885,10 @@ UdfsRecoveryPrepareRepair(
             }
         if ((alternateEmpty && probe->JournalOtherDamaged) ||
             (!alternateEmpty && !probe->JournalOtherDamaged &&
-             (!JournalOpenValid(
-                  plan->JournalNextLvidEdit.Before, plan->JournalNextLvidEdit.Lba, edit->Lba,
-                  plan->PrecedingClosedLvid) ||
+             (!JournalOpenValid(plan->JournalNextLvidEdit.Before,
+                                plan->JournalNextLvidEdit.Lba,
+                                edit->Lba,
+                                plan->PrecedingClosedLvid) ||
               Read64(plan->JournalNextLvidEdit.Before + 150) + 1 != probe->JournalGeneration)))
         {
             status = UdfsRecoveryProbeCorrupt;
@@ -3833,9 +3898,12 @@ UdfsRecoveryPrepareRepair(
     }
     else
     {
-        status = NormalizeOpenLvidTag(
-            normalizedLvid, edit->Lba, probe->LvidTagRepairMode,
-            probe->LvidTagRepairMode == 2 ? plan->PrecedingClosedLvid : NULL, &repaired);
+        status =
+            NormalizeOpenLvidTag(normalizedLvid,
+                                 edit->Lba,
+                                 probe->LvidTagRepairMode,
+                                 probe->LvidTagRepairMode == 2 ? plan->PrecedingClosedLvid : NULL,
+                                 &repaired);
     }
     if (status != UdfsRecoveryProbeValidLayout || repaired != probe->LvidTagRepairMode)
     {
@@ -3893,9 +3961,8 @@ UdfsRecoveryPrepareRepair(
             status = UdfsRecoveryProbeCorrupt;
             goto done;
         }
-        Write64(
-            edit->After + 150,
-            probe->JournalGeneration + (Read32(plan->JournalOpenLvid + 162) == 0));
+        Write64(edit->After + 150,
+                probe->JournalGeneration + (Read32(plan->JournalOpenLvid + 162) == 0));
         Write32(edit->After + 162, 1);
     }
     status = PrepareLegacyJournalBootstrap(reader, probe, recordingTime, plan);
@@ -3945,10 +4012,13 @@ UdfsRecoveryPrepareRepair(
         Write32(journal->After + 28, 0);
         RetagLvid(journal->After, journal->Lba);
         if (!JournalOpenValid(journal->After, journal->Lba, edit->Lba, plan->PrecedingClosedLvid) ||
-            (plan->JournalOtherDamaged &&
-             !TornInactiveJournalReplaceable(
-                 journal->Before, journal->After, plan->JournalOpenLvid, journal->Lba, edit->Lba,
-                 plan->PrecedingClosedLvid, normalizedLvid)))
+            (plan->JournalOtherDamaged && !TornInactiveJournalReplaceable(journal->Before,
+                                                                          journal->After,
+                                                                          plan->JournalOpenLvid,
+                                                                          journal->Lba,
+                                                                          edit->Lba,
+                                                                          plan->PrecedingClosedLvid,
+                                                                          normalizedLvid)))
             status = UdfsRecoveryProbeCorrupt;
     }
     if (status == UdfsRecoveryProbeValidLayout && plan->LegacyJournalBootstrap)
@@ -3973,10 +4043,9 @@ done:
 }
 
 UDFS_RECOVERY_PROBE_STATUS
-UdfsRecoveryApplyRepair(
-    const UDFS_RECOVERY_READER *reader,
-    const UDFS_RECOVERY_REPAIR_PLAN *plan,
-    UDFS_RECOVERY_PROBE *after)
+UdfsRecoveryApplyRepair(const UDFS_RECOVERY_READER *reader,
+                        const UDFS_RECOVERY_REPAIR_PLAN *plan,
+                        UDFS_RECOVERY_PROBE *after)
 {
     uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE];
     UDFS_RECOVERY_PROBE_STATUS status;
@@ -4023,21 +4092,24 @@ UdfsRecoveryApplyRepair(
             journal->Lba >= reader->SectorCount || journal->Lba == plan->LvidEdit.Lba ||
             journal->Lba == plan->JournalOpenLvidLba ||
             journal->Lba == plan->PrecedingClosedLvidLba ||
-            !JournalOpenValid(
-                plan->JournalOpenLvid, plan->JournalOpenLvidLba, plan->LvidEdit.Lba,
-                plan->PrecedingClosedLvid) ||
+            !JournalOpenValid(plan->JournalOpenLvid,
+                              plan->JournalOpenLvidLba,
+                              plan->LvidEdit.Lba,
+                              plan->PrecedingClosedLvid) ||
             (!recoveryReady &&
-             (!JournalOpenValid(
-                  journal->After, journal->Lba, plan->LvidEdit.Lba, plan->PrecedingClosedLvid) ||
+             (!JournalOpenValid(journal->After,
+                                journal->Lba,
+                                plan->LvidEdit.Lba,
+                                plan->PrecedingClosedLvid) ||
               Read64(plan->JournalOpenLvid + 150) == UINT64_MAX ||
               Read64(journal->After + 150) != Read64(plan->JournalOpenLvid + 150) + 1)) ||
             Read64(plan->LvidEdit.After + 150) !=
                 Read64(plan->JournalOpenLvid + 150) + !recoveryReady ||
             Read32(plan->LvidEdit.After + 162) != 1)
             return UdfsRecoveryProbeInvalidInput;
-        memcpy(
-            sector, recoveryReady ? plan->JournalOpenLvid : journal->After,
-            UDFS_RECOVERY_SECTOR_SIZE);
+        memcpy(sector,
+               recoveryReady ? plan->JournalOpenLvid : journal->After,
+               UDFS_RECOVERY_SECTOR_SIZE);
         Write32(sector + 28, 1);
         RetagLvid(sector, plan->LvidEdit.Lba);
         if (RecoveryDifference(sector, plan->LvidEdit.After, UDFS_RECOVERY_SECTOR_SIZE) != 0)
@@ -4064,12 +4136,15 @@ UdfsRecoveryApplyRepair(
             journal->Lba >= reader->SectorCount || journal->Lba == plan->LvidEdit.Lba ||
             journal->Lba == plan->JournalOpenLvidLba ||
             journal->Lba == plan->PrecedingClosedLvidLba ||
-            !JournalOpenValid(
-                plan->JournalOpenLvid, plan->JournalOpenLvidLba, plan->LvidEdit.Lba,
-                plan->PrecedingClosedLvid) ||
+            !JournalOpenValid(plan->JournalOpenLvid,
+                              plan->JournalOpenLvidLba,
+                              plan->LvidEdit.Lba,
+                              plan->PrecedingClosedLvid) ||
             Read64(plan->JournalOpenLvid + 150) == UINT64_MAX ||
-            !JournalOpenValid(
-                journal->After, journal->Lba, plan->LvidEdit.Lba, plan->PrecedingClosedLvid) ||
+            !JournalOpenValid(journal->After,
+                              journal->Lba,
+                              plan->LvidEdit.Lba,
+                              plan->PrecedingClosedLvid) ||
             Read64(journal->After + 150) != Read64(plan->JournalOpenLvid + 150) + 1 ||
             Read32(journal->After + 162) != 1 ||
             Read64(plan->LvidEdit.After + 150) != Read64(journal->After + 150) ||
@@ -4092,13 +4167,18 @@ UdfsRecoveryApplyRepair(
             }
         if ((alternateEmpty && plan->JournalOtherDamaged) ||
             (!alternateEmpty && !plan->JournalOtherDamaged &&
-             (!JournalOpenValid(
-                  journal->Before, journal->Lba, plan->LvidEdit.Lba, plan->PrecedingClosedLvid) ||
+             (!JournalOpenValid(journal->Before,
+                                journal->Lba,
+                                plan->LvidEdit.Lba,
+                                plan->PrecedingClosedLvid) ||
               Read64(journal->Before + 150) + 1 != Read64(plan->JournalOpenLvid + 150))) ||
-            (plan->JournalOtherDamaged &&
-             !TornInactiveJournalReplaceable(
-                 journal->Before, journal->After, plan->JournalOpenLvid, journal->Lba,
-                 plan->LvidEdit.Lba, plan->PrecedingClosedLvid, sector)))
+            (plan->JournalOtherDamaged && !TornInactiveJournalReplaceable(journal->Before,
+                                                                          journal->After,
+                                                                          plan->JournalOpenLvid,
+                                                                          journal->Lba,
+                                                                          plan->LvidEdit.Lba,
+                                                                          plan->PrecedingClosedLvid,
+                                                                          sector)))
             return UdfsRecoveryProbeInvalidInput;
         status = ReadSector(reader, after, plan->JournalOpenLvidLba, sector);
         if (status != UdfsRecoveryProbeValidLayout)
@@ -4118,8 +4198,10 @@ UdfsRecoveryApplyRepair(
             journal->Lba + 1 == plan->LvidEdit.Lba ||
             plan->PrecedingClosedLvidLba + 1 != plan->LvidEdit.Lba ||
             Read32(plan->PrecedingClosedLvid + 28) != 0 ||
-            !JournalOpenValid(
-                journal->After, journal->Lba, plan->LvidEdit.Lba, plan->PrecedingClosedLvid) ||
+            !JournalOpenValid(journal->After,
+                              journal->Lba,
+                              plan->LvidEdit.Lba,
+                              plan->PrecedingClosedLvid) ||
             Read64(journal->After + 150) != 1 || Read32(journal->After + 162) != 1)
             return UdfsRecoveryProbeInvalidInput;
         memcpy(sector, journal->After, UDFS_RECOVERY_SECTOR_SIZE);
@@ -4143,21 +4225,28 @@ UdfsRecoveryApplyRepair(
     if (plan->LvidTagRepairMode == 3)
     {
         const uint8_t *previousJournal = NULL;
-        if (JournalOpenValid(
-                plan->JournalNextLvidEdit.Before, plan->JournalNextLvidEdit.Lba, plan->LvidEdit.Lba,
-                plan->PrecedingClosedLvid) &&
+        if (JournalOpenValid(plan->JournalNextLvidEdit.Before,
+                             plan->JournalNextLvidEdit.Lba,
+                             plan->LvidEdit.Lba,
+                             plan->PrecedingClosedLvid) &&
             Read64(plan->JournalNextLvidEdit.Before + 150) + 1 ==
                 Read64(plan->JournalOpenLvid + 150))
             previousJournal = plan->JournalNextLvidEdit.Before;
-        status = NormalizeLvidFromJournal(
-            sector, plan->LvidEdit.Lba, plan->JournalOpenLvid, plan->JournalOpenLvidLba,
-            previousJournal, &repaired);
+        status = NormalizeLvidFromJournal(sector,
+                                          plan->LvidEdit.Lba,
+                                          plan->JournalOpenLvid,
+                                          plan->JournalOpenLvidLba,
+                                          previousJournal,
+                                          &repaired);
     }
     else
     {
-        status = NormalizeOpenLvidTag(
-            sector, plan->LvidEdit.Lba, plan->LvidTagRepairMode,
-            plan->LvidTagRepairMode == 2 ? plan->PrecedingClosedLvid : NULL, &repaired);
+        status =
+            NormalizeOpenLvidTag(sector,
+                                 plan->LvidEdit.Lba,
+                                 plan->LvidTagRepairMode,
+                                 plan->LvidTagRepairMode == 2 ? plan->PrecedingClosedLvid : NULL,
+                                 &repaired);
     }
     if (status != UdfsRecoveryProbeValidLayout || repaired != plan->LvidTagRepairMode)
         return UdfsRecoveryProbeInvalidInput;
@@ -4189,8 +4278,9 @@ UdfsRecoveryApplyRepair(
                 UdfsRecoveryProbeValidLayout ||
             ValidateTag(edit->After, kind, Read32(edit->Before + 12)) !=
                 UdfsRecoveryProbeValidLayout ||
-            !DirectoryFePairDiffersOnlyInLinkCount(
-                edit->Before, edit->After, Read32(edit->Before + 12)))
+            !DirectoryFePairDiffersOnlyInLinkCount(edit->Before,
+                                                   edit->After,
+                                                   Read32(edit->Before + 12)))
             return UdfsRecoveryProbeInvalidInput;
         for (j = 0; j < plan->BitmapEditCount; ++j)
             if (edit->Lba == plan->BitmapEdits[j].Lba)
@@ -4211,9 +4301,12 @@ UdfsRecoveryApplyRepair(
         uint32_t child, recordOffset;
         if (edit->Lba >= reader->SectorCount || plan->FidLiveLba >= reader->SectorCount ||
             edit->Lba == plan->FidLiveLba || edit->Lba == plan->LvidEdit.Lba ||
-            !DirectoryFidPairLiveDeleted(
-                edit->Before, edit->After, plan->FidEditLogicalLbn, &liveOnMirror, &child,
-                &recordOffset) ||
+            !DirectoryFidPairLiveDeleted(edit->Before,
+                                         edit->After,
+                                         plan->FidEditLogicalLbn,
+                                         &liveOnMirror,
+                                         &child,
+                                         &recordOffset) ||
             liveOnMirror != 1)
             return UdfsRecoveryProbeInvalidInput;
         for (j = 0; j < plan->BitmapEditCount; ++j)
@@ -4272,8 +4365,9 @@ UdfsRecoveryApplyRepair(
             return UdfsRecoveryProbeIoError;
     }
     for (i = 0; i < plan->BitmapEditCount; ++i)
-        if (reader->WriteSector(
-                reader->Context, plan->BitmapEdits[i].Lba, plan->BitmapEdits[i].After) != 0)
+        if (reader->WriteSector(reader->Context,
+                                plan->BitmapEdits[i].Lba,
+                                plan->BitmapEdits[i].After) != 0)
             return UdfsRecoveryProbeIoError;
     /* Flush is required even for zero bitmap edits: a prior interrupted
      * attempt may have left the newly allocated bits in a device cache. */

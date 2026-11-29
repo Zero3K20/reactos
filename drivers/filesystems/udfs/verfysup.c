@@ -49,8 +49,8 @@ Return Value:
 
     IoAcquireVpbSpinLock(&SavedIrql);
 
-#pragma prefast(                                                                                   \
-    suppress : 28175, "this is a filesystem driver, touching the size member is allowed")
+#pragma prefast(suppress : 28175,                                                                  \
+                "this is a filesystem driver, touching the size member is allowed")
     if (Vcb->Vpb == Vcb->Vpb->RealDevice->Vpb)
     {
 
@@ -90,9 +90,8 @@ UDFVerifyVcb(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
     BOOLEAN ForceVerify = FALSE;
     BOOLEAN DevMarkedForVerify;
 
-    ASSERT(
-        ExIsResourceAcquiredExclusiveLite(&Vcb->VcbResource) ||
-        ExIsResourceAcquiredSharedLite(&Vcb->VcbResource));
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->VcbResource) ||
+           ExIsResourceAcquiredSharedLite(&Vcb->VcbResource));
 
     // Fail immediately if the volume is in the progress of being dismounted
     // or has been marked invalid.
@@ -124,10 +123,16 @@ UDFVerifyVcb(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         if (Vcb->VcbCondition != VcbMountInProgress)
         {
 
-            Status = UDFPerformDevIoCtrl(
-                (Vcb->Vpb->RealDevice->DeviceType == FILE_DEVICE_CD_ROM ? IOCTL_CDROM_CHECK_VERIFY
-                                                                        : IOCTL_DISK_CHECK_VERIFY),
-                Vcb->TargetDeviceObject, NULL, 0, &MediaChangeCount, sizeof(ULONG), FALSE, &Iosb);
+            Status = UDFPerformDevIoCtrl((Vcb->Vpb->RealDevice->DeviceType == FILE_DEVICE_CD_ROM
+                                              ? IOCTL_CDROM_CHECK_VERIFY
+                                              : IOCTL_DISK_CHECK_VERIFY),
+                                         Vcb->TargetDeviceObject,
+                                         NULL,
+                                         0,
+                                         &MediaChangeCount,
+                                         sizeof(ULONG),
+                                         FALSE,
+                                         &Iosb);
 
             if (Iosb.Information != sizeof(ULONG))
             {
@@ -275,9 +280,8 @@ UDFVerifyVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
 
     // We check that we are talking to a Cdrom or HDD device.
 
-    ASSERT(
-        Vpb->RealDevice->DeviceType == FILE_DEVICE_CD_ROM ||
-        Vpb->RealDevice->DeviceType == FILE_DEVICE_DISK);
+    ASSERT(Vpb->RealDevice->DeviceType == FILE_DEVICE_CD_ROM ||
+           Vpb->RealDevice->DeviceType == FILE_DEVICE_DISK);
 
     ASSERT(FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT));
 
@@ -317,10 +321,16 @@ UDFVerifyVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
 
         // Verify that there is a disk here.
 
-        Status = UDFPerformDevIoCtrl(
-            (Vpb->RealDevice->DeviceType == FILE_DEVICE_CD_ROM ? IOCTL_CDROM_CHECK_VERIFY
-                                                               : IOCTL_DISK_CHECK_VERIFY),
-            Vcb->TargetDeviceObject, NULL, 0, &MediaChangeCount, sizeof(ULONG), TRUE, &Iosb);
+        Status = UDFPerformDevIoCtrl((Vpb->RealDevice->DeviceType == FILE_DEVICE_CD_ROM
+                                          ? IOCTL_CDROM_CHECK_VERIFY
+                                          : IOCTL_DISK_CHECK_VERIFY),
+                                     Vcb->TargetDeviceObject,
+                                     NULL,
+                                     0,
+                                     &MediaChangeCount,
+                                     sizeof(ULONG),
+                                     TRUE,
+                                     &Iosb);
 
         if (!NT_SUCCESS(Status))
         {
@@ -808,8 +818,8 @@ UDFDismountVcb(PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN FlushBeforeDismo
             Vcb->SwapVpb->Size = sizeof(VPB);
             Vcb->SwapVpb->RealDevice = OldVpb->RealDevice;
 
-#pragma prefast(                                                                                   \
-    suppress : 28175, "this is a filesystem driver, touching the size member is allowed")
+#pragma prefast(suppress : 28175,                                                                  \
+                "this is a filesystem driver, touching the size member is allowed")
             Vcb->SwapVpb->RealDevice->Vpb = Vcb->SwapVpb;
 
             Vcb->SwapVpb->Flags = FlagOn(OldVpb->Flags, VPB_REMOVE_PENDING);

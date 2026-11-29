@@ -18,16 +18,14 @@
  * stays near 4 MB. */
 #define UDFS_RECOVERY_MAX_BITMAP_EDITS 4096U
 
-typedef int (*UdfsRecoveryReadSector)(
-    void *context,
-    uint32_t lba,
-    uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE]);
+typedef int (*UdfsRecoveryReadSector)(void *context,
+                                      uint32_t lba,
+                                      uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE]);
 typedef void *(*UdfsRecoveryAllocate)(void *context, size_t bytes);
 typedef void (*UdfsRecoveryFree)(void *context, void *buffer);
-typedef int (*UdfsRecoveryWriteSector)(
-    void *context,
-    uint32_t lba,
-    const uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE]);
+typedef int (*UdfsRecoveryWriteSector)(void *context,
+                                       uint32_t lba,
+                                       const uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE]);
 typedef int (*UdfsRecoveryFlush)(void *context);
 
 typedef struct _UDFS_RECOVERY_READER
@@ -205,16 +203,14 @@ UDFS_RECOVERY_PROBE_STATUS
 UdfsRecoveryPeekIntegrity(const UDFS_RECOVERY_READER *reader, uint8_t *integrityType);
 
 UDFS_RECOVERY_PROBE_STATUS
-UdfsRecoveryPrepareRepair(
-    const UDFS_RECOVERY_READER *reader,
-    const UDFS_RECOVERY_PROBE *probe,
-    const uint8_t recordingTime[12],
-    UDFS_RECOVERY_REPAIR_PLAN *plan);
+UdfsRecoveryPrepareRepair(const UDFS_RECOVERY_READER *reader,
+                          const UDFS_RECOVERY_PROBE *probe,
+                          const uint8_t recordingTime[12],
+                          UDFS_RECOVERY_REPAIR_PLAN *plan);
 
 UDFS_RECOVERY_PROBE_STATUS
-UdfsRecoveryApplyRepair(
-    const UDFS_RECOVERY_READER *reader,
-    const UDFS_RECOVERY_REPAIR_PLAN *plan,
-    UDFS_RECOVERY_PROBE *after);
+UdfsRecoveryApplyRepair(const UDFS_RECOVERY_READER *reader,
+                        const UDFS_RECOVERY_REPAIR_PLAN *plan,
+                        UDFS_RECOVERY_PROBE *after);
 
 #endif

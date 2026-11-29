@@ -22,11 +22,10 @@ BOOLEAN
 RegTGetDwordValue(IN HKEY hRootKey, IN PCWSTR RegistryPath, IN PCWSTR Name, IN PULONG pUlong);
 
 BOOLEAN
-RegTGetStringValue(
-    IN HKEY hRootKey,
-    IN PCWSTR RegistryPath,
-    IN PCWSTR Name,
-    IN PWCHAR pStr,
-    IN ULONG MaxLen);
+RegTGetStringValue(IN HKEY hRootKey,
+                   IN PCWSTR RegistryPath,
+                   IN PCWSTR Name,
+                   IN PWCHAR pStr,
+                   IN ULONG MaxLen);
 
 #endif //__MULTIENV_REG_TOOLS__H__

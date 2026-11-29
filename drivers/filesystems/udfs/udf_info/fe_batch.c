@@ -7,13 +7,12 @@
  * All validation precedes the first write; short and overreported completion
  * retain the entire set for idempotent retry by the owning FCBs. */
 NTSTATUS
-UDFCommitFileEntryBatch(
-    PUDF_FE_BATCH_WRITE Entries,
-    uint32 Count,
-    int8 *TransferBuffer,
-    uint32 *Order,
-    PUDF_FE_BATCH_IO Write,
-    void *Context)
+UDFCommitFileEntryBatch(PUDF_FE_BATCH_WRITE Entries,
+                        uint32 Count,
+                        int8 *TransferBuffer,
+                        uint32 *Order,
+                        PUDF_FE_BATCH_IO Write,
+                        void *Context)
 {
     uint32 i, j, index, first, sectors;
     NTSTATUS status;
@@ -57,14 +56,17 @@ UDFCommitFileEntryBatch(
                Entries[Order[first + sectors]].Lba == Entries[index].Lba + sectors)
             sectors++;
         for (i = 0; i < sectors; i++)
-            RtlCopyMemory(
-                TransferBuffer + i * UDF_FE_BATCH_SECTOR, Entries[Order[first + i]].Bytes,
-                UDF_FE_BATCH_SECTOR);
+            RtlCopyMemory(TransferBuffer + i * UDF_FE_BATCH_SECTOR,
+                          Entries[Order[first + i]].Bytes,
+                          UDF_FE_BATCH_SECTOR);
         written = 0;
         requested = sectors * UDF_FE_BATCH_SECTOR;
-        status = Write(
-            Context, Entries[index].Partition, Entries[index].Lba, sectors, TransferBuffer,
-            &written);
+        status = Write(Context,
+                       Entries[index].Partition,
+                       Entries[index].Lba,
+                       sectors,
+                       TransferBuffer,
+                       &written);
         if (!NT_SUCCESS(status))
             return status;
         if (written != requested)

@@ -27,45 +27,43 @@
 _When_(RelatedTypeOfOpen != UnopenedFileObject, _At_(RelatedCcb, _In_))
     _When_(RelatedTypeOfOpen == UnopenedFileObject, _At_(RelatedCcb, _In_opt_))
         _When_(RelatedTypeOfOpen != UnopenedFileObject, _At_(RelatedFileName, _In_))
-            _When_(RelatedTypeOfOpen == UnopenedFileObject, _At_(RelatedFileName, _In_opt_))
-                NTSTATUS UDFNormalizeFileNames(
-                    _Inout_ PIRP_CONTEXT IrpContext,
-                    _In_ PVCB Vcb,
-                    _In_ BOOLEAN OpenByFileId,
-                    _In_ TYPE_OF_OPEN RelatedTypeOfOpen,
-                    PCCB RelatedCcb,
-                    PUNICODE_STRING RelatedFileName,
-                    _Inout_ PUNICODE_STRING FileName,
-                    _Inout_ PUNICODE_STRING RemainingName);
+            _When_(RelatedTypeOfOpen == UnopenedFileObject,
+                   _At_(RelatedFileName, _In_opt_)) NTSTATUS
+    UDFNormalizeFileNames(_Inout_ PIRP_CONTEXT IrpContext,
+                          _In_ PVCB Vcb,
+                          _In_ BOOLEAN OpenByFileId,
+                          _In_ TYPE_OF_OPEN RelatedTypeOfOpen,
+                          PCCB RelatedCcb,
+                          PUNICODE_STRING RelatedFileName,
+                          _Inout_ PUNICODE_STRING FileName,
+                          _Inout_ PUNICODE_STRING RemainingName);
 
-_Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFCompleteFcbOpen(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PIO_STACK_LOCATION IrpSp,
-    _In_ PVCB Vcb,
-    _Inout_ PFCB *CurrentFcb,
-    _In_ TYPE_OF_OPEN TypeOfOpen,
-    _In_ ULONG UserCcbFlags,
-    _In_ ULONG CreateDisposition,
-    _In_ BOOLEAN VcbLocked,
-    _In_ ULONG DesiredInformation);
-
-NTSTATUS
-UDFOpenObjectByFileId(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PIO_STACK_LOCATION IrpSp,
-    _In_ PVCB Vcb,
-    _Inout_ PFCB *CurrentFcb);
+_Requires_lock_held_(_Global_critical_region_) NTSTATUS
+    UDFCompleteFcbOpen(_In_ PIRP_CONTEXT IrpContext,
+                       _In_ PIO_STACK_LOCATION IrpSp,
+                       _In_ PVCB Vcb,
+                       _Inout_ PFCB *CurrentFcb,
+                       _In_ TYPE_OF_OPEN TypeOfOpen,
+                       _In_ ULONG UserCcbFlags,
+                       _In_ ULONG CreateDisposition,
+                       _In_ BOOLEAN VcbLocked,
+                       _In_ ULONG DesiredInformation);
 
 NTSTATUS
-UDFSupersedeOrOverwriteFile(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFILE_OBJECT FileObject,
-    IN PVCB Vcb,
-    IN PFCB Fcb,
-    IN PUDF_FILE_INFO FileInfo,
-    IN LONGLONG AllocationSize,
-    IN ULONG FileAttributes,
-    IN BOOLEAN Supersede)
+UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
+                      _In_ PIO_STACK_LOCATION IrpSp,
+                      _In_ PVCB Vcb,
+                      _Inout_ PFCB *CurrentFcb);
+
+NTSTATUS
+UDFSupersedeOrOverwriteFile(IN PIRP_CONTEXT IrpContext,
+                            IN PFILE_OBJECT FileObject,
+                            IN PVCB Vcb,
+                            IN PFCB Fcb,
+                            IN PUDF_FILE_INFO FileInfo,
+                            IN LONGLONG AllocationSize,
+                            IN ULONG FileAttributes,
+                            IN BOOLEAN Supersede)
 {
     NTSTATUS RC;
     ULONG NewFileAttributes;
@@ -116,9 +114,9 @@ UDFSupersedeOrOverwriteFile(
             NewFileAttributes |= Fcb->FileAttributes;
         }
         // Write back to DirIndex
-        UDFAttributesToUDF(
-            UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo), FileInfo->Index),
-            FileInfo->Dloc->FileEntry, NewFileAttributes);
+        UDFAttributesToUDF(UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo), FileInfo->Index),
+                           FileInfo->Dloc->FileEntry,
+                           NewFileAttributes);
         // Update FCB cache
         Fcb->FileAttributes = NewFileAttributes;
 
@@ -204,17 +202,16 @@ UDFUndoFcbOpen(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PFCB Fcb, IN PFILE_OB
 *
 *************************************************************************/
 NTSTATUS
-UDFOpenExistingFcb(
-    IN PIRP_CONTEXT IrpContext,
-    IN PIO_STACK_LOCATION IrpSp,
-    IN PVCB Vcb,
-    IN PFILE_OBJECT FileObject,
-    IN PUDF_FILE_INFO NewFileInfo,
-    IN OUT PFCB *PtrNewFcb,
-    IN ULONG CreateDisposition,
-    IN BOOLEAN IgnoreCase,
-    IN PFILE_OBJECT RelatedFileObject OPTIONAL,
-    IN PFCB RelatedFcb OPTIONAL)
+UDFOpenExistingFcb(IN PIRP_CONTEXT IrpContext,
+                   IN PIO_STACK_LOCATION IrpSp,
+                   IN PVCB Vcb,
+                   IN PFILE_OBJECT FileObject,
+                   IN PUDF_FILE_INFO NewFileInfo,
+                   IN OUT PFCB *PtrNewFcb,
+                   IN ULONG CreateDisposition,
+                   IN BOOLEAN IgnoreCase,
+                   IN PFILE_OBJECT RelatedFileObject OPTIONAL,
+                   IN PFCB RelatedFcb OPTIONAL)
 {
     NTSTATUS Status;
     ULONG CcbFlags = 0;
@@ -295,10 +292,15 @@ UDFOpenExistingFcb(
     }
 
     // Create CCB, set share access, increment open counts
-    Status = UDFCompleteFcbOpen(
-        IrpContext, IrpSp, Vcb, PtrNewFcb, TypeOfOpen, CcbFlags, CreateDisposition,
-        FALSE, // VcbLocked
-        DesiredInformation);
+    Status = UDFCompleteFcbOpen(IrpContext,
+                                IrpSp,
+                                Vcb,
+                                PtrNewFcb,
+                                TypeOfOpen,
+                                CcbFlags,
+                                CreateDisposition,
+                                FALSE, // VcbLocked
+                                DesiredInformation);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -321,9 +323,9 @@ UDFOpenExistingFcb(
             {
 
                 Status = DeleteOnClose ? STATUS_CANNOT_DELETE : STATUS_SHARING_VIOLATION;
-                UDFPrint(
-                    ("UDF share: %wZ is mapped as an image, status %lx\n",
-                     &IrpSp->FileObject->FileName, Status));
+                UDFPrint(("UDF share: %wZ is mapped as an image, status %lx\n",
+                          &IrpSp->FileObject->FileName,
+                          Status));
                 goto UndoOpen;
             }
         }
@@ -391,9 +393,12 @@ UDFOpenExistingFcb(
         }
         else
         {
-            Status = UDFCheckAccessRights(
-                NULL, NULL, *PtrNewFcb, NULL,
-                FILE_WRITE_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES, 0);
+            Status = UDFCheckAccessRights(NULL,
+                                          NULL,
+                                          *PtrNewFcb,
+                                          NULL,
+                                          FILE_WRITE_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES,
+                                          0);
             if (!NT_SUCCESS(Status))
             {
                 AdPrint(("    Can't overwrite. Permission denied\n"));
@@ -410,19 +415,28 @@ UDFOpenExistingFcb(
         }
 
         // Truncate file and set attributes
-        Status = UDFSupersedeOrOverwriteFile(
-            IrpContext, FileObject, Vcb, *PtrNewFcb, NewFileInfo, AllocationSize, FileAttributes,
-            (BOOLEAN)(CreateDisposition == FILE_SUPERSEDE));
+        Status = UDFSupersedeOrOverwriteFile(IrpContext,
+                                             FileObject,
+                                             Vcb,
+                                             *PtrNewFcb,
+                                             NewFileInfo,
+                                             AllocationSize,
+                                             FileAttributes,
+                                             (BOOLEAN)(CreateDisposition == FILE_SUPERSEDE));
         if (!NT_SUCCESS(Status))
         {
             goto UndoOpen;
         }
 
         // notify changes
-        UDFNotifyReportChange(
-            IrpContext, Vcb, NewFileInfo->Fcb,
-            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE,
-            FILE_ACTION_MODIFIED, NULL, FileObject);
+        UDFNotifyReportChange(IrpContext,
+                              Vcb,
+                              NewFileInfo->Fcb,
+                              FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_ATTRIBUTES |
+                                  FILE_NOTIFY_CHANGE_SIZE,
+                              FILE_ACTION_MODIFIED,
+                              NULL,
+                              FileObject);
 
         // Update parent object
         if ((Vcb->CompatFlags & UDF_VCB_IC_UPDATE_DIR_WRITE) && RelatedFcb && RelatedFileObject &&
@@ -440,9 +454,9 @@ UDFOpenExistingFcb(
         if (!UDFIsADirectory(NewFileInfo))
             FileAttributes |= FILE_ATTRIBUTE_ARCHIVE;
 
-        UDFAttributesToUDF(
-            UDFDirIndex(UDFGetDirIndexByFileInfo(NewFileInfo), NewFileInfo->Index),
-            NewFileInfo->Dloc->FileEntry, FileAttributes);
+        UDFAttributesToUDF(UDFDirIndex(UDFGetDirIndexByFileInfo(NewFileInfo), NewFileInfo->Index),
+                           NewFileInfo->Dloc->FileEntry,
+                           FileAttributes);
         (*PtrNewFcb)->FileAttributes = FileAttributes;
         if (FileAttributes & FILE_ATTRIBUTE_READONLY)
             (*PtrNewFcb)->FcbState |= UDF_FCB_READ_ONLY;
@@ -463,17 +477,24 @@ UDFOpenExistingFcb(
 
         if (UDFIsAStream(NewFileInfo))
         {
-            UDFNotifyReportChange(
-                IrpContext, Vcb, *PtrNewFcb, FILE_NOTIFY_CHANGE_STREAM_NAME,
-                FILE_ACTION_ADDED_STREAM, NULL, FileObject);
+            UDFNotifyReportChange(IrpContext,
+                                  Vcb,
+                                  *PtrNewFcb,
+                                  FILE_NOTIFY_CHANGE_STREAM_NAME,
+                                  FILE_ACTION_ADDED_STREAM,
+                                  NULL,
+                                  FileObject);
         }
         else
         {
-            UDFNotifyReportChange(
-                IrpContext, Vcb, *PtrNewFcb,
-                UDFIsADirectory(NewFileInfo) ? FILE_NOTIFY_CHANGE_DIR_NAME
-                                             : FILE_NOTIFY_CHANGE_FILE_NAME,
-                FILE_ACTION_ADDED, NULL, FileObject);
+            UDFNotifyReportChange(IrpContext,
+                                  Vcb,
+                                  *PtrNewFcb,
+                                  UDFIsADirectory(NewFileInfo) ? FILE_NOTIFY_CHANGE_DIR_NAME
+                                                               : FILE_NOTIFY_CHANGE_FILE_NAME,
+                                  FILE_ACTION_ADDED,
+                                  NULL,
+                                  FileObject);
         }
     }
 
@@ -530,23 +551,22 @@ UDFFreePausedFileInfo(IN PUDF_FILE_INFO FileInfo)
 }
 
 NTSTATUS
-UDFOpenObjectFromDirContext(
-    IN PIRP_CONTEXT IrpContext,
-    IN PIO_STACK_LOCATION IrpSp,
-    IN PVCB Vcb,
-    IN PDIR_ENUM_CONTEXT DirContext OPTIONAL,
-    IN PUDF_FILE_INFO RelatedFileInfo,
-    IN OUT PFCB *CurrentFcb,
-    IN OUT PFCB *PreviousFcb,
-    IN BOOLEAN IgnoreCase,
-    IN BOOLEAN PerformUserOpen,
-    IN ULONG CreateDisposition,
-    IN ULONG RemainingNameLength,
-    IN PFILE_OBJECT RelatedFileObject OPTIONAL,
-    IN PFCB RelatedFcb OPTIONAL,
-    IN PUDF_FILE_INFO ExistingFileInfo OPTIONAL,
-    OUT PUDF_FILE_INFO *OutFileInfo,
-    OUT PFCB *OutFcb)
+UDFOpenObjectFromDirContext(IN PIRP_CONTEXT IrpContext,
+                            IN PIO_STACK_LOCATION IrpSp,
+                            IN PVCB Vcb,
+                            IN PDIR_ENUM_CONTEXT DirContext OPTIONAL,
+                            IN PUDF_FILE_INFO RelatedFileInfo,
+                            IN OUT PFCB *CurrentFcb,
+                            IN OUT PFCB *PreviousFcb,
+                            IN BOOLEAN IgnoreCase,
+                            IN BOOLEAN PerformUserOpen,
+                            IN ULONG CreateDisposition,
+                            IN ULONG RemainingNameLength,
+                            IN PFILE_OBJECT RelatedFileObject OPTIONAL,
+                            IN PFCB RelatedFcb OPTIONAL,
+                            IN PUDF_FILE_INFO ExistingFileInfo OPTIONAL,
+                            OUT PUDF_FILE_INFO *OutFileInfo,
+                            OUT PFCB *OutFcb)
 {
     NTSTATUS Status;
     PUDF_FILE_INFO NewFileInfo = NULL;
@@ -595,9 +615,8 @@ UDFOpenObjectFromDirContext(
         }
         if (Status == STATUS_SHARING_PAUSED)
         {
-            UDFPrint(
-                ("UDF share: %wZ entry still loading by another thread\n",
-                 &IrpSp->FileObject->FileName));
+            UDFPrint(("UDF share: %wZ entry still loading by another thread\n",
+                      &IrpSp->FileObject->FileName));
             UDFFreePausedFileInfo(NewFileInfo);
             return STATUS_SHARING_VIOLATION;
         }
@@ -673,9 +692,16 @@ UDFOpenObjectFromDirContext(
     // Step 2b: For user open — complete the open (access check + CCB)
     if (PerformUserOpen)
     {
-        Status = UDFOpenExistingFcb(
-            IrpContext, IrpSp, Vcb, IrpSp->FileObject, NewFileInfo, &PtrNewFcb, CreateDisposition,
-            IgnoreCase, RelatedFileObject, RelatedFcb);
+        Status = UDFOpenExistingFcb(IrpContext,
+                                    IrpSp,
+                                    Vcb,
+                                    IrpSp->FileObject,
+                                    NewFileInfo,
+                                    &PtrNewFcb,
+                                    CreateDisposition,
+                                    IgnoreCase,
+                                    RelatedFileObject,
+                                    RelatedFcb);
         if (!NT_SUCCESS(Status))
         {
             *OutFileInfo = NewFileInfo;
@@ -736,9 +762,13 @@ UDFOpenObjectFromDirContext(
     // try-lock failure paths — splay tree insert will succeed.
     if (RemainingNameLength && *PreviousFcb && RelatedFileInfo && RelatedFileInfo->Fcb)
     {
-        UDFAcquirePrefix(
-            IrpContext, RelatedFileInfo->Fcb, PtrNewFcb, NULL, NULL, NULL,
-            NewFileInfo ? NewFileInfo->Index : 0);
+        UDFAcquirePrefix(IrpContext,
+                         RelatedFileInfo->Fcb,
+                         PtrNewFcb,
+                         NULL,
+                         NULL,
+                         NULL,
+                         NewFileInfo ? NewFileInfo->Index : 0);
 
         // Release parent lock — now protected by LCB reference.
         if (*PreviousFcb && *PreviousFcb != *CurrentFcb)
@@ -774,11 +804,10 @@ UDFOpenObjectFromDirContext(
 *
 *************************************************************************/
 NTSTATUS
-UDFOpenObjectByFileId(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PIO_STACK_LOCATION IrpSp,
-    _In_ PVCB Vcb,
-    _Inout_ PFCB *CurrentFcb)
+UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
+                      _In_ PIO_STACK_LOCATION IrpSp,
+                      _In_ PVCB Vcb,
+                      _Inout_ PFCB *CurrentFcb)
 {
     NTSTATUS Status = STATUS_ACCESS_DENIED;
 
@@ -900,8 +929,9 @@ UDFOpenObjectByFileId(
             //
             // Allocate and open the UDF_FILE_INFO directly from disk.
             //
-            PUDF_FILE_INFO FileInfo = (PUDF_FILE_INFO)MyAllocatePoolTag__(
-                UDF_FILE_INFO_MT, sizeof(UDF_FILE_INFO), MEM_FINF_TAG);
+            PUDF_FILE_INFO FileInfo = (PUDF_FILE_INFO)MyAllocatePoolTag__(UDF_FILE_INFO_MT,
+                                                                          sizeof(UDF_FILE_INFO),
+                                                                          MEM_FINF_TAG);
 
             if (!FileInfo)
             {
@@ -1015,9 +1045,11 @@ UDFOpenObjectByFileId(
                 }
 
                 // Set file times
-                UDFGetFileXTime(
-                    FileInfo, &NextFcb->CreationTime.QuadPart, &NextFcb->LastAccessTime.QuadPart,
-                    &NextFcb->ChangeTime.QuadPart, &NextFcb->LastWriteTime.QuadPart);
+                UDFGetFileXTime(FileInfo,
+                                &NextFcb->CreationTime.QuadPart,
+                                &NextFcb->LastAccessTime.QuadPart,
+                                &NextFcb->ChangeTime.QuadPart,
+                                &NextFcb->LastWriteTime.QuadPart);
 
                 // Set file sizes
                 NextFcb->Header.AllocationSize.QuadPart =
@@ -1150,10 +1182,15 @@ UDFOpenObjectByFileId(
                 OpenFileInfoReference = NextFcb->FileInfo;
             }
 
-            Status = UDFCompleteFcbOpen(
-                IrpContext, IrpSp, Vcb, CurrentFcb, TypeOfOpen, CCB_FLAG_OPEN_BY_ID, FILE_OPEN,
-                FALSE, // VcbLocked
-                FILE_OPENED);
+            Status = UDFCompleteFcbOpen(IrpContext,
+                                        IrpSp,
+                                        Vcb,
+                                        CurrentFcb,
+                                        TypeOfOpen,
+                                        CCB_FLAG_OPEN_BY_ID,
+                                        FILE_OPEN,
+                                        FALSE, // VcbLocked
+                                        FILE_OPENED);
             if (NT_SUCCESS(Status))
             {
                 // The successful CCB transfers this reference to cleanup.
@@ -1214,10 +1251,9 @@ UDFOpenObjectByFileId(
 *
 *************************************************************************/
 static VOID
-UDFNormalizeStreamSuffix(
-    IN PIRP_CONTEXT IrpContext,
-    IN PUNICODE_STRING StreamName,
-    IN OUT PUNICODE_STRING RemainingName)
+UDFNormalizeStreamSuffix(IN PIRP_CONTEXT IrpContext,
+                         IN PUNICODE_STRING StreamName,
+                         IN OUT PUNICODE_STRING RemainingName)
 {
     static const UNICODE_STRING DataSuffix = RTL_CONSTANT_STRING(L":$DATA");
 
@@ -1472,9 +1508,14 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
     // in the IrpContext will indicate whether we removed the
     // backslash.
 
-    Status = UDFNormalizeFileNames(
-        IrpContext, Vcb, OpenByFileId, RelatedTypeOfOpen, RelatedCcb, RelatedFileName, FileName,
-        &RemainingName);
+    Status = UDFNormalizeFileNames(IrpContext,
+                                   Vcb,
+                                   OpenByFileId,
+                                   RelatedTypeOfOpen,
+                                   RelatedCcb,
+                                   RelatedFileName,
+                                   FileName,
+                                   &RemainingName);
 
     // Return the error code if not successful.
 
@@ -1494,9 +1535,8 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
         VolumeOpen = TRUE;
         UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
     }
-    else if (
-        CreateDisposition == FILE_SUPERSEDE || CreateDisposition == FILE_OVERWRITE ||
-        CreateDisposition == FILE_OVERWRITE_IF)
+    else if (CreateDisposition == FILE_SUPERSEDE || CreateDisposition == FILE_OVERWRITE ||
+             CreateDisposition == FILE_OVERWRITE_IF)
     {
 
         // Overwriting/superseding an existing file may drop its stream directory,
@@ -1522,10 +1562,9 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
         // Windows x64 and turn the stale open into a system bugcheck.
         if (Vcb->VcbCondition == VcbInvalid || Vcb->VcbCondition == VcbDismountInProgress)
         {
-            try_return(
-                Status = FlagOn(Vcb->VcbState, VCB_STATE_DISMOUNT_IN_PROGRESS)
-                             ? STATUS_VOLUME_DISMOUNTED
-                             : STATUS_FILE_INVALID);
+            try_return(Status = FlagOn(Vcb->VcbState, VCB_STATE_DISMOUNT_IN_PROGRESS)
+                                    ? STATUS_VOLUME_DISMOUNTED
+                                    : STATUS_FILE_INVALID);
         }
 
         // Verify that the Vcb is not in an unusable condition.  This routine
@@ -1615,10 +1654,15 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 
             UDFAcquireFcbExclusive(IrpContext, CurrentFcb, FALSE);
 
-            Status = UDFCompleteFcbOpen(
-                IrpContext, IrpSp, Vcb, &CurrentFcb, UserVolumeOpen, 0, CreateDisposition,
-                FALSE,        // VcbLocked
-                FILE_OPENED); // DesiredInformation
+            Status = UDFCompleteFcbOpen(IrpContext,
+                                        IrpSp,
+                                        Vcb,
+                                        &CurrentFcb,
+                                        UserVolumeOpen,
+                                        0,
+                                        CreateDisposition,
+                                        FALSE,        // VcbLocked
+                                        FILE_OPENED); // DesiredInformation
 
             try_return(Status);
         }
@@ -1731,10 +1775,16 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
             NewFileInfo = PtrNewFcb->FileInfo;
             UDFReferenceFile__(NewFileInfo);
 
-            try_return(
-                Status = UDFOpenExistingFcb(
-                    IrpContext, IrpSp, Vcb, FileObject, NewFileInfo, &PtrNewFcb, CreateDisposition,
-                    IgnoreCase, RelatedFileObject, NextFcb));
+            try_return(Status = UDFOpenExistingFcb(IrpContext,
+                                                   IrpSp,
+                                                   Vcb,
+                                                   FileObject,
+                                                   NewFileInfo,
+                                                   &PtrNewFcb,
+                                                   CreateDisposition,
+                                                   IgnoreCase,
+                                                   RelatedFileObject,
+                                                   NextFcb));
         }
 
         _SEH2_TRY
@@ -1810,8 +1860,12 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                 UNICODE_STRING SearchPath = RemainingName;
                 PLCB PrefixLcb;
 
-                PrefixLcb = UDFFindPathPrefix(
-                    IrpContext, CurrentFcb, IgnoreCase, &PrefixFcb, &SearchPath, &ShortNameMatch);
+                PrefixLcb = UDFFindPathPrefix(IrpContext,
+                                              CurrentFcb,
+                                              IgnoreCase,
+                                              &PrefixFcb,
+                                              &SearchPath,
+                                              &ShortNameMatch);
 
                 if (PrefixLcb && PrefixFcb && PrefixFcb != CurrentFcb && PrefixFcb->FileInfo)
                 {
@@ -1900,10 +1954,16 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                             UDFReferenceFile__(NewFileInfo);
 
                             // Skip the search loop - open directly
-                            try_return(
-                                Status = UDFOpenExistingFcb(
-                                    IrpContext, IrpSp, Vcb, FileObject, NewFileInfo, &PtrNewFcb,
-                                    CreateDisposition, IgnoreCase, RelatedFileObject, NextFcb));
+                            try_return(Status = UDFOpenExistingFcb(IrpContext,
+                                                                   IrpSp,
+                                                                   Vcb,
+                                                                   FileObject,
+                                                                   NewFileInfo,
+                                                                   &PtrNewFcb,
+                                                                   CreateDisposition,
+                                                                   IgnoreCase,
+                                                                   RelatedFileObject,
+                                                                   NextFcb));
 
                         } // end if OpenTargetDirectory
                     }
@@ -2044,8 +2104,12 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 
                     // Check traverse rights (uses RelatedFileInfo->Fcb, now
                     // locked as PreviousFcb).
-                    Status = UDFCheckAccessRights(
-                        NULL, NULL, RelatedFileInfo->Fcb, RelatedCcb, FILE_TRAVERSE, 0);
+                    Status = UDFCheckAccessRights(NULL,
+                                                  NULL,
+                                                  RelatedFileInfo->Fcb,
+                                                  RelatedCcb,
+                                                  FILE_TRAVERSE,
+                                                  0);
                     if (!NT_SUCCESS(Status))
                     {
                         AdPrint(("    Traverse check failed\n"));
@@ -2060,8 +2124,12 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                         else
                         {
                             // standard open: first find, then open
-                            Status = UDFFindDirEntry(
-                                Vcb, RelatedFileInfo, &FinalName, IgnoreCase, TRUE, &DirContext);
+                            Status = UDFFindDirEntry(Vcb,
+                                                     RelatedFileInfo,
+                                                     &FinalName,
+                                                     IgnoreCase,
+                                                     TRUE,
+                                                     &DirContext);
                             if (NT_SUCCESS(Status))
                             {
                                 // Directories cannot exist inside a stream directory.
@@ -2095,18 +2163,26 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                                             NewFileInfo = LastGoodFileInfo;
                                             PtrNewFcb = NewFileInfo->Fcb;
                                             UDFReferenceFile__(NewFileInfo);
-                                            Status = UDFCheckAccessRights(
-                                                FileObject, AccessState, PtrNewFcb, NULL,
-                                                DesiredAccess, ShareAccess);
+                                            Status = UDFCheckAccessRights(FileObject,
+                                                                          AccessState,
+                                                                          PtrNewFcb,
+                                                                          NULL,
+                                                                          DesiredAccess,
+                                                                          ShareAccess);
                                             if (!NT_SUCCESS(Status))
                                             {
                                                 try_return(Status);
                                             }
                                             Status = UDFCompleteFcbOpen(
-                                                IrpContext, IrpSp, Vcb, &PtrNewFcb,
+                                                IrpContext,
+                                                IrpSp,
+                                                Vcb,
+                                                &PtrNewFcb,
                                                 UserDirectoryOpen,
                                                 (IgnoreCase ? CCB_FLAG_IGNORE_CASE : 0),
-                                                CreateDisposition, FALSE, FILE_EXISTS);
+                                                CreateDisposition,
+                                                FALSE,
+                                                FILE_EXISTS);
                                             LastGoodFileInfo = NewFileInfo;
                                             try_return(Status);
                                         }
@@ -2128,12 +2204,23 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                                         // — open now without user open.
                                         // Non-zero RemainingNameLength
                                         // tells UDFOpenObjectFromDirContext to create an LCB.
-                                        Status = UDFOpenObjectFromDirContext(
-                                            IrpContext, IrpSp, Vcb, &DirContext, RelatedFileInfo,
-                                            &CurrentFcb, &PreviousFcb, IgnoreCase, FALSE,
-                                            CreateDisposition, RemainingName.Length, NULL, NULL,
-                                            NULL, // ExistingFileInfo
-                                            &NewFileInfo, &PtrNewFcb);
+                                        Status =
+                                            UDFOpenObjectFromDirContext(IrpContext,
+                                                                        IrpSp,
+                                                                        Vcb,
+                                                                        &DirContext,
+                                                                        RelatedFileInfo,
+                                                                        &CurrentFcb,
+                                                                        &PreviousFcb,
+                                                                        IgnoreCase,
+                                                                        FALSE,
+                                                                        CreateDisposition,
+                                                                        RemainingName.Length,
+                                                                        NULL,
+                                                                        NULL,
+                                                                        NULL, // ExistingFileInfo
+                                                                        &NewFileInfo,
+                                                                        &PtrNewFcb);
                                         if (NT_SUCCESS(Status))
                                         {
                                             LastGoodFileInfo = NewFileInfo;
@@ -2176,8 +2263,10 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                                 (CreateDisposition == FILE_OPEN_IF) ||
                                 (CreateDisposition == FILE_OVERWRITE_IF))
                             {
-                                Status = UDFCreateStreamDir__(
-                                    IrpContext, Vcb, RelatedFileInfo, &StreamDirInfo);
+                                Status = UDFCreateStreamDir__(IrpContext,
+                                                              Vcb,
+                                                              RelatedFileInfo,
+                                                              &StreamDirInfo);
                             }
                             if (!NT_SUCCESS(Status))
                             {
@@ -2192,13 +2281,22 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                             RemainingName = FinalName;
                             // Open stream dir through unified path — handles
                             // FCB creation, lock management, and LCB creation.
-                            Status = UDFOpenObjectFromDirContext(
-                                IrpContext, IrpSp, Vcb,
-                                NULL, // no DirContext
-                                RelatedFileInfo, &CurrentFcb, &PreviousFcb, IgnoreCase, FALSE,
-                                CreateDisposition, RemainingName.Length, NULL, NULL,
-                                StreamDirInfo, // ExistingFileInfo
-                                &NewFileInfo, &PtrNewFcb);
+                            Status = UDFOpenObjectFromDirContext(IrpContext,
+                                                                 IrpSp,
+                                                                 Vcb,
+                                                                 NULL, // no DirContext
+                                                                 RelatedFileInfo,
+                                                                 &CurrentFcb,
+                                                                 &PreviousFcb,
+                                                                 IgnoreCase,
+                                                                 FALSE,
+                                                                 CreateDisposition,
+                                                                 RemainingName.Length,
+                                                                 NULL,
+                                                                 NULL,
+                                                                 StreamDirInfo, // ExistingFileInfo
+                                                                 &NewFileInfo,
+                                                                 &PtrNewFcb);
                             if (NT_SUCCESS(Status))
                             {
                                 LastGoodFileInfo = NewFileInfo;
@@ -2234,16 +2332,25 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                         NewFileInfo = LastGoodFileInfo;
                         PtrNewFcb = NewFileInfo->Fcb;
                         UDFReferenceFile__(NewFileInfo);
-                        Status = UDFCheckAccessRights(
-                            FileObject, AccessState, PtrNewFcb, NULL, DesiredAccess, ShareAccess);
+                        Status = UDFCheckAccessRights(FileObject,
+                                                      AccessState,
+                                                      PtrNewFcb,
+                                                      NULL,
+                                                      DesiredAccess,
+                                                      ShareAccess);
                         if (!NT_SUCCESS(Status))
                         {
                             try_return(Status);
                         }
-                        Status = UDFCompleteFcbOpen(
-                            IrpContext, IrpSp, Vcb, &PtrNewFcb, UserDirectoryOpen,
-                            (IgnoreCase ? CCB_FLAG_IGNORE_CASE : 0), CreateDisposition, FALSE,
-                            FILE_DOES_NOT_EXIST);
+                        Status = UDFCompleteFcbOpen(IrpContext,
+                                                    IrpSp,
+                                                    Vcb,
+                                                    &PtrNewFcb,
+                                                    UserDirectoryOpen,
+                                                    (IgnoreCase ? CCB_FLAG_IGNORE_CASE : 0),
+                                                    CreateDisposition,
+                                                    FALSE,
+                                                    FILE_DOES_NOT_EXIST);
                         LastGoodFileInfo = NewFileInfo;
                         try_return(Status);
                     }
@@ -2297,15 +2404,13 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                                 AdPrint(("    Volume read only\n"));
                                 try_return(Status = STATUS_ACCESS_DENIED);
                             }
-                            if (DeleteOnClose && (FlagOn(
-                                                     IrpSp->Parameters.Create.FileAttributes,
-                                                     FILE_ATTRIBUTE_READONLY)))
+                            if (DeleteOnClose && (FlagOn(IrpSp->Parameters.Create.FileAttributes,
+                                                         FILE_ATTRIBUTE_READONLY)))
                             {
                                 AdPrint(("    Can't create r/o file marked for deletion\n"));
-                                try_return(
-                                    Status = FlagOn(Vcb->VcbState, VCB_STATE_MOUNTED_DIRTY)
-                                                 ? STATUS_VOLUME_DIRTY
-                                                 : STATUS_CANNOT_DELETE);
+                                try_return(Status = FlagOn(Vcb->VcbState, VCB_STATE_MOUNTED_DIRTY)
+                                                        ? STATUS_VOLUME_DIRTY
+                                                        : STATUS_CANNOT_DELETE);
                             }
                             // Validate name: FinalName from UDFDissectName
                             // never contains backslashes.
@@ -2331,24 +2436,36 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                             }
                             // Check access rights on parent directory
                             ASSERT(CurrentFcb);
-                            Status = UDFCheckAccessRights(
-                                NULL, NULL, OldRelatedFileInfo->Fcb, RelatedCcb,
-                                DirectoryFile ? FILE_ADD_SUBDIRECTORY : FILE_ADD_FILE, 0);
+                            Status = UDFCheckAccessRights(NULL,
+                                                          NULL,
+                                                          OldRelatedFileInfo->Fcb,
+                                                          RelatedCcb,
+                                                          DirectoryFile ? FILE_ADD_SUBDIRECTORY
+                                                                        : FILE_ADD_FILE,
+                                                          0);
                             if (!NT_SUCCESS(Status))
                             {
                                 AdPrint(("    Creation of File/Dir not permitted\n"));
                                 try_return(Status);
                             }
                             // Create the file on disk
-                            Status = UDFCreateFile__(
-                                IrpContext, Vcb, IgnoreCase, &FinalName, 0, 0,
-                                UdfIsExtendedFESupported(Vcb), (CreateDisposition == FILE_CREATE),
-                                OldRelatedFileInfo, &NewFileInfo);
+                            Status = UDFCreateFile__(IrpContext,
+                                                     Vcb,
+                                                     IgnoreCase,
+                                                     &FinalName,
+                                                     0,
+                                                     0,
+                                                     UdfIsExtendedFESupported(Vcb),
+                                                     (CreateDisposition == FILE_CREATE),
+                                                     OldRelatedFileInfo,
+                                                     &NewFileInfo);
                             if (!NT_SUCCESS(Status))
                             {
                                 UDFPrint(
                                     ("UDF BM: UDFCreateFile__ FAILED Status=%x Dir=%d Name=%wZ\n",
-                                     Status, DirectoryFile, &FinalName));
+                                     Status,
+                                     DirectoryFile,
+                                     &FinalName));
                                 try_return(Status);
                             }
                             // Update parent object
@@ -2437,13 +2554,23 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                 // Open the newly created file with PerformUserOpen=TRUE.
                 // Uses ExistingFileInfo to skip disk read; FileInfo was
                 // already created by UDFCreateFile__.
-                Status = UDFOpenObjectFromDirContext(
-                    IrpContext, IrpSp, Vcb, NULL, OldRelatedFileInfo, &CurrentFcb, &PreviousFcb,
-                    IgnoreCase, TRUE, CreateDisposition,
-                    0, // RemainingNameLength = 0 (final component)
-                    RelatedFileObject, NextFcb,
-                    NewFileInfo, // ExistingFileInfo — skip disk read
-                    &NewFileInfo, &PtrNewFcb);
+                Status =
+                    UDFOpenObjectFromDirContext(IrpContext,
+                                                IrpSp,
+                                                Vcb,
+                                                NULL,
+                                                OldRelatedFileInfo,
+                                                &CurrentFcb,
+                                                &PreviousFcb,
+                                                IgnoreCase,
+                                                TRUE,
+                                                CreateDisposition,
+                                                0, // RemainingNameLength = 0 (final component)
+                                                RelatedFileObject,
+                                                NextFcb,
+                                                NewFileInfo, // ExistingFileInfo — skip disk read
+                                                &NewFileInfo,
+                                                &PtrNewFcb);
                 if (!NT_SUCCESS(Status))
                 {
                     AdPrint(("    Can't open newly created file\n"));
@@ -2512,10 +2639,9 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                 {
 
                     AdPrint(("    Can't create r/o file marked for deletion\n"));
-                    try_return(
-                        Status = FlagOn(Vcb->VcbState, VCB_STATE_MOUNTED_DIRTY)
-                                     ? STATUS_VOLUME_DIRTY
-                                     : STATUS_CANNOT_DELETE);
+                    try_return(Status = FlagOn(Vcb->VcbState, VCB_STATE_MOUNTED_DIRTY)
+                                            ? STATUS_VOLUME_DIRTY
+                                            : STATUS_CANNOT_DELETE);
                 }
 
                 // Create a new file/directory here ...
@@ -2541,9 +2667,12 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                 }
                 // check access rights
                 ASSERT(CurrentFcb);
-                Status = UDFCheckAccessRights(
-                    NULL, NULL, OldRelatedFileInfo->Fcb, RelatedCcb,
-                    DirectoryFile ? FILE_ADD_SUBDIRECTORY : FILE_ADD_FILE, 0);
+                Status = UDFCheckAccessRights(NULL,
+                                              NULL,
+                                              OldRelatedFileInfo->Fcb,
+                                              RelatedCcb,
+                                              DirectoryFile ? FILE_ADD_SUBDIRECTORY : FILE_ADD_FILE,
+                                              0);
                 if (!NT_SUCCESS(Status))
                 {
                     AdPrint(("    Creation of File/Dir not permitted\n"));
@@ -2555,9 +2684,16 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                 // thread can have the file stream open at this time.
                 RelatedFileInfo = OldRelatedFileInfo;
 
-                Status = UDFCreateFile__(
-                    IrpContext, Vcb, IgnoreCase, &FinalName, 0, 0, UdfIsExtendedFESupported(Vcb),
-                    (CreateDisposition == FILE_CREATE), RelatedFileInfo, &NewFileInfo);
+                Status = UDFCreateFile__(IrpContext,
+                                         Vcb,
+                                         IgnoreCase,
+                                         &FinalName,
+                                         0,
+                                         0,
+                                         UdfIsExtendedFESupported(Vcb),
+                                         (CreateDisposition == FILE_CREATE),
+                                         RelatedFileInfo,
+                                         &NewFileInfo);
                 if (!NT_SUCCESS(Status))
                 {
                     AdPrint(("    Creation error\n"));
@@ -2614,11 +2750,22 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 
                     // PHASE 0: Open the base file through unified path (FCB + lock + LCB)
                     PUDF_FILE_INFO BaseFileInfo = NewFileInfo;
-                    Status = UDFOpenObjectFromDirContext(
-                        IrpContext, IrpSp, Vcb, NULL, RelatedFileInfo, &CurrentFcb, &PreviousFcb,
-                        IgnoreCase, FALSE, CreateDisposition,
-                        1, // non-zero: intermediate — creates LCB
-                        NULL, NULL, BaseFileInfo, &NewFileInfo, &PtrNewFcb);
+                    Status = UDFOpenObjectFromDirContext(IrpContext,
+                                                         IrpSp,
+                                                         Vcb,
+                                                         NULL,
+                                                         RelatedFileInfo,
+                                                         &CurrentFcb,
+                                                         &PreviousFcb,
+                                                         IgnoreCase,
+                                                         FALSE,
+                                                         CreateDisposition,
+                                                         1, // non-zero: intermediate — creates LCB
+                                                         NULL,
+                                                         NULL,
+                                                         BaseFileInfo,
+                                                         &NewFileInfo,
+                                                         &PtrNewFcb);
                     if (!NT_SUCCESS(Status))
                     {
                         AdPrint(("    Can't open file for stream creation\n"));
@@ -2627,11 +2774,15 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                     }
                     LastGoodFileInfo = NewFileInfo;
 
-                    UDFNotifyReportChange(
-                        IrpContext, Vcb, NewFileInfo->Fcb,
-                        UDFIsADirectory(NewFileInfo) ? FILE_NOTIFY_CHANGE_DIR_NAME
-                                                     : FILE_NOTIFY_CHANGE_FILE_NAME,
-                        FILE_ACTION_ADDED, NULL, FileObject);
+                    UDFNotifyReportChange(IrpContext,
+                                          Vcb,
+                                          NewFileInfo->Fcb,
+                                          UDFIsADirectory(NewFileInfo)
+                                              ? FILE_NOTIFY_CHANGE_DIR_NAME
+                                              : FILE_NOTIFY_CHANGE_FILE_NAME,
+                                          FILE_ACTION_ADDED,
+                                          NULL,
+                                          FileObject);
 
                     UDFDereferenceFile__(NewFileInfo);
 
@@ -2647,11 +2798,22 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                         try_return(Status);
                     }
 
-                    Status = UDFOpenObjectFromDirContext(
-                        IrpContext, IrpSp, Vcb, NULL, RelatedFileInfo, &CurrentFcb, &PreviousFcb,
-                        IgnoreCase, FALSE, CreateDisposition,
-                        1, // non-zero: intermediate — creates LCB
-                        NULL, NULL, StreamDirInfo, &NewFileInfo, &PtrNewFcb);
+                    Status = UDFOpenObjectFromDirContext(IrpContext,
+                                                         IrpSp,
+                                                         Vcb,
+                                                         NULL,
+                                                         RelatedFileInfo,
+                                                         &CurrentFcb,
+                                                         &PreviousFcb,
+                                                         IgnoreCase,
+                                                         FALSE,
+                                                         CreateDisposition,
+                                                         1, // non-zero: intermediate — creates LCB
+                                                         NULL,
+                                                         NULL,
+                                                         StreamDirInfo,
+                                                         &NewFileInfo,
+                                                         &PtrNewFcb);
                     if (!NT_SUCCESS(Status))
                     {
                         AdPrint(("    Can't open SDir\n"));
@@ -2667,10 +2829,16 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                     // StreamName already holds the bare stream name (no leading ':').
                     RelatedFileInfo = NewFileInfo;
                     NewFileInfo = NULL;
-                    Status = UDFCreateFile__(
-                        IrpContext, Vcb, IgnoreCase, &StreamName, 0, 0,
-                        UdfIsExtendedFESupported(Vcb), (CreateDisposition == FILE_CREATE),
-                        RelatedFileInfo, &NewFileInfo);
+                    Status = UDFCreateFile__(IrpContext,
+                                             Vcb,
+                                             IgnoreCase,
+                                             &StreamName,
+                                             0,
+                                             0,
+                                             UdfIsExtendedFESupported(Vcb),
+                                             (CreateDisposition == FILE_CREATE),
+                                             RelatedFileInfo,
+                                             &NewFileInfo);
                     if (!NT_SUCCESS(Status))
                     {
                         AdPrint(("    Can't create Stream\n"));
@@ -2685,11 +2853,22 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                     // The requested disposition applied to lookup; creation
                     // succeeded, so report and initialize the object as new.
                     CreateDisposition = FILE_CREATE;
-                    Status = UDFOpenObjectFromDirContext(
-                        IrpContext, IrpSp, Vcb, NULL, RelatedFileInfo, &CurrentFcb, &PreviousFcb,
-                        IgnoreCase, TRUE, CreateDisposition,
-                        0, // final component — no LCB
-                        NULL, NULL, CreatedFileInfo, &NewFileInfo, &PtrNewFcb);
+                    Status = UDFOpenObjectFromDirContext(IrpContext,
+                                                         IrpSp,
+                                                         Vcb,
+                                                         NULL,
+                                                         RelatedFileInfo,
+                                                         &CurrentFcb,
+                                                         &PreviousFcb,
+                                                         IgnoreCase,
+                                                         TRUE,
+                                                         CreateDisposition,
+                                                         0, // final component — no LCB
+                                                         NULL,
+                                                         NULL,
+                                                         CreatedFileInfo,
+                                                         &NewFileInfo,
+                                                         &PtrNewFcb);
                 }
                 if (!NT_SUCCESS(Status))
                 {
@@ -2742,10 +2921,16 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                 try_return(Status = STATUS_OBJECT_NAME_COLLISION);
             }
 
-            try_return(
-                Status = UDFOpenExistingFcb(
-                    IrpContext, IrpSp, Vcb, FileObject, NewFileInfo, &PtrNewFcb, CreateDisposition,
-                    IgnoreCase, RelatedFileObject, NextFcb));
+            try_return(Status = UDFOpenExistingFcb(IrpContext,
+                                                   IrpSp,
+                                                   Vcb,
+                                                   FileObject,
+                                                   NewFileInfo,
+                                                   &PtrNewFcb,
+                                                   CreateDisposition,
+                                                   IgnoreCase,
+                                                   RelatedFileObject,
+                                                   NextFcb));
         }
 
         // File path — final component not yet opened, DirContext has the entry
@@ -2784,13 +2969,22 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
         }
 
         // Open the final component with PerformUserOpen=TRUE (creates FileInfo + FCB + CCB)
-        Status = UDFOpenObjectFromDirContext(
-            IrpContext, IrpSp, Vcb, &DirContext, RelatedFileInfo, &CurrentFcb, &PreviousFcb,
-            IgnoreCase, TRUE, CreateDisposition,
-            0, // RemainingNameLength = 0 (final component)
-            RelatedFileObject, NextFcb,
-            NULL, // ExistingFileInfo
-            &NewFileInfo, &PtrNewFcb);
+        Status = UDFOpenObjectFromDirContext(IrpContext,
+                                             IrpSp,
+                                             Vcb,
+                                             &DirContext,
+                                             RelatedFileInfo,
+                                             &CurrentFcb,
+                                             &PreviousFcb,
+                                             IgnoreCase,
+                                             TRUE,
+                                             CreateDisposition,
+                                             0, // RemainingNameLength = 0 (final component)
+                                             RelatedFileObject,
+                                             NextFcb,
+                                             NULL, // ExistingFileInfo
+                                             &NewFileInfo,
+                                             &PtrNewFcb);
         try_return(Status);
 
     try_exit:
@@ -2872,13 +3066,14 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 
             // Failure path — clean up partial structures.
 
-            AdPrint(
-                ("UDF: CREATE FAILED RC=%x Fcb=%p Name='%wZ' Disp=%x DesAccess=%x\n", Status,
-                 PtrNewFcb, &(IrpSp->FileObject->FileName),
-                 (IrpSp->Parameters.Create.Options >> 24) & 0xFF,
-                 IrpSp->Parameters.Create.SecurityContext
-                     ? IrpSp->Parameters.Create.SecurityContext->DesiredAccess
-                     : 0));
+            AdPrint(("UDF: CREATE FAILED RC=%x Fcb=%p Name='%wZ' Disp=%x DesAccess=%x\n",
+                     Status,
+                     PtrNewFcb,
+                     &(IrpSp->FileObject->FileName),
+                     (IrpSp->Parameters.Create.Options >> 24) & 0xFF,
+                     IrpSp->Parameters.Create.SecurityContext
+                         ? IrpSp->Parameters.Create.SecurityContext->DesiredAccess
+                         : 0));
 
             // Balance UDFReferenceFile__ from prefix match / path traversal.
 
@@ -2901,9 +3096,8 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 
             // CurrentFcb may be NULL on early failures (e.g. FILE_CREATE on existing root)
             // while LastGoodFileInfo->Fcb is valid from path traversal. This is expected.
-            ASSERT(
-                !LastGoodFileInfo || !LastGoodFileInfo->Fcb || !CurrentFcb ||
-                CurrentFcb == LastGoodFileInfo->Fcb);
+            ASSERT(!LastGoodFileInfo || !LastGoodFileInfo->Fcb || !CurrentFcb ||
+                   CurrentFcb == LastGoodFileInfo->Fcb);
 
             // Type/disposition checks for a related-file reopen can fail
             // before we acquire its FCB. Teardown requires that FCB exclusive;
@@ -2991,12 +3185,11 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 *
 *************************************************************************/
 NTSTATUS
-UDFFirstOpenFile(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    OUT PFCB *PtrNewFcb,
-    IN PUDF_FILE_INFO RelatedFileInfo,
-    IN PUDF_FILE_INFO NewFileInfo)
+UDFFirstOpenFile(IN PIRP_CONTEXT IrpContext,
+                 IN PVCB Vcb,
+                 OUT PFCB *PtrNewFcb,
+                 IN PUDF_FILE_INFO RelatedFileInfo,
+                 IN PUDF_FILE_INFO NewFileInfo)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     PDIR_INDEX_HDR hDirIndex;
@@ -3082,10 +3275,11 @@ UDFFirstOpenFile(
 
     PFCB NewFcb = *PtrNewFcb;
     // Initialize times and sizes from on-disk FileEntry
-    UDFGetFileXTime(
-        (*PtrNewFcb)->FileInfo, &(NewFcb->CreationTime.QuadPart),
-        &(NewFcb->LastAccessTime.QuadPart), &(NewFcb->ChangeTime.QuadPart),
-        &(NewFcb->LastWriteTime.QuadPart));
+    UDFGetFileXTime((*PtrNewFcb)->FileInfo,
+                    &(NewFcb->CreationTime.QuadPart),
+                    &(NewFcb->LastAccessTime.QuadPart),
+                    &(NewFcb->ChangeTime.QuadPart),
+                    &(NewFcb->LastWriteTime.QuadPart));
 
     // Set the allocation size for the object
     NewFcb->Header.AllocationSize.QuadPart =
@@ -3175,16 +3369,16 @@ UDFFirstOpenFile(
 * Return Value: STATUS_SUCCESS/Error
 *
 *************************************************************************/
-_Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFCompleteFcbOpen(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PIO_STACK_LOCATION IrpSp,
-    _In_ PVCB Vcb,
-    _Inout_ PFCB *CurrentFcb,
-    _In_ TYPE_OF_OPEN TypeOfOpen,
-    _In_ ULONG UserCcbFlags,
-    _In_ ULONG CreateDisposition,
-    _In_ BOOLEAN VcbLocked,
-    _In_ ULONG DesiredInformation)
+_Requires_lock_held_(_Global_critical_region_) NTSTATUS
+    UDFCompleteFcbOpen(_In_ PIRP_CONTEXT IrpContext,
+                       _In_ PIO_STACK_LOCATION IrpSp,
+                       _In_ PVCB Vcb,
+                       _Inout_ PFCB *CurrentFcb,
+                       _In_ TYPE_OF_OPEN TypeOfOpen,
+                       _In_ ULONG UserCcbFlags,
+                       _In_ ULONG CreateDisposition,
+                       _In_ BOOLEAN VcbLocked,
+                       _In_ ULONG DesiredInformation)
 {
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN LockVolume = FALSE;
@@ -3235,9 +3429,8 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFCompleteFcbOpen(
     else if ((CreateDisposition == FILE_OVERWRITE) || (CreateDisposition == FILE_OVERWRITE_IF))
     {
 
-        SetFlag(
-            AddedAccess,
-            ~DesiredAccess & (FILE_WRITE_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES));
+        SetFlag(AddedAccess,
+                ~DesiredAccess & (FILE_WRITE_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES));
         SetFlag(DesiredAccess, FILE_WRITE_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES);
         SecurityContext->DesiredAccess = DesiredAccess;
     }
@@ -3361,9 +3554,9 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFCompleteFcbOpen(
             {
 
                 Status = DeleteOnClose ? STATUS_CANNOT_DELETE : STATUS_SHARING_VIOLATION;
-                UDFPrint(
-                    ("UDF share: %wZ is mapped as an image, status %lx\n",
-                     &IrpSp->FileObject->FileName, Status));
+                UDFPrint(("UDF share: %wZ is mapped as an image, status %lx\n",
+                          &IrpSp->FileObject->FileName,
+                          Status));
                 try_return(Status);
             }
         }
@@ -3373,20 +3566,26 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFCompleteFcbOpen(
         if (Fcb->FcbCleanup != 0)
         {
 
-            Status = IoCheckShareAccess(
-                DesiredAccess, IrpSp->Parameters.Create.ShareAccess, IrpSp->FileObject,
-                &Fcb->ShareAccess, FALSE);
+            Status = IoCheckShareAccess(DesiredAccess,
+                                        IrpSp->Parameters.Create.ShareAccess,
+                                        IrpSp->FileObject,
+                                        &Fcb->ShareAccess,
+                                        FALSE);
             if (!NT_SUCCESS(Status))
             {
-                UDFPrint(
-                    ("UDF share: %wZ refused at open, access %lx share %lx, "
-                     "open %lu readers %lu writers %lu deleters %lu "
-                     "shared r/w/d %lu/%lu/%lu\n",
-                     &IrpSp->FileObject->FileName, DesiredAccess,
-                     (ULONG)IrpSp->Parameters.Create.ShareAccess, Fcb->ShareAccess.OpenCount,
-                     Fcb->ShareAccess.Readers, Fcb->ShareAccess.Writers, Fcb->ShareAccess.Deleters,
-                     Fcb->ShareAccess.SharedRead, Fcb->ShareAccess.SharedWrite,
-                     Fcb->ShareAccess.SharedDelete));
+                UDFPrint(("UDF share: %wZ refused at open, access %lx share %lx, "
+                          "open %lu readers %lu writers %lu deleters %lu "
+                          "shared r/w/d %lu/%lu/%lu\n",
+                          &IrpSp->FileObject->FileName,
+                          DesiredAccess,
+                          (ULONG)IrpSp->Parameters.Create.ShareAccess,
+                          Fcb->ShareAccess.OpenCount,
+                          Fcb->ShareAccess.Readers,
+                          Fcb->ShareAccess.Writers,
+                          Fcb->ShareAccess.Deleters,
+                          Fcb->ShareAccess.SharedRead,
+                          Fcb->ShareAccess.SharedWrite,
+                          Fcb->ShareAccess.SharedDelete));
                 try_return(Status);
             }
         }
@@ -3396,9 +3595,10 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFCompleteFcbOpen(
         if (Fcb->FcbCleanup == 0)
         {
 
-            IoSetShareAccess(
-                DesiredAccess, IrpSp->Parameters.Create.ShareAccess, IrpSp->FileObject,
-                &Fcb->ShareAccess);
+            IoSetShareAccess(DesiredAccess,
+                             IrpSp->Parameters.Create.ShareAccess,
+                             IrpSp->FileObject,
+                             &Fcb->ShareAccess);
         }
         else
         {
@@ -3459,17 +3659,21 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFCompleteFcbOpen(
                     // 8.3 alias for DOS-style lookups through the prefix cache
                     PDIR_INDEX_ITEM NameNdx = NULL;
                     if (Fcb->FileInfo->ParentFile)
-                        NameNdx = UDFDirIndex(
-                            UDFGetDirIndexByFileInfo(Fcb->FileInfo), Fcb->FileInfo->Index);
+                        NameNdx = UDFDirIndex(UDFGetDirIndexByFileInfo(Fcb->FileInfo),
+                                              Fcb->FileInfo->Index);
                     if (NameNdx ? !(NameNdx->FI_Flags & UDF_FI_FLAG_DOS)
                                 : !UDFCanNameBeA8dot3(&FileName))
                     {
                         UDFGenerateShortName(Fcb->Vcb, &FileName, NameNdx, &ShortName);
                     }
 
-                    Ccb->Lcb = UDFAcquirePrefix(
-                        IrpContext, Fcb->ParentFcb, Fcb, &FileName, &CaseFileName,
-                        ShortName.Buffer ? &ShortName : NULL, Fcb->FileInfo->Index);
+                    Ccb->Lcb = UDFAcquirePrefix(IrpContext,
+                                                Fcb->ParentFcb,
+                                                Fcb,
+                                                &FileName,
+                                                &CaseFileName,
+                                                ShortName.Buffer ? &ShortName : NULL,
+                                                Fcb->FileInfo->Index);
 
                     if (FileName.Buffer)
                     {
@@ -3486,8 +3690,13 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFCompleteFcbOpen(
                 }
                 else
                 {
-                    Ccb->Lcb = UDFAcquirePrefix(
-                        IrpContext, Fcb->ParentFcb, Fcb, NULL, NULL, NULL, Fcb->FileInfo->Index);
+                    Ccb->Lcb = UDFAcquirePrefix(IrpContext,
+                                                Fcb->ParentFcb,
+                                                Fcb,
+                                                NULL,
+                                                NULL,
+                                                NULL,
+                                                Fcb->FileInfo->Index);
                 }
             }
             else
@@ -3692,16 +3901,16 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFCompleteFcbOpen(
 _When_(RelatedTypeOfOpen != UnopenedFileObject, _At_(RelatedCcb, _In_))
     _When_(RelatedTypeOfOpen == UnopenedFileObject, _At_(RelatedCcb, _In_opt_))
         _When_(RelatedTypeOfOpen != UnopenedFileObject, _At_(RelatedFileName, _In_))
-            _When_(RelatedTypeOfOpen == UnopenedFileObject, _At_(RelatedFileName, _In_opt_))
-                NTSTATUS UDFNormalizeFileNames(
-                    _Inout_ PIRP_CONTEXT IrpContext,
-                    _In_ PVCB Vcb,
-                    _In_ BOOLEAN OpenByFileId,
-                    _In_ TYPE_OF_OPEN RelatedTypeOfOpen,
-                    PCCB RelatedCcb,
-                    PUNICODE_STRING RelatedFileName,
-                    _Inout_ PUNICODE_STRING FileName,
-                    _Inout_ PUNICODE_STRING RemainingName)
+            _When_(RelatedTypeOfOpen == UnopenedFileObject,
+                   _At_(RelatedFileName, _In_opt_)) NTSTATUS
+    UDFNormalizeFileNames(_Inout_ PIRP_CONTEXT IrpContext,
+                          _In_ PVCB Vcb,
+                          _In_ BOOLEAN OpenByFileId,
+                          _In_ TYPE_OF_OPEN RelatedTypeOfOpen,
+                          PCCB RelatedCcb,
+                          PUNICODE_STRING RelatedFileName,
+                          _Inout_ PUNICODE_STRING FileName,
+                          _Inout_ PUNICODE_STRING RemainingName)
 
 /*++
 
@@ -3949,7 +4158,8 @@ Return Value:
 
                     RtlMoveMemory(
                         Add2Ptr(NewFileName.Buffer, RelatedNameLength + SeparatorLength, PVOID),
-                        FileName->Buffer, RemainingNameLength);
+                        FileName->Buffer,
+                        RemainingNameLength);
                 }
 
                 RtlCopyMemory(NewFileName.Buffer, RelatedFileName->Buffer, RelatedNameLength);

@@ -21,13 +21,12 @@
 #define UDF_BUG_CHECK_ID UDF_FILE_SECURITY
 
 NTSTATUS
-UDFCheckAccessRights(
-    PFILE_OBJECT FileObject, // OPTIONAL
-    PACCESS_STATE AccessState,
-    PFCB Fcb,
-    PCCB Ccb, // OPTIONAL
-    ACCESS_MASK DesiredAccess,
-    USHORT ShareAccess)
+UDFCheckAccessRights(PFILE_OBJECT FileObject, // OPTIONAL
+                     PACCESS_STATE AccessState,
+                     PFCB Fcb,
+                     PCCB Ccb, // OPTIONAL
+                     ACCESS_MASK DesiredAccess,
+                     USHORT ShareAccess)
 {
     NTSTATUS RC;
     BOOLEAN ROCheck = FALSE;
@@ -40,10 +39,9 @@ UDFCheckAccessRights(
     {
         ROCheck = TRUE;
     }
-    else if (
-        (Fcb->Vcb->origIntegrityType == INTEGRITY_TYPE_OPEN) &&
-        Fcb != Fcb->Vcb->VolumeDasdFcb && //TODO: TypeOfOpen != UserVolumeOpen
-        (Fcb->Vcb->CompatFlags & UDF_VCB_IC_DIRTY_RO))
+    else if ((Fcb->Vcb->origIntegrityType == INTEGRITY_TYPE_OPEN) &&
+             Fcb != Fcb->Vcb->VolumeDasdFcb && //TODO: TypeOfOpen != UserVolumeOpen
+             (Fcb->Vcb->CompatFlags & UDF_VCB_IC_DIRTY_RO))
     {
 
         AdPrint(("force R/O on dirty\n"));
@@ -91,17 +89,25 @@ UDFCheckAccessRights(
             // Use Update=FALSE (check only, don't update ShareAccess).
             // IoSetShareAccess/IoUpdateShareAccess in UDFCompleteFcbOpen
             // handles the actual update AFTER all checks pass.
-            RC = IoCheckShareAccess(
-                DesiredAccess, ShareAccess, FileObject, &Fcb->ShareAccess, FALSE);
+            RC = IoCheckShareAccess(DesiredAccess,
+                                    ShareAccess,
+                                    FileObject,
+                                    &Fcb->ShareAccess,
+                                    FALSE);
             if (!NT_SUCCESS(RC))
-                UDFPrint(
-                    ("UDF share: %wZ refused, access %lx share %lx, "
-                     "open %lu readers %lu writers %lu deleters %lu "
-                     "shared r/w/d %lu/%lu/%lu\n",
-                     &FileObject->FileName, DesiredAccess, (ULONG)ShareAccess,
-                     Fcb->ShareAccess.OpenCount, Fcb->ShareAccess.Readers, Fcb->ShareAccess.Writers,
-                     Fcb->ShareAccess.Deleters, Fcb->ShareAccess.SharedRead,
-                     Fcb->ShareAccess.SharedWrite, Fcb->ShareAccess.SharedDelete));
+                UDFPrint(("UDF share: %wZ refused, access %lx share %lx, "
+                          "open %lu readers %lu writers %lu deleters %lu "
+                          "shared r/w/d %lu/%lu/%lu\n",
+                          &FileObject->FileName,
+                          DesiredAccess,
+                          (ULONG)ShareAccess,
+                          Fcb->ShareAccess.OpenCount,
+                          Fcb->ShareAccess.Readers,
+                          Fcb->ShareAccess.Writers,
+                          Fcb->ShareAccess.Deleters,
+                          Fcb->ShareAccess.SharedRead,
+                          Fcb->ShareAccess.SharedWrite,
+                          Fcb->ShareAccess.SharedDelete));
         }
         else
         {
@@ -118,13 +124,12 @@ UDFCheckAccessRights(
 } // end UDFCheckAccessRights()
 
 NTSTATUS
-UDFSetAccessRights(
-    PFILE_OBJECT FileObject,
-    PACCESS_STATE AccessState,
-    PFCB Fcb,
-    PCCB Ccb,
-    ACCESS_MASK DesiredAccess,
-    USHORT ShareAccess)
+UDFSetAccessRights(PFILE_OBJECT FileObject,
+                   PACCESS_STATE AccessState,
+                   PFCB Fcb,
+                   PCCB Ccb,
+                   ACCESS_MASK DesiredAccess,
+                   USHORT ShareAccess)
 {
     ASSERT(Ccb);
     ASSERT(Fcb->FileInfo);

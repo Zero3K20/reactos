@@ -31,13 +31,12 @@ ULONG AllocCountNPaged = 0;
 ULONG MemDescInited = 0;
 
 PVOID
-DebugAllocatePool(
-    POOL_TYPE Type,
-    ULONG size
+DebugAllocatePool(POOL_TYPE Type,
+                  ULONG size
 #ifdef TRACK_SYS_ALLOC_CALLERS
-    ,
-    ULONG SrcId,
-    ULONG SrcLine
+                  ,
+                  ULONG SrcId,
+                  ULONG SrcLine
 #endif //TRACK_SYS_ALLOC_CALLERS
 )
 {

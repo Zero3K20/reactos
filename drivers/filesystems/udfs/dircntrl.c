@@ -29,34 +29,31 @@
 #define UDF_FNM_FLAG_CONTAINS_WC 0x04
 
 NTSTATUS
-UDFFindNextMatch(
-    IN PVCB Vcb,
-    IN PDIR_INDEX_HDR hDirIndex,
-    IN PLONG CurrentNumber, // Must be modified
-    IN PUNICODE_STRING SearchPattern,
-    IN ULONG CcbFlags,
-    IN PHASH_ENTRY hashes,
-    OUT PDIR_INDEX_ITEM *_DirNdx);
+UDFFindNextMatch(IN PVCB Vcb,
+                 IN PDIR_INDEX_HDR hDirIndex,
+                 IN PLONG CurrentNumber, // Must be modified
+                 IN PUNICODE_STRING SearchPattern,
+                 IN ULONG CcbFlags,
+                 IN PHASH_ENTRY hashes,
+                 OUT PDIR_INDEX_ITEM *_DirNdx);
 
 NTSTATUS
 NTAPI
-UDFQueryDirectory(
-    PIRP_CONTEXT IrpContext,
-    PIRP Irp,
-    PIO_STACK_LOCATION IrpSp,
-    PFILE_OBJECT FileObject,
-    PFCB Fcb,
-    PCCB Ccb);
+UDFQueryDirectory(PIRP_CONTEXT IrpContext,
+                  PIRP Irp,
+                  PIO_STACK_LOCATION IrpSp,
+                  PFILE_OBJECT FileObject,
+                  PFCB Fcb,
+                  PCCB Ccb);
 
 NTSTATUS
 NTAPI
-UDFNotifyChangeDirectory(
-    PIRP_CONTEXT IrpContext,
-    PIRP Irp,
-    PIO_STACK_LOCATION IrpSp,
-    PFILE_OBJECT FileObject,
-    PFCB Fcb,
-    PCCB Ccb);
+UDFNotifyChangeDirectory(PIRP_CONTEXT IrpContext,
+                         PIRP Irp,
+                         PIO_STACK_LOCATION IrpSp,
+                         PFILE_OBJECT FileObject,
+                         PFCB Fcb,
+                         PCCB Ccb);
 
 /*************************************************************************
 *
@@ -152,18 +149,17 @@ UDFCommonDirControl(PIRP_CONTEXT IrpContext, PIRP Irp)
 *
 *************************************************************************/
 NTSTATUS
-UDFInitializeEnumeration(
-    IN PIRP_CONTEXT IrpContext,
-    IN PIO_STACK_LOCATION IrpSp,
-    IN PVCB Vcb,
-    IN PFCB Fcb,
-    IN PCCB Ccb,
-    OUT PUNICODE_STRING *PtrSearchPattern,
-    OUT PHASH_ENTRY *CurHashes,
-    OUT PLONG NextMatch,
-    OUT PBOOLEAN ReturnNextEntry,
-    OUT PBOOLEAN ReturnSingleEntry,
-    OUT PBOOLEAN InitialQuery)
+UDFInitializeEnumeration(IN PIRP_CONTEXT IrpContext,
+                         IN PIO_STACK_LOCATION IrpSp,
+                         IN PVCB Vcb,
+                         IN PFCB Fcb,
+                         IN PCCB Ccb,
+                         OUT PUNICODE_STRING *PtrSearchPattern,
+                         OUT PHASH_ENTRY *CurHashes,
+                         OUT PLONG NextMatch,
+                         OUT PBOOLEAN ReturnNextEntry,
+                         OUT PBOOLEAN ReturnSingleEntry,
+                         OUT PBOOLEAN InitialQuery)
 {
     PUNICODE_STRING FileName;
     UNICODE_STRING SearchExpression;
@@ -215,8 +211,9 @@ UDFInitializeEnumeration(
             // Upcase if this is a case-insensitive search.
             //
 
-            SearchExpression.Buffer = (PWCHAR)FsRtlAllocatePoolWithTag(
-                PagedPool, FileName->MaximumLength, TAG_SEARCH_EXPR);
+            SearchExpression.Buffer = (PWCHAR)FsRtlAllocatePoolWithTag(PagedPool,
+                                                                       FileName->MaximumLength,
+                                                                       TAG_SEARCH_EXPR);
             SearchExpression.MaximumLength = FileName->MaximumLength;
 
             if (FlagOn(Ccb->Flags, CCB_FLAG_IGNORE_CASE))
@@ -363,13 +360,12 @@ UDFInitializeEnumeration(
 *************************************************************************/
 NTSTATUS
 NTAPI
-UDFQueryDirectory(
-    PIRP_CONTEXT IrpContext,
-    PIRP Irp,
-    PIO_STACK_LOCATION IrpSp,
-    PFILE_OBJECT FileObject,
-    PFCB Fcb,
-    PCCB Ccb)
+UDFQueryDirectory(PIRP_CONTEXT IrpContext,
+                  PIRP Irp,
+                  PIO_STACK_LOCATION IrpSp,
+                  PFILE_OBJECT FileObject,
+                  PFCB Fcb,
+                  PCCB Ccb)
 {
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG Information = 0;
@@ -453,9 +449,17 @@ UDFQueryDirectory(
         // the initial search parameters and let us know the starting offset in the directory
         // to search.
 
-        Status = UDFInitializeEnumeration(
-            IrpContext, IrpSp, Vcb, Fcb, Ccb, &PtrSearchPattern, &cur_hashes, &NextMatch,
-            &ReturnNextEntry, &ReturnSingleEntry, &FirstTimeQuery);
+        Status = UDFInitializeEnumeration(IrpContext,
+                                          IrpSp,
+                                          Vcb,
+                                          Fcb,
+                                          Ccb,
+                                          &PtrSearchPattern,
+                                          &cur_hashes,
+                                          &NextMatch,
+                                          &ReturnNextEntry,
+                                          &ReturnSingleEntry,
+                                          &FirstTimeQuery);
 
         if (!NT_SUCCESS(Status))
         {
@@ -535,8 +539,13 @@ UDFQueryDirectory(
 
             // We call UDFFindNextMatch to look down the next matching dirent.
 
-            Status = UDFFindNextMatch(
-                Vcb, hDirIndex, &NextMatch, PtrSearchPattern, Ccb->Flags, cur_hashes, &DirNdx);
+            Status = UDFFindNextMatch(Vcb,
+                                      hDirIndex,
+                                      &NextMatch,
+                                      PtrSearchPattern,
+                                      Ccb->Flags,
+                                      cur_hashes,
+                                      &DirNdx);
 
             // If we didn't receive next match, then we are at the end of the
             // directory.  If we have returned any files, we exit with
@@ -584,8 +593,8 @@ UDFQueryDirectory(
                 /* The cached DirNdx->FileInfo may be absent.  The FID's ICB
                  * address still identifies this entry's FE, including after
                  * a cold remount.  Match UDFFirstOpenFile's directory bit. */
-                EntryFileId = UDFMakeLargeInteger(
-                    ((LONGLONG)(PhysLba - PartitionRoot)) + ((LONGLONG)((UINT_PTR)Vcb) << 32));
+                EntryFileId = UDFMakeLargeInteger(((LONGLONG)(PhysLba - PartitionRoot)) +
+                                                  ((LONGLONG)((UINT_PTR)Vcb) << 32));
                 if (DirInformation->FileAttributes & FILE_ATTRIBUTE_DIRECTORY)
                     SetFlag(EntryFileId.HighPart, FID_DIR_MASK);
             }
@@ -686,9 +695,9 @@ UDFQueryDirectory(
                 if (FileNameBytes)
                 {
                     //  This is a Unicode name, we can copy the bytes directly.
-                    RtlCopyMemory(
-                        (PVOID)(UserBuffer + NextEntry + BaseLength), DirInformation->FileName,
-                        FileNameBytes);
+                    RtlCopyMemory((PVOID)(UserBuffer + NextEntry + BaseLength),
+                                  DirInformation->FileName,
+                                  FileNameBytes);
                 }
 
                 Information = NextEntry + BaseLength + FileNameBytes;
@@ -703,9 +712,9 @@ UDFQueryDirectory(
                 ReturnNextEntry = TRUE;
                 NextEntry = UDFQuadAlign(Information);
             }
-            _SEH2_EXCEPT(
-                !FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ? EXCEPTION_EXECUTE_HANDLER
-                                                                   : EXCEPTION_CONTINUE_SEARCH)
+            _SEH2_EXCEPT(!FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode())
+                             ? EXCEPTION_EXECUTE_HANDLER
+                             : EXCEPTION_CONTINUE_SEARCH)
             {
                 //  We had a problem filling in the user's buffer, so stop
                 //  and fail this request.
@@ -759,14 +768,13 @@ UDFQueryDirectory(
   Return: STATUS_NO_SUCH_FILE if no more files found
 */
 NTSTATUS
-UDFFindNextMatch(
-    IN PVCB Vcb,
-    IN PDIR_INDEX_HDR hDirIndex,
-    IN PLONG CurrentNumber, // Must be modified in case, when we found next match
-    IN PUNICODE_STRING SearchPattern,
-    IN ULONG CcbFlags,
-    IN PHASH_ENTRY hashes,
-    OUT PDIR_INDEX_ITEM *_DirNdx)
+UDFFindNextMatch(IN PVCB Vcb,
+                 IN PDIR_INDEX_HDR hDirIndex,
+                 IN PLONG CurrentNumber, // Must be modified in case, when we found next match
+                 IN PUNICODE_STRING SearchPattern,
+                 IN ULONG CcbFlags,
+                 IN PHASH_ENTRY hashes,
+                 OUT PDIR_INDEX_ITEM *_DirNdx)
 {
     LONG EntryNumber = (*CurrentNumber);
     PDIR_INDEX_ITEM DirNdx;
@@ -788,13 +796,16 @@ UDFFindNextMatch(
             continue;
         }
 
-        if (UDFIsNameInExpression(
-                Vcb, &DirNdx->FName, SearchPattern, NULL,
-                BooleanFlagOn(CcbFlags, CCB_FLAG_IGNORE_CASE),
-                BooleanFlagOn(CcbFlags, UDF_CCB_WILDCARD_PRESENT),
-                BooleanFlagOn(CcbFlags, UDF_CCB_CAN_BE_8_DOT_3) &&
-                    !(DirNdx->FI_Flags & UDF_FI_FLAG_DOS),
-                EntryNumber < 2, DirNdx) &&
+        if (UDFIsNameInExpression(Vcb,
+                                  &DirNdx->FName,
+                                  SearchPattern,
+                                  NULL,
+                                  BooleanFlagOn(CcbFlags, CCB_FLAG_IGNORE_CASE),
+                                  BooleanFlagOn(CcbFlags, UDF_CCB_WILDCARD_PRESENT),
+                                  BooleanFlagOn(CcbFlags, UDF_CCB_CAN_BE_8_DOT_3) &&
+                                      !(DirNdx->FI_Flags & UDF_FI_FLAG_DOS),
+                                  EntryNumber < 2,
+                                  DirNdx) &&
             !(DirNdx->FI_Flags & UDF_FI_FLAG_FI_INTERNAL))
         {
 
@@ -832,13 +843,12 @@ UDFFindNextMatch(
 *************************************************************************/
 NTSTATUS
 NTAPI
-UDFNotifyChangeDirectory(
-    PIRP_CONTEXT IrpContext,
-    PIRP Irp,
-    PIO_STACK_LOCATION IrpSp,
-    PFILE_OBJECT FileObject,
-    PFCB Fcb,
-    PCCB Ccb)
+UDFNotifyChangeDirectory(PIRP_CONTEXT IrpContext,
+                         PIRP Irp,
+                         PIO_STACK_LOCATION IrpSp,
+                         PFILE_OBJECT FileObject,
+                         PFCB Fcb,
+                         PCCB Ccb)
 {
     // Always set the wait bit in the IrpContext so the initial wait can't fail.
 
@@ -859,10 +869,16 @@ UDFNotifyChangeDirectory(
         // unicode strings to ansi strings as the dir notify package
         // only deals with memory matching.
 
-        FsRtlNotifyFullChangeDirectory(
-            IrpContext->Vcb->NotifySync, &IrpContext->Vcb->NextNotifyIRP, (PVOID)Ccb,
-            (PSTRING)&FileObject->FileName, BooleanFlagOn(IrpSp->Flags, SL_WATCH_TREE), FALSE,
-            IrpSp->Parameters.NotifyDirectory.CompletionFilter, Irp, NULL, NULL);
+        FsRtlNotifyFullChangeDirectory(IrpContext->Vcb->NotifySync,
+                                       &IrpContext->Vcb->NextNotifyIRP,
+                                       (PVOID)Ccb,
+                                       (PSTRING)&FileObject->FileName,
+                                       BooleanFlagOn(IrpSp->Flags, SL_WATCH_TREE),
+                                       FALSE,
+                                       IrpSp->Parameters.NotifyDirectory.CompletionFilter,
+                                       Irp,
+                                       NULL,
+                                       NULL);
     }
     _SEH2_FINALLY
     {
@@ -880,14 +896,13 @@ UDFNotifyChangeDirectory(
 } // end UDFNotifyChangeDirectory()
 
 VOID
-UDFNotifyReportChange(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PFCB Fcb,
-    ULONG Filter,
-    ULONG Action,
-    PLCB Lcb,
-    PFILE_OBJECT FileObject)
+UDFNotifyReportChange(PIRP_CONTEXT IrpContext,
+                      PVCB Vcb,
+                      PFCB Fcb,
+                      ULONG Filter,
+                      ULONG Action,
+                      PLCB Lcb,
+                      PFILE_OBJECT FileObject)
 {
     USHORT TargetNameOffset = 0;
     UNICODE_STRING FullPath;
@@ -989,9 +1004,15 @@ UDFNotifyReportChange(
             TargetNameOffset = FullPath.Length - Lcb->ExactCaseLinkName.Length;
         }
 
-        FsRtlNotifyFullReportChange(
-            Vcb->NotifySync, &Vcb->NextNotifyIRP, (PSTRING)&FullPath, TargetNameOffset, NULL, NULL,
-            Filter, Action, NULL);
+        FsRtlNotifyFullReportChange(Vcb->NotifySync,
+                                    &Vcb->NextNotifyIRP,
+                                    (PSTRING)&FullPath,
+                                    TargetNameOffset,
+                                    NULL,
+                                    NULL,
+                                    Filter,
+                                    Action,
+                                    NULL);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

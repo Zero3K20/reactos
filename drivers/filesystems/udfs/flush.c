@@ -218,10 +218,11 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
                 UDFRememberFlushStatus(&FsIoStatus, UDFTakeMetadataWritebackError(Vcb));
                 UDFFlushADirectory(IrpContext, Vcb, Fcb->FileInfo, &FsIoStatus, 0);
                 if (NT_SUCCESS(FsIoStatus.Status))
-                    UDFRememberFlushStatus(
-                        &FsIoStatus,
-                        UDFFlushAncestorMetadata(
-                            IrpContext, Vcb, Fcb->FileInfo->ParentFile, &HeldParentFcb));
+                    UDFRememberFlushStatus(&FsIoStatus,
+                                           UDFFlushAncestorMetadata(IrpContext,
+                                                                    Vcb,
+                                                                    Fcb->FileInfo->ParentFile,
+                                                                    &HeldParentFcb));
                 AcquiredParentFcb = HeldParentFcb != NULL;
                 Status = FsIoStatus.Status;
                 try_return(Status);
@@ -254,9 +255,11 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
              * above an otherwise clean intermediate directory. */
             if (NT_SUCCESS(Status) && AcquiredParentFcb)
             {
-                UDFRememberFlushStatus(
-                    &FsIoStatus, UDFFlushAncestorMetadata(
-                                     IrpContext, Vcb, Fcb->FileInfo->ParentFile, &HeldParentFcb));
+                UDFRememberFlushStatus(&FsIoStatus,
+                                       UDFFlushAncestorMetadata(IrpContext,
+                                                                Vcb,
+                                                                Fcb->FileInfo->ParentFile,
+                                                                &HeldParentFcb));
                 Status = FsIoStatus.Status;
             }
 
@@ -350,12 +353,11 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
 *
 *************************************************************************/
 ULONG
-UDFFlushAFile(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB Fcb,
-    IN PCCB Ccb,
-    OUT PIO_STATUS_BLOCK PtrIoStatus,
-    IN ULONG FlushFlags)
+UDFFlushAFile(IN PIRP_CONTEXT IrpContext,
+              IN PFCB Fcb,
+              IN PCCB Ccb,
+              OUT PIO_STATUS_BLOCK PtrIoStatus,
+              IN ULONG FlushFlags)
 {
     BOOLEAN SetArchive = FALSE;
     BOOLEAN CacheFlushFailed = FALSE;
@@ -372,8 +374,11 @@ UDFFlushAFile(
         if (UDFHasAStreamDir(Fcb->FileInfo) && Fcb->FileInfo->Dloc->SDirInfo &&
             !UDFIsSDirDeleted(Fcb->FileInfo->Dloc->SDirInfo))
         {
-            ret_val |= UDFFlushADirectory(
-                IrpContext, Fcb->Vcb, Fcb->FileInfo->Dloc->SDirInfo, PtrIoStatus, FlushFlags);
+            ret_val |= UDFFlushADirectory(IrpContext,
+                                          Fcb->Vcb,
+                                          Fcb->FileInfo->Dloc->SDirInfo,
+                                          PtrIoStatus,
+                                          FlushFlags);
         }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -449,12 +454,13 @@ UDFFlushAFile(
             // Archive bit
             Attr = UDFAttributesToNT(DirNdx, Fcb->FileInfo->Dloc->FileEntry);
             if (!(Attr & FILE_ATTRIBUTE_ARCHIVE))
-                UDFAttributesToUDF(
-                    DirNdx, Fcb->FileInfo->Dloc->FileEntry, Attr | FILE_ATTRIBUTE_ARCHIVE);
+                UDFAttributesToUDF(DirNdx,
+                                   Fcb->FileInfo->Dloc->FileEntry,
+                                   Attr | FILE_ATTRIBUTE_ARCHIVE);
         }
 
-        UDFRememberFlushStatus(
-            PtrIoStatus, UDFFlushFile__(IrpContext, Fcb->Vcb, Fcb->FileInfo, FlushFlags));
+        UDFRememberFlushStatus(PtrIoStatus,
+                               UDFFlushFile__(IrpContext, Fcb->Vcb, Fcb->FileInfo, FlushFlags));
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -491,12 +497,11 @@ UDFFlushAFile(
 *
 *************************************************************************/
 ULONG
-UDFFlushADirectory(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PUDF_FILE_INFO FI,
-    OUT PIO_STATUS_BLOCK PtrIoStatus,
-    IN ULONG FlushFlags)
+UDFFlushADirectory(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN PUDF_FILE_INFO FI,
+                   OUT PIO_STATUS_BLOCK PtrIoStatus,
+                   IN ULONG FlushFlags)
 {
     UDFPrint(("UDFFlushADirectory: \n"));
     //    PDIR_INDEX_HDR hDI;
@@ -554,7 +559,8 @@ UDFFlushADirectory(
                             (DI->FI_Flags & UDF_FI_FLAG_FI_MODIFIED))
                         {
                             UDFRememberFlushStatus(
-                                PtrIoStatus, UDFFlushFile__(IrpContext, Vcb, tempFI, FlushFlags));
+                                PtrIoStatus,
+                                UDFFlushFile__(IrpContext, Vcb, tempFI, FlushFlags));
                         }
                     }
                     else
@@ -828,10 +834,9 @@ Return Value:
 }
 
 NTSTATUS
-UDFHijackIrpAndFlushDevice(
-    _In_ PIRP_CONTEXT IrpContext,
-    _Inout_ PIRP Irp,
-    _In_ PDEVICE_OBJECT TargetDeviceObject)
+UDFHijackIrpAndFlushDevice(_In_ PIRP_CONTEXT IrpContext,
+                           _Inout_ PIRP Irp,
+                           _In_ PDEVICE_OBJECT TargetDeviceObject)
 
 /*++
 

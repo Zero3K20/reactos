@@ -42,11 +42,11 @@ typedef enum _TYPE_OF_OPEN
 #define CanFsdWait(I) IoIsOperationSynchronous(I)
 
 _When_(TypeOfOpen == UnopenedFileObject, _At_(Fcb, _In_opt_))
-    _When_(TypeOfOpen != UnopenedFileObject, _At_(Fcb, _In_)) VOID UDFSetFileObject(
-        _Inout_ PFILE_OBJECT FileObject,
-        _In_ TYPE_OF_OPEN TypeOfOpen,
-        PFCB Fcb,
-        _In_opt_ PCCB Ccb);
+    _When_(TypeOfOpen != UnopenedFileObject, _At_(Fcb, _In_)) VOID
+    UDFSetFileObject(_Inout_ PFILE_OBJECT FileObject,
+                     _In_ TYPE_OF_OPEN TypeOfOpen,
+                     PFCB Fcb,
+                     _In_opt_ PCCB Ccb);
 
 _When_(return == UnopenedFileObject, _At_(*Fcb, _Post_null_))
     _When_(return != UnopenedFileObject, _At_(Fcb, _Outptr_))
@@ -61,42 +61,37 @@ UDFFastDecodeFileObject(_In_ PFILE_OBJECT FileObject, _Out_ PFCB *Fcb);
 * Prototypes for the file create.cpp
 *************************************************************************/
 extern NTSTATUS NTAPI
-UDFCreate(
-    IN PDEVICE_OBJECT DeviceObject, // the logical volume device object
-    IN PIRP Irp);                   // I/O Request Packet
+UDFCreate(IN PDEVICE_OBJECT DeviceObject, // the logical volume device object
+          IN PIRP Irp);                   // I/O Request Packet
 
 NTSTATUS
 UDFCommonCreate(IN PIRP_CONTEXT IrpContext, IN PIRP Irp);
 
 NTSTATUS
-UDFOpenObjectByFileId(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PIO_STACK_LOCATION IrpSp,
-    _In_ PVCB Vcb,
-    _Inout_ PFCB *CurrentFcb);
+UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
+                      _In_ PIO_STACK_LOCATION IrpSp,
+                      _In_ PVCB Vcb,
+                      _Inout_ PFCB *CurrentFcb);
 
 NTSTATUS
-UDFFirstOpenFile(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    OUT PFCB *PtrNewFcb,
-    IN PUDF_FILE_INFO RelatedFileInfo,
-    IN PUDF_FILE_INFO NewFileInfo);
+UDFFirstOpenFile(IN PIRP_CONTEXT IrpContext,
+                 IN PVCB Vcb,
+                 OUT PFCB *PtrNewFcb,
+                 IN PUDF_FILE_INFO RelatedFileInfo,
+                 IN PUDF_FILE_INFO NewFileInfo);
 
 NTSTATUS
-UDFInitializeFCB(
-    IN PFCB PtrNewFcb, // FCB structure to be initialized
-    IN PVCB Vcb,       // logical volume (VCB) pointer
-    IN ULONG Flags     // is this a file/directory, etc.
+UDFInitializeFCB(IN PFCB PtrNewFcb, // FCB structure to be initialized
+                 IN PVCB Vcb,       // logical volume (VCB) pointer
+                 IN ULONG Flags     // is this a file/directory, etc.
 );
 
 /*************************************************************************
 * Prototypes for the file cleanup.cpp
 *************************************************************************/
 extern NTSTATUS NTAPI
-UDFCleanup(
-    PDEVICE_OBJECT DeviceObject, // the logical volume device object
-    PIRP Irp);                   // I/O Request Packet
+UDFCleanup(PDEVICE_OBJECT DeviceObject, // the logical volume device object
+           PIRP Irp);                   // I/O Request Packet
 
 extern NTSTATUS
 UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp);
@@ -105,9 +100,8 @@ UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp);
 * Prototypes for the file close.cpp
 *************************************************************************/
 extern NTSTATUS NTAPI
-UDFClose(
-    PDEVICE_OBJECT DeviceObject, // the logical volume device object
-    PIRP Irp);                   // I/O Request Packet
+UDFClose(PDEVICE_OBJECT DeviceObject, // the logical volume device object
+         PIRP Irp);                   // I/O Request Packet
 
 _Requires_lock_held_(_Global_critical_region_) NTSTATUS
     UDFCommonClose(PIRP_CONTEXT IrpContext, PIRP Irp);
@@ -139,9 +133,8 @@ UDFFspCloseForFlush(_In_ PVCB Vcb);
 * Prototypes for the file dircntrl.cpp
 *************************************************************************/
 extern NTSTATUS NTAPI
-UDFDirControl(
-    PDEVICE_OBJECT DeviceObject, // the logical volume device object
-    PIRP Irp);                   // I/O Request Packet
+UDFDirControl(PDEVICE_OBJECT DeviceObject, // the logical volume device object
+              PIRP Irp);                   // I/O Request Packet
 
 extern NTSTATUS NTAPI
 UDFCommonDirControl(PIRP_CONTEXT IrpContext, PIRP Irp);
@@ -150,9 +143,8 @@ UDFCommonDirControl(PIRP_CONTEXT IrpContext, PIRP Irp);
 * Prototypes for the file devcntrl.cpp
 *************************************************************************/
 extern NTSTATUS NTAPI
-UDFDeviceControl(
-    PDEVICE_OBJECT DeviceObject, // the logical volume device object
-    PIRP Irp);                   // I/O Request Packet
+UDFDeviceControl(PDEVICE_OBJECT DeviceObject, // the logical volume device object
+                 PIRP Irp);                   // I/O Request Packet
 
 NTSTATUS
 UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp);
@@ -167,35 +159,32 @@ UDFHandleQueryPath(PVOID BufferPointer);
 * Prototypes for the file fastio.cpp
 *************************************************************************/
 extern BOOLEAN NTAPI
-UDFFastIoCheckIfPossible(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER FileOffset,
-    IN ULONG Length,
-    IN BOOLEAN Wait,
-    IN ULONG LockKey,
-    IN BOOLEAN CheckForReadOperation,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastIoCheckIfPossible(IN PFILE_OBJECT FileObject,
+                         IN PLARGE_INTEGER FileOffset,
+                         IN ULONG Length,
+                         IN BOOLEAN Wait,
+                         IN ULONG LockKey,
+                         IN BOOLEAN CheckForReadOperation,
+                         OUT PIO_STATUS_BLOCK IoStatus,
+                         IN PDEVICE_OBJECT DeviceObject);
 
 FAST_IO_POSSIBLE
 NTAPI
 UDFIsFastIoPossible(IN PFCB Fcb);
 
 extern BOOLEAN NTAPI
-UDFFastIoQueryBasicInfo(
-    IN PFILE_OBJECT FileObject,
-    IN BOOLEAN Wait,
-    OUT PFILE_BASIC_INFORMATION Buffer,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastIoQueryBasicInfo(IN PFILE_OBJECT FileObject,
+                        IN BOOLEAN Wait,
+                        OUT PFILE_BASIC_INFORMATION Buffer,
+                        OUT PIO_STATUS_BLOCK IoStatus,
+                        IN PDEVICE_OBJECT DeviceObject);
 
 extern BOOLEAN NTAPI
-UDFFastIoQueryStdInfo(
-    IN PFILE_OBJECT FileObject,
-    IN BOOLEAN Wait,
-    OUT PFILE_STANDARD_INFORMATION Buffer,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastIoQueryStdInfo(IN PFILE_OBJECT FileObject,
+                      IN BOOLEAN Wait,
+                      OUT PFILE_STANDARD_INFORMATION Buffer,
+                      OUT PIO_STATUS_BLOCK IoStatus,
+                      IN PDEVICE_OBJECT DeviceObject);
 
 extern VOID NTAPI
 UDFFastIoRelCreateSec(IN PFILE_OBJECT FileObject);
@@ -216,59 +205,52 @@ VOID NTAPI
 UDFDriverUnload(IN PDRIVER_OBJECT DriverObject);
 
 extern BOOLEAN NTAPI
-UDFFastIoQueryNetInfo(
-    IN PFILE_OBJECT FileObject,
-    IN BOOLEAN Wait,
-    OUT struct _FILE_NETWORK_OPEN_INFORMATION *Buffer,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastIoQueryNetInfo(IN PFILE_OBJECT FileObject,
+                      IN BOOLEAN Wait,
+                      OUT struct _FILE_NETWORK_OPEN_INFORMATION *Buffer,
+                      OUT PIO_STATUS_BLOCK IoStatus,
+                      IN PDEVICE_OBJECT DeviceObject);
 
 extern BOOLEAN NTAPI
-UDFFastIoMdlRead(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER FileOffset,
-    IN ULONG Length,
-    IN ULONG LockKey,
-    OUT PMDL *MdlChain,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastIoMdlRead(IN PFILE_OBJECT FileObject,
+                 IN PLARGE_INTEGER FileOffset,
+                 IN ULONG Length,
+                 IN ULONG LockKey,
+                 OUT PMDL *MdlChain,
+                 OUT PIO_STATUS_BLOCK IoStatus,
+                 IN PDEVICE_OBJECT DeviceObject);
 
 extern BOOLEAN
-UDFFastIoMdlReadComplete(
-    IN PFILE_OBJECT FileObject,
-    OUT PMDL MdlChain,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastIoMdlReadComplete(IN PFILE_OBJECT FileObject,
+                         OUT PMDL MdlChain,
+                         IN PDEVICE_OBJECT DeviceObject);
 
 extern BOOLEAN NTAPI
-UDFFastIoPrepareMdlWrite(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER FileOffset,
-    IN ULONG Length,
-    IN ULONG LockKey,
-    OUT PMDL *MdlChain,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastIoPrepareMdlWrite(IN PFILE_OBJECT FileObject,
+                         IN PLARGE_INTEGER FileOffset,
+                         IN ULONG Length,
+                         IN ULONG LockKey,
+                         OUT PMDL *MdlChain,
+                         OUT PIO_STATUS_BLOCK IoStatus,
+                         IN PDEVICE_OBJECT DeviceObject);
 
 extern BOOLEAN NTAPI
-UDFFastIoMdlWriteComplete(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER FileOffset,
-    OUT PMDL MdlChain,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastIoMdlWriteComplete(IN PFILE_OBJECT FileObject,
+                          IN PLARGE_INTEGER FileOffset,
+                          OUT PMDL MdlChain,
+                          IN PDEVICE_OBJECT DeviceObject);
 
 NTSTATUS
 NTAPI
-UDFFastIoAcqModWrite(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER EndingOffset,
-    OUT PERESOURCE *ResourceToRelease,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastIoAcqModWrite(IN PFILE_OBJECT FileObject,
+                     IN PLARGE_INTEGER EndingOffset,
+                     OUT PERESOURCE *ResourceToRelease,
+                     IN PDEVICE_OBJECT DeviceObject);
 
 extern NTSTATUS NTAPI
-UDFFastIoRelModWrite(
-    IN PFILE_OBJECT FileObject,
-    IN PERESOURCE ResourceToRelease,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastIoRelModWrite(IN PFILE_OBJECT FileObject,
+                     IN PERESOURCE ResourceToRelease,
+                     IN PDEVICE_OBJECT DeviceObject);
 
 extern NTSTATUS NTAPI
 UDFFastIoAcqCcFlush(IN PFILE_OBJECT FileObject, IN PDEVICE_OBJECT DeviceObject);
@@ -278,27 +260,25 @@ UDFFastIoRelCcFlush(IN PFILE_OBJECT FileObject, IN PDEVICE_OBJECT DeviceObject);
 
 BOOLEAN
 NTAPI
-UDFFastIoCopyRead(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER FileOffset,
-    IN ULONG Length,
-    IN BOOLEAN Wait,
-    IN ULONG LockKey,
-    IN PVOID Buffer,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastIoCopyRead(IN PFILE_OBJECT FileObject,
+                  IN PLARGE_INTEGER FileOffset,
+                  IN ULONG Length,
+                  IN BOOLEAN Wait,
+                  IN ULONG LockKey,
+                  IN PVOID Buffer,
+                  OUT PIO_STATUS_BLOCK IoStatus,
+                  IN PDEVICE_OBJECT DeviceObject);
 
 BOOLEAN
 NTAPI
-UDFFastIoCopyWrite(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER FileOffset,
-    IN ULONG Length,
-    IN BOOLEAN Wait,
-    IN ULONG LockKey,
-    IN PVOID Buffer,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastIoCopyWrite(IN PFILE_OBJECT FileObject,
+                   IN PLARGE_INTEGER FileOffset,
+                   IN ULONG Length,
+                   IN BOOLEAN Wait,
+                   IN ULONG LockKey,
+                   IN PVOID Buffer,
+                   OUT PIO_STATUS_BLOCK IoStatus,
+                   IN PDEVICE_OBJECT DeviceObject);
 
 /*************************************************************************
 * Prototypes for the file fileinfo.cpp
@@ -311,113 +291,99 @@ extern NTSTATUS
 UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp);
 
 extern NTSTATUS
-UDFGetBasicInformation(
-    IN PFILE_OBJECT FileObject,
-    IN PFCB Fcb,
-    IN PFILE_BASIC_INFORMATION PtrBuffer,
-    IN OUT LONG *PtrReturnedLength);
+UDFGetBasicInformation(IN PFILE_OBJECT FileObject,
+                       IN PFCB Fcb,
+                       IN PFILE_BASIC_INFORMATION PtrBuffer,
+                       IN OUT LONG *PtrReturnedLength);
 
 extern NTSTATUS
-UDFGetNetworkInformation(
-    IN PFCB Fcb,
-    IN PFILE_NETWORK_OPEN_INFORMATION PtrBuffer,
-    IN OUT PLONG PtrReturnedLength);
+UDFGetNetworkInformation(IN PFCB Fcb,
+                         IN PFILE_NETWORK_OPEN_INFORMATION PtrBuffer,
+                         IN OUT PLONG PtrReturnedLength);
 
 extern NTSTATUS
-UDFGetStandardInformation(
-    IN PFCB Fcb,
-    IN PFILE_STANDARD_INFORMATION PtrBuffer,
-    IN OUT PLONG PtrReturnedLength);
+UDFGetStandardInformation(IN PFCB Fcb,
+                          IN PFILE_STANDARD_INFORMATION PtrBuffer,
+                          IN OUT PLONG PtrReturnedLength);
 
 NTSTATUS
-UDFGetInternalInformation(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PFCB Fcb,
-    _Out_ PFILE_INTERNAL_INFORMATION Buffer,
-    _Inout_ PLONG ReturnedLength);
+UDFGetInternalInformation(_In_ PIRP_CONTEXT IrpContext,
+                          _In_ PFCB Fcb,
+                          _Out_ PFILE_INTERNAL_INFORMATION Buffer,
+                          _Inout_ PLONG ReturnedLength);
 
 extern NTSTATUS
-UDFGetEaInformation(
-    PIRP_CONTEXT IrpContext,
-    IN PFCB Fcb,
-    IN PFILE_EA_INFORMATION PtrBuffer,
-    IN OUT PLONG PtrReturnedLength);
+UDFGetEaInformation(PIRP_CONTEXT IrpContext,
+                    IN PFCB Fcb,
+                    IN PFILE_EA_INFORMATION PtrBuffer,
+                    IN OUT PLONG PtrReturnedLength);
 
 extern NTSTATUS
-UDFGetFullNameInformation(
-    IN PFILE_OBJECT FileObject,
-    IN PFILE_NAME_INFORMATION PtrBuffer,
-    IN OUT PLONG PtrReturnedLength);
+UDFGetFullNameInformation(IN PFILE_OBJECT FileObject,
+                          IN PFILE_NAME_INFORMATION PtrBuffer,
+                          IN OUT PLONG PtrReturnedLength);
 
 extern NTSTATUS
-UDFGetAltNameInformation(
-    IN PFCB Fcb,
-    IN PFILE_NAME_INFORMATION PtrBuffer,
-    IN OUT PLONG PtrReturnedLength);
+UDFGetAltNameInformation(IN PFCB Fcb,
+                         IN PFILE_NAME_INFORMATION PtrBuffer,
+                         IN OUT PLONG PtrReturnedLength);
 
 extern NTSTATUS
-UDFGetPositionInformation(
-    IN PFILE_OBJECT FileObject,
-    IN PFILE_POSITION_INFORMATION PtrBuffer,
-    IN OUT PLONG PtrReturnedLength);
+UDFGetPositionInformation(IN PFILE_OBJECT FileObject,
+                          IN PFILE_POSITION_INFORMATION PtrBuffer,
+                          IN OUT PLONG PtrReturnedLength);
 
 NTSTATUS
-UDFGetFileStreamInformation(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB Fcb,
-    IN PFILE_STREAM_INFORMATION Buffer,
-    IN OUT PULONG ReturnedLength);
+UDFGetFileStreamInformation(IN PIRP_CONTEXT IrpContext,
+                            IN PFCB Fcb,
+                            IN PFILE_STREAM_INFORMATION Buffer,
+                            IN OUT PULONG ReturnedLength);
 
 extern NTSTATUS
-UDFSetBasicInformation(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB Fcb,
-    IN PCCB Ccb,
-    IN PFILE_OBJECT FileObject,
-    IN PFILE_BASIC_INFORMATION PtrBuffer);
+UDFSetBasicInformation(IN PIRP_CONTEXT IrpContext,
+                       IN PFCB Fcb,
+                       IN PCCB Ccb,
+                       IN PFILE_OBJECT FileObject,
+                       IN PFILE_BASIC_INFORMATION PtrBuffer);
 
 NTSTATUS
 UDFMarkStreamsForDeletion(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PFCB Fcb, IN BOOLEAN ForDel);
 
 NTSTATUS
-UDFSetDispositionInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFILE_OBJECT FileObject,
-    IN PFCB Fcb,
-    IN PCCB Ccb,
-    IN PFILE_DISPOSITION_INFORMATION Buffer);
+UDFSetDispositionInfo(IN PIRP_CONTEXT IrpContext,
+                      IN PFILE_OBJECT FileObject,
+                      IN PFCB Fcb,
+                      IN PCCB Ccb,
+                      IN PFILE_DISPOSITION_INFORMATION Buffer);
 
 NTSTATUS
-UDFSetAllocationInfo(
-    IN PFCB Fcb,
-    IN PCCB Ccb,
-    IN PVCB Vcb,
-    IN PFILE_OBJECT FileObject,
-    IN PIRP_CONTEXT IrpContext,
-    IN PIRP Irp,
-    IN PFILE_ALLOCATION_INFORMATION Buffer);
+UDFSetAllocationInfo(IN PFCB Fcb,
+                     IN PCCB Ccb,
+                     IN PVCB Vcb,
+                     IN PFILE_OBJECT FileObject,
+                     IN PIRP_CONTEXT IrpContext,
+                     IN PIRP Irp,
+                     IN PFILE_ALLOCATION_INFORMATION Buffer);
 
 NTSTATUS
-UDFSetEndOfFileInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PIO_STACK_LOCATION IrpSp,
-    IN PFCB Fcb,
-    IN PCCB Ccb,
-    IN PVCB Vcb,
-    IN PFILE_OBJECT FileObject,
-    IN PIRP Irp,
-    IN PFILE_END_OF_FILE_INFORMATION PtrBuffer);
+UDFSetEndOfFileInfo(IN PIRP_CONTEXT IrpContext,
+                    IN PIO_STACK_LOCATION IrpSp,
+                    IN PFCB Fcb,
+                    IN PCCB Ccb,
+                    IN PVCB Vcb,
+                    IN PFILE_OBJECT FileObject,
+                    IN PIRP Irp,
+                    IN PFILE_END_OF_FILE_INFORMATION PtrBuffer);
 
 BOOLEAN
 UDFCheckDirOpenHandles(IN PFCB DirectoryFcb);
 
 NTSTATUS
-UDFSetRenameInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB Fcb,
-    IN PCCB Ccb,
-    IN PFILE_OBJECT FileObject,
-    IN PFILE_RENAME_INFORMATION PtrBuffer);
+UDFSetRenameInfo(IN PIRP_CONTEXT IrpContext,
+                 IN PFCB Fcb,
+                 IN PCCB Ccb,
+                 IN PFILE_OBJECT FileObject,
+                 IN PFILE_RENAME_INFORMATION PtrBuffer);
 
 NTSTATUS
 UDFStoreFileId(IN PVCB Vcb, IN PCCB Ccb, IN PUDF_FILE_INFO fi, IN FILE_ID FileId);
@@ -431,47 +397,42 @@ extern VOID
 UDFReleaseFileIdCache(IN PVCB Vcb);
 
 NTSTATUS
-UDFGetOpenParamsByFileId(
-    IN PVCB Vcb,
-    IN FILE_ID FileId,
-    OUT PUNICODE_STRING *FName,
-    OUT BOOLEAN *CaseSens);
+UDFGetOpenParamsByFileId(IN PVCB Vcb,
+                         IN FILE_ID FileId,
+                         OUT PUNICODE_STRING *FName,
+                         OUT BOOLEAN *CaseSens);
 
 NTSTATUS
-UDFHardLink(
-    IN PIRP_CONTEXT IrpContext,
-    IN PIO_STACK_LOCATION IrpSp,
-    IN PFCB Fcb1,
-    IN PCCB Ccb1,
-    IN PFILE_OBJECT FileObject1, // Source File
-    IN PFILE_LINK_INFORMATION PtrBuffer);
+UDFHardLink(IN PIRP_CONTEXT IrpContext,
+            IN PIO_STACK_LOCATION IrpSp,
+            IN PFCB Fcb1,
+            IN PCCB Ccb1,
+            IN PFILE_OBJECT FileObject1, // Source File
+            IN PFILE_LINK_INFORMATION PtrBuffer);
 
 /*************************************************************************
 * Prototypes for the file flush.cpp
 *************************************************************************/
 extern NTSTATUS NTAPI
-UDFFlushBuffers(
-    PDEVICE_OBJECT DeviceObject, // the logical volume device object
-    PIRP Irp);                   // I/O Request Packet
+UDFFlushBuffers(PDEVICE_OBJECT DeviceObject, // the logical volume device object
+                PIRP Irp);                   // I/O Request Packet
 
 extern NTSTATUS
 UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp);
 
 ULONG
-UDFFlushAFile(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB Fcb,
-    IN PCCB Ccb,
-    OUT PIO_STATUS_BLOCK PtrIoStatus,
-    IN ULONG FlushFlags);
+UDFFlushAFile(IN PIRP_CONTEXT IrpContext,
+              IN PFCB Fcb,
+              IN PCCB Ccb,
+              OUT PIO_STATUS_BLOCK PtrIoStatus,
+              IN ULONG FlushFlags);
 
 ULONG
-UDFFlushADirectory(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PUDF_FILE_INFO FI,
-    OUT PIO_STATUS_BLOCK PtrIoStatus,
-    ULONG FlushFlags);
+UDFFlushADirectory(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN PUDF_FILE_INFO FI,
+                   OUT PIO_STATUS_BLOCK PtrIoStatus,
+                   ULONG FlushFlags);
 
 NTSTATUS
 UDFFlushVolume(PIRP_CONTEXT IrpContext, PVCB Vcb, ULONG FlushFlags);
@@ -532,10 +493,9 @@ NTSTATUS
 UDFUnlockVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp);
 
 _Requires_lock_held_(_Global_critical_region_) _Requires_lock_held_(Vcb->VcbResource) NTSTATUS
-    UDFLockVolumeInternal(
-        _In_ PIRP_CONTEXT IrpContext,
-        _Inout_ PVCB Vcb,
-        _In_opt_ PFILE_OBJECT FileObject);
+    UDFLockVolumeInternal(_In_ PIRP_CONTEXT IrpContext,
+                          _Inout_ PVCB Vcb,
+                          _In_opt_ PFILE_OBJECT FileObject);
 
 NTSTATUS
 UDFIsPathnameValid(IN PIRP_CONTEXT IrpContext, IN PIRP Irp);
@@ -557,51 +517,46 @@ UDFCommonPnp(IN PIRP_CONTEXT IrpContext, IN PIRP Irp);
 *************************************************************************/
 
 extern NTSTATUS NTAPI
-UDFLockControl(
-    IN PDEVICE_OBJECT DeviceObject, // the logical volume device object
-    IN PIRP Irp);                   // I/O Request Packet
+UDFLockControl(IN PDEVICE_OBJECT DeviceObject, // the logical volume device object
+               IN PIRP Irp);                   // I/O Request Packet
 
 extern NTSTATUS NTAPI
 UDFCommonLockControl(IN PIRP_CONTEXT IrpContext, IN PIRP Irp);
 
 BOOLEAN
 NTAPI
-UDFFastLock(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER FileOffset,
-    IN PLARGE_INTEGER Length,
-    PEPROCESS ProcessId,
-    ULONG Key,
-    BOOLEAN FailImmediately,
-    BOOLEAN ExclusiveLock,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastLock(IN PFILE_OBJECT FileObject,
+            IN PLARGE_INTEGER FileOffset,
+            IN PLARGE_INTEGER Length,
+            PEPROCESS ProcessId,
+            ULONG Key,
+            BOOLEAN FailImmediately,
+            BOOLEAN ExclusiveLock,
+            OUT PIO_STATUS_BLOCK IoStatus,
+            IN PDEVICE_OBJECT DeviceObject);
 
 extern BOOLEAN NTAPI
-UDFFastUnlockSingle(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER FileOffset,
-    IN PLARGE_INTEGER Length,
-    PEPROCESS ProcessId,
-    ULONG Key,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastUnlockSingle(IN PFILE_OBJECT FileObject,
+                    IN PLARGE_INTEGER FileOffset,
+                    IN PLARGE_INTEGER Length,
+                    PEPROCESS ProcessId,
+                    ULONG Key,
+                    OUT PIO_STATUS_BLOCK IoStatus,
+                    IN PDEVICE_OBJECT DeviceObject);
 
 extern BOOLEAN NTAPI
-UDFFastUnlockAll(
-    IN PFILE_OBJECT FileObject,
-    PEPROCESS ProcessId,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject);
+UDFFastUnlockAll(IN PFILE_OBJECT FileObject,
+                 PEPROCESS ProcessId,
+                 OUT PIO_STATUS_BLOCK IoStatus,
+                 IN PDEVICE_OBJECT DeviceObject);
 
 BOOLEAN
 NTAPI
-UDFFastUnlockAllByKey(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ PVOID ProcessId,
-    _In_ ULONG Key,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject);
+UDFFastUnlockAllByKey(_In_ PFILE_OBJECT FileObject,
+                      _In_ PVOID ProcessId,
+                      _In_ ULONG Key,
+                      _Out_ PIO_STATUS_BLOCK IoStatus,
+                      _In_ PDEVICE_OBJECT DeviceObject);
 
 /*************************************************************************
 * Prototypes for the file misc.cpp
@@ -624,10 +579,10 @@ _IRQL_requires_max_(APC_LEVEL) __drv_dispatchType(DRIVER_DISPATCH) __drv_dispatc
 LONG
 UDFExceptionFilter(PIRP_CONTEXT IrpContext, PEXCEPTION_POINTERS ExceptionPointer);
 
-_Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFProcessException(
-    _In_opt_ PIRP_CONTEXT IrpContext,
-    _Inout_ PIRP Irp,
-    _In_ NTSTATUS ExceptionCode);
+_Requires_lock_held_(_Global_critical_region_) NTSTATUS
+    UDFProcessException(_In_opt_ PIRP_CONTEXT IrpContext,
+                        _Inout_ PIRP Irp,
+                        _In_ NTSTATUS ExceptionCode);
 
 extern PtrUDFObjectName UDFAllocateObjectName(VOID);
 
@@ -645,11 +600,10 @@ UDFDeleteCcb(PCCB Ccb);
 
 // Bitmap cache stream
 NTSTATUS
-UDFCreateBitmapStream(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN ULONG BitmapPsn,
-    IN ULONG BitmapLength);
+UDFCreateBitmapStream(IN PIRP_CONTEXT IrpContext,
+                      IN PVCB Vcb,
+                      IN ULONG BitmapPsn,
+                      IN ULONG BitmapLength);
 
 VOID
 UDFDeleteBitmapStream(IN PVCB Vcb);
@@ -672,14 +626,13 @@ UDFGetCachedBitmapLen(IN PVCB Vcb, IN ULONG Start, IN ULONG Limit);
 
 // prefxsup.cpp - LCB functions
 PLCB
-UDFInsertPrefix(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB ParentFcb,
-    IN PFCB ChildFcb,
-    IN PUNICODE_STRING FileName OPTIONAL,
-    IN PUNICODE_STRING CaseFileName OPTIONAL,
-    IN PUNICODE_STRING ShortName OPTIONAL,
-    IN ULONGLONG InitialOffset);
+UDFInsertPrefix(IN PIRP_CONTEXT IrpContext,
+                IN PFCB ParentFcb,
+                IN PFCB ChildFcb,
+                IN PUNICODE_STRING FileName OPTIONAL,
+                IN PUNICODE_STRING CaseFileName OPTIONAL,
+                IN PUNICODE_STRING ShortName OPTIONAL,
+                IN ULONGLONG InitialOffset);
 
 VOID
 UDFRemovePrefix(IN PIRP_CONTEXT IrpContext, IN PLCB Lcb);
@@ -698,53 +651,48 @@ PLCB
 UDFFindPrefix(IN PIRP_CONTEXT IrpContext, IN PFCB ParentFcb, IN PFCB ChildFcb);
 
 PLCB
-UDFAcquirePrefix(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB ParentFcb,
-    IN PFCB ChildFcb,
-    IN PUNICODE_STRING FileName OPTIONAL,
-    IN PUNICODE_STRING CaseFileName OPTIONAL,
-    IN PUNICODE_STRING ShortName OPTIONAL,
-    IN ULONGLONG InitialOffset);
+UDFAcquirePrefix(IN PIRP_CONTEXT IrpContext,
+                 IN PFCB ParentFcb,
+                 IN PFCB ChildFcb,
+                 IN PUNICODE_STRING FileName OPTIONAL,
+                 IN PUNICODE_STRING CaseFileName OPTIONAL,
+                 IN PUNICODE_STRING ShortName OPTIONAL,
+                 IN ULONGLONG InitialOffset);
 
 VOID
 UDFReleasePrefix(IN PIRP_CONTEXT IrpContext, IN PLCB Lcb);
 
 NTSTATUS
-UDFBuildFullPathFromLcb(
-    IN PIRP_CONTEXT IrpContext,
-    IN PLCB Lcb,
-    OUT PUNICODE_STRING FullPath,
-    IN BOOLEAN CachePath);
+UDFBuildFullPathFromLcb(IN PIRP_CONTEXT IrpContext,
+                        IN PLCB Lcb,
+                        OUT PUNICODE_STRING FullPath,
+                        IN BOOLEAN CachePath);
 
 BOOLEAN
 UDFReleasePrefixImmediate(IN PIRP_CONTEXT IrpContext, IN PLCB Lcb, IN BOOLEAN CloseParentFileInfo);
 
 NTSTATUS
-UDFRenameMovePrefix(
-    IN PIRP_CONTEXT IrpContext,
-    IN PLCB Lcb,
-    IN PUNICODE_STRING NewName,
-    IN PFCB NewParentFcb OPTIONAL);
+UDFRenameMovePrefix(IN PIRP_CONTEXT IrpContext,
+                    IN PLCB Lcb,
+                    IN PUNICODE_STRING NewName,
+                    IN PFCB NewParentFcb OPTIONAL);
 
 PLCB
-UDFFindPathPrefix(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB StartFcb,
-    IN BOOLEAN IgnoreCase,
-    IN OUT PFCB *CurrentFcb,
-    IN OUT PUNICODE_STRING RemainingName,
-    OUT PBOOLEAN ShortNameMatch);
+UDFFindPathPrefix(IN PIRP_CONTEXT IrpContext,
+                  IN PFCB StartFcb,
+                  IN BOOLEAN IgnoreCase,
+                  IN OUT PFCB *CurrentFcb,
+                  IN OUT PUNICODE_STRING RemainingName,
+                  OUT PBOOLEAN ShortNameMatch);
 
 PFCB
 UDFLookupFcbTable(_In_ PIRP_CONTEXT IrpContext, _In_ PVCB Vcb, _In_ FILE_ID FileId);
 
 PFCB
-UDFCreateFcb(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ FILE_ID FileId,
-    _In_ NODE_TYPE_CODE NodeTypeCode,
-    _Out_opt_ PBOOLEAN FcbExisted);
+UDFCreateFcb(_In_ PIRP_CONTEXT IrpContext,
+             _In_ FILE_ID FileId,
+             _In_ NODE_TYPE_CODE NodeTypeCode,
+             _Out_opt_ PBOOLEAN FcbExisted);
 
 VOID
 UDFDeleteFcb(_In_opt_ PIRP_CONTEXT IrpContext, _In_ PFCB Fcb);
@@ -759,10 +707,9 @@ VOID
 UDFCleanupIrpContext(_In_ PIRP_CONTEXT IrpContext, _In_ BOOLEAN Post);
 
 VOID
-UDFCompleteRequest(
-    _Inout_opt_ PIRP_CONTEXT IrpContext OPTIONAL,
-    _Inout_opt_ PIRP Irp OPTIONAL,
-    _In_ NTSTATUS Status);
+UDFCompleteRequest(_Inout_opt_ PIRP_CONTEXT IrpContext OPTIONAL,
+                   _Inout_opt_ PIRP Irp OPTIONAL,
+                   _In_ NTSTATUS Status);
 
 VOID
 UDFAddToWorkque(PIRP_CONTEXT IrpContext, PIRP Irp);
@@ -774,13 +721,12 @@ VOID NTAPI
 UDFFspDispatch(PVOID Context);
 
 VOID
-UDFInitializeVCB(
-    _In_ PIRP_CONTEXT IrpContext,
-    _Inout_ PVCB Vcb,
-    _In_ PDEVICE_OBJECT TargetDeviceObject,
-    _In_ PVPB Vpb,
-    _In_ PDISK_GEOMETRY DiskGeometry,
-    _In_ ULONG MediaChangeCount);
+UDFInitializeVCB(_In_ PIRP_CONTEXT IrpContext,
+                 _Inout_ PVCB Vcb,
+                 _In_ PDEVICE_OBJECT TargetDeviceObject,
+                 _In_ PVPB Vpb,
+                 _In_ PDISK_GEOMETRY DiskGeometry,
+                 _In_ ULONG MediaChangeCount);
 
 VOID
 UDFReadRegKeys(PVCB Vcb, BOOLEAN Update, BOOLEAN UseCfg);
@@ -792,9 +738,8 @@ VOID
 UDFDeleteVCB(PIRP_CONTEXT IrpContext, PVCB Vcb);
 
 extern VOID
-UDFInitializeStackIrpContextFromLite(
-    OUT PIRP_CONTEXT IrpContext,
-    IN PIRP_CONTEXT_LITE IrpContextLite);
+UDFInitializeStackIrpContextFromLite(OUT PIRP_CONTEXT IrpContext,
+                                     IN PIRP_CONTEXT_LITE IrpContextLite);
 
 extern ULONG
 UDFIsResourceAcquired(IN PERESOURCE Resource);
@@ -806,15 +751,14 @@ extern BOOLEAN
 UDFAcquireResourceSharedWithCheck(IN PERESOURCE Resource);
 
 extern NTSTATUS NTAPI
-UDFFilterCallbackAcquireForCreateSection(
-    IN PFS_FILTER_CALLBACK_DATA CallbackData,
-    IN PVOID *CompletionContext);
+UDFFilterCallbackAcquireForCreateSection(IN PFS_FILTER_CALLBACK_DATA CallbackData,
+                                         IN PVOID *CompletionContext);
 
 _When_(RaiseOnError || return, _At_(Fcb->FileLock, _Post_notnull_))
-    _When_(RaiseOnError, _At_(IrpContext, _Pre_notnull_)) BOOLEAN UDFCreateFileLock(
-        _In_opt_ PIRP_CONTEXT IrpContext,
-        _Inout_ PFCB Fcb,
-        _In_ BOOLEAN RaiseOnError);
+    _When_(RaiseOnError, _At_(IrpContext, _Pre_notnull_)) BOOLEAN
+    UDFCreateFileLock(_In_opt_ PIRP_CONTEXT IrpContext,
+                      _Inout_ PFCB Fcb,
+                      _In_ BOOLEAN RaiseOnError);
 
 /*************************************************************************
 * Prototypes for the file NameSup.cpp
@@ -833,9 +777,8 @@ UDFPnp(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp);
 * Prototypes for the file read.cpp
 *************************************************************************/
 extern NTSTATUS NTAPI
-UDFRead(
-    PDEVICE_OBJECT DeviceObject, // the logical volume device object
-    PIRP Irp);                   // I/O Request Packet
+UDFRead(PDEVICE_OBJECT DeviceObject, // the logical volume device object
+        PIRP Irp);                   // I/O Request Packet
 
 extern VOID NTAPI
 UDFStackOverflowRead(IN PVOID Context, IN PKEVENT Event);
@@ -856,22 +799,20 @@ NTSTATUS
 UDFCompleteMdl(PIRP_CONTEXT IrpContext, PIRP Irp);
 
 NTSTATUS
-UDFCheckAccessRights(
-    PFILE_OBJECT FileObject,
-    PACCESS_STATE AccessState,
-    PFCB Fcb,
-    PCCB Ccb,
-    ACCESS_MASK DesiredAccess,
-    USHORT ShareAccess);
+UDFCheckAccessRights(PFILE_OBJECT FileObject,
+                     PACCESS_STATE AccessState,
+                     PFCB Fcb,
+                     PCCB Ccb,
+                     ACCESS_MASK DesiredAccess,
+                     USHORT ShareAccess);
 
 extern NTSTATUS
-UDFSetAccessRights(
-    PFILE_OBJECT FileObject,
-    PACCESS_STATE AccessState,
-    PFCB Fcb,
-    PCCB Ccb,
-    ACCESS_MASK DesiredAccess,
-    USHORT ShareAccess);
+UDFSetAccessRights(PFILE_OBJECT FileObject,
+                   PACCESS_STATE AccessState,
+                   PFCB Fcb,
+                   PCCB Ccb,
+                   ACCESS_MASK DesiredAccess,
+                   USHORT ShareAccess);
 
 /*************************************************************************
 * Prototypes for the file Shutdown.cpp
@@ -884,9 +825,8 @@ UDFCommonShutdown(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp);
 * Prototypes for the file UDFinit.cpp
 *************************************************************************/
 NTSTATUS NTAPI
-DriverEntry(
-    PDRIVER_OBJECT DriverObject,   // created by the I/O sub-system
-    PUNICODE_STRING RegistryPath); // path to the registry key
+DriverEntry(PDRIVER_OBJECT DriverObject,   // created by the I/O sub-system
+            PUNICODE_STRING RegistryPath); // path to the registry key
 
 extern VOID NTAPI
 UDFInitializeFunctionPointers(PDRIVER_OBJECT DriverObject); // created by the I/O sub-system
@@ -936,28 +876,25 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
 * Prototypes for the file write.cpp
 *************************************************************************/
 extern NTSTATUS NTAPI
-UDFWrite(
-    PDEVICE_OBJECT DeviceObject, // the logical volume device object
-    PIRP Irp);                   // I/O Request Packet
+UDFWrite(PDEVICE_OBJECT DeviceObject, // the logical volume device object
+         PIRP Irp);                   // I/O Request Packet
 
 extern NTSTATUS
 UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp);
 
 extern VOID NTAPI
-UDFDeferredWriteCallBack(
-    VOID *Context1,  // Should be IrpContext
-    VOID *Context2); // Should be Irp
+UDFDeferredWriteCallBack(VOID *Context1,  // Should be IrpContext
+                         VOID *Context2); // Should be Irp
 
 extern VOID
-UDFPurgeCacheEx_(
-    PFCB Fcb,
-    LONGLONG Offset,
-    LONGLONG Length,
-    //#ifndef ALLOW_SPARSE
-    BOOLEAN CanWait,
-    //#endif ALLOW_SPARSE
-    PVCB Vcb,
-    PFILE_OBJECT FileObject);
+UDFPurgeCacheEx_(PFCB Fcb,
+                 LONGLONG Offset,
+                 LONGLONG Length,
+                 //#ifndef ALLOW_SPARSE
+                 BOOLEAN CanWait,
+                 //#endif ALLOW_SPARSE
+                 PVCB Vcb,
+                 PFILE_OBJECT FileObject);
 
 extern VOID
 UDFSetModified(IN PVCB Vcb);
@@ -981,21 +918,19 @@ UDFClrModified(IN PVCB Vcb);
 //#endif //ALLOW_SPARSE
 
 BOOLEAN
-UDFZeroData(
-    IN PVCB Vcb,
-    IN PFILE_OBJECT FileObject,
-    IN ULONG StartingZero,
-    IN ULONG ByteCount,
-    IN BOOLEAN CanWait);
+UDFZeroData(IN PVCB Vcb,
+            IN PFILE_OBJECT FileObject,
+            IN ULONG StartingZero,
+            IN ULONG ByteCount,
+            IN BOOLEAN CanWait);
 
 NTSTATUS
 UDFToggleMediaEjectDisable(IN PVCB Vcb, IN BOOLEAN PreventRemoval);
 
 NTSTATUS
-UDFHijackIrpAndFlushDevice(
-    _In_ PIRP_CONTEXT IrpContext,
-    _Inout_ PIRP Irp,
-    _In_ PDEVICE_OBJECT TargetDeviceObject);
+UDFHijackIrpAndFlushDevice(_In_ PIRP_CONTEXT IrpContext,
+                           _Inout_ PIRP Irp,
+                           _In_ PDEVICE_OBJECT TargetDeviceObject);
 
 BOOLEAN
 UDFMarkDevForVerifyIfVcbMounted(IN PVCB Vcb);
@@ -1027,10 +962,9 @@ UDFMarkDevForVerifyIfVcbMounted(IN PVCB Vcb);
 #define IsFileWriteThrough(FO, VCB) (BooleanFlagOn((FO)->Flags, FO_WRITE_THROUGH))
 
 #define AssertVerifyDeviceIrp(I)                                                                   \
-    NT_ASSERT(                                                                                     \
-        (I) == NULL || !(((I)->IoStatus.Status) == STATUS_VERIFY_REQUIRED &&                       \
-                         ((I)->Tail.Overlay.Thread == NULL ||                                      \
-                          IoGetDeviceToVerify((I)->Tail.Overlay.Thread) == NULL)));
+    NT_ASSERT((I) == NULL || !(((I)->IoStatus.Status) == STATUS_VERIFY_REQUIRED &&                 \
+                               ((I)->Tail.Overlay.Thread == NULL ||                                \
+                                IoGetDeviceToVerify((I)->Tail.Overlay.Thread) == NULL)));
 
 //  Macros to abstract device verify flag changes.
 
@@ -1136,15 +1070,14 @@ enum TYPE_OF_ACQUIRE
 
 _Requires_lock_held_(_Global_critical_region_)
     _When_(Type == AcquireExclusive && return != FALSE, _Acquires_exclusive_lock_(*Resource))
-        _When_(Type == AcquireShared && return != FALSE, _Acquires_shared_lock_(*Resource)) _When_(
-            Type == AcquireSharedStarveExclusive && return != FALSE,
-            _Acquires_shared_lock_(*Resource))
-            _When_(IgnoreWait == FALSE, _Post_satisfies_(return == TRUE)) BOOLEAN
-    UDFAcquireResource(
-        _In_ PIRP_CONTEXT IrpContext,
-        _Inout_ PERESOURCE Resource,
-        _In_ BOOLEAN IgnoreWait,
-        _In_ enum TYPE_OF_ACQUIRE Type);
+        _When_(Type == AcquireShared && return != FALSE, _Acquires_shared_lock_(*Resource))
+            _When_(Type == AcquireSharedStarveExclusive && return != FALSE,
+                   _Acquires_shared_lock_(*Resource))
+                _When_(IgnoreWait == FALSE, _Post_satisfies_(return == TRUE)) BOOLEAN
+    UDFAcquireResource(_In_ PIRP_CONTEXT IrpContext,
+                       _Inout_ PERESOURCE Resource,
+                       _In_ BOOLEAN IgnoreWait,
+                       _In_ enum TYPE_OF_ACQUIRE Type);
 
 #define UDFAcquireVcbExclusive(IC, V, I)                                                           \
     UDFAcquireResource((IC), &(V)->VcbResource, (I), AcquireExclusive)
@@ -1236,48 +1169,43 @@ VOID
 UDFPrePostIrp(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp);
 
 VOID
-UDFNotifyReportChange(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PFCB Fcb,
-    ULONG Filter,
-    ULONG Action,
-    PLCB Lcb,
-    PFILE_OBJECT FileObject);
+UDFNotifyReportChange(PIRP_CONTEXT IrpContext,
+                      PVCB Vcb,
+                      PFCB Fcb,
+                      ULONG Filter,
+                      ULONG Action,
+                      PLCB Lcb,
+                      PFILE_OBJECT FileObject);
 
 NTSTATUS
-UDFNonCachedIo(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PFCB Fcb,
-    _In_ LONGLONG StartingOffset,
-    _In_ ULONG ByteCount);
+UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
+               _In_ PFCB Fcb,
+               _In_ LONGLONG StartingOffset,
+               _In_ ULONG ByteCount);
 
 NTSTATUS
 NTAPI
-UDFHijackCompletionRoutine(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ PIRP Irp,
-    _In_reads_opt_(_Inexpressible_("varies")) PVOID Contxt);
+UDFHijackCompletionRoutine(_In_ PDEVICE_OBJECT DeviceObject,
+                           _In_ PIRP Irp,
+                           _In_reads_opt_(_Inexpressible_("varies")) PVOID Contxt);
 
 NTSTATUS
-UDFPerformDevIoCtrl(
-    IN ULONG IoControlCode,
-    IN PDEVICE_OBJECT DeviceObject,
-    IN PVOID InputBuffer,
-    IN ULONG InputBufferLength,
-    OUT PVOID OutputBuffer,
-    IN ULONG OutputBufferLength,
-    IN BOOLEAN OverrideVerify,
-    OUT PIO_STATUS_BLOCK Iosb OPTIONAL);
+UDFPerformDevIoCtrl(IN ULONG IoControlCode,
+                    IN PDEVICE_OBJECT DeviceObject,
+                    IN PVOID InputBuffer,
+                    IN ULONG InputBufferLength,
+                    OUT PVOID OutputBuffer,
+                    IN ULONG OutputBufferLength,
+                    IN BOOLEAN OverrideVerify,
+                    OUT PIO_STATUS_BLOCK Iosb OPTIONAL);
 
 NTSTATUS
 UDFPreparePagingFile(_In_ PIRP_CONTEXT IrpContext, _In_ PFCB Fcb);
 
 NTSTATUS
-UDFPagingFileIo(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PFCB Fcb,
-    _In_ LONGLONG StartingOffset,
-    _In_ ULONG ByteCount);
+UDFPagingFileIo(_In_ PIRP_CONTEXT IrpContext,
+                _In_ PFCB Fcb,
+                _In_ LONGLONG StartingOffset,
+                _In_ ULONG ByteCount);
 
 #endif // _UDF_PROTOS_H_

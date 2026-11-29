@@ -117,25 +117,23 @@ NTSTATUS
 UDFCowCheckpoint(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN ApplyAllFrees);
 
 BOOLEAN
-UDFCowIo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN LONGLONG StartingOffset,
-    IN ULONG ByteCount,
-    IN PVOID Buffer,
-    IN BOOLEAN IsWrite,
-    OUT NTSTATUS *Status);
+UDFCowIo(IN PIRP_CONTEXT IrpContext,
+         IN PVCB Vcb,
+         IN LONGLONG StartingOffset,
+         IN ULONG ByteCount,
+         IN PVOID Buffer,
+         IN BOOLEAN IsWrite,
+         OUT NTSTATUS *Status);
 
 BOOLEAN
 UDFCowDeferFree(IN PVCB Vcb, IN PEXTENT_MAP Map);
 
 PUDF_COW_FREE
-UDFCowRelocateData(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN struct FCB *Fcb,
-    IN LONGLONG Offset,
-    IN ULONG Length);
+UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN struct FCB *Fcb,
+                   IN LONGLONG Offset,
+                   IN ULONG Length);
 
 VOID
 UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old);

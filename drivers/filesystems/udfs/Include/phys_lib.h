@@ -9,70 +9,63 @@
 #define __UDF_PHYS_LIB__H__
 
 NTSTATUS
-UDFReadWriteSectorsDirect(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN LONGLONG StartingOffset,
-    IN ULONG ByteCount,
-    IN PVOID Buffer,
-    IN BOOLEAN IsWrite);
+UDFReadWriteSectorsDirect(IN PIRP_CONTEXT IrpContext,
+                          IN PVCB Vcb,
+                          IN LONGLONG StartingOffset,
+                          IN ULONG ByteCount,
+                          IN PVOID Buffer,
+                          IN BOOLEAN IsWrite);
 
 NTSTATUS
-UDFReadWriteSectors(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN LONGLONG StartingOffset,
-    IN ULONG ByteCount,
-    IN BOOLEAN ReturnError,
-    IN PVOID Buffer,
-    IN BOOLEAN IsWrite);
+UDFReadWriteSectors(IN PIRP_CONTEXT IrpContext,
+                    IN PVCB Vcb,
+                    IN LONGLONG StartingOffset,
+                    IN ULONG ByteCount,
+                    IN BOOLEAN ReturnError,
+                    IN PVOID Buffer,
+                    IN BOOLEAN IsWrite);
 
 extern NTSTATUS
 UDFPrepareForWriteOperation(IN PVCB Vcb, IN ULONG Lba, IN ULONG BCount);
 
 NTSTATUS
-UDFDetermineVolumeLayout(
-    PIRP_CONTEXT IrpContext,
-    PDEVICE_OBJECT DeviceObject,
-    PVCB Vcb,
-    PULONG SessionStart,
-    PULONG SessionEnd);
+UDFDetermineVolumeLayout(PIRP_CONTEXT IrpContext,
+                         PDEVICE_OBJECT DeviceObject,
+                         PVCB Vcb,
+                         PULONG SessionStart,
+                         PULONG SessionEnd);
 
 NTSTATUS
-UDFGetDiskInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PDEVICE_OBJECT DeviceObject, // the target device object
-    IN PVCB Vcb                     // Volume control block from this DevObj
+UDFGetDiskInfo(IN PIRP_CONTEXT IrpContext,
+               IN PDEVICE_OBJECT DeviceObject, // the target device object
+               IN PVCB Vcb                     // Volume control block from this DevObj
 );
 
 NTSTATUS
-UDFPrepareForReadOperation(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN uint32 Lba,
-    IN uint32 BCount);
+UDFPrepareForReadOperation(IN PIRP_CONTEXT IrpContext,
+                           IN PVCB Vcb,
+                           IN uint32 Lba,
+                           IN uint32 BCount);
 
 // read physical sectors
 NTSTATUS
-UDFReadSectors(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN BOOLEAN Translate, // Translate Logical to Physical
-    IN ULONG Lba,
-    IN ULONG BCount,
-    IN BOOLEAN Direct,
-    OUT PCHAR Buffer);
+UDFReadSectors(IN PIRP_CONTEXT IrpContext,
+               IN PVCB Vcb,
+               IN BOOLEAN Translate, // Translate Logical to Physical
+               IN ULONG Lba,
+               IN ULONG BCount,
+               IN BOOLEAN Direct,
+               OUT PCHAR Buffer);
 
 // read unaligned data
 NTSTATUS
-UDFReadData(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN BOOLEAN Translate, // Translate Logical to Physical
-    IN LONGLONG Offset,
-    IN ULONG Length,
-    IN BOOLEAN Direct,
-    OUT PCHAR Buffer);
+UDFReadData(IN PIRP_CONTEXT IrpContext,
+            IN PVCB Vcb,
+            IN BOOLEAN Translate, // Translate Logical to Physical
+            IN LONGLONG Offset,
+            IN ULONG Length,
+            IN BOOLEAN Direct,
+            OUT PCHAR Buffer);
 
 /* Before a normal write, persist OPEN LVID before any subsequent payload. */
 NTSTATUS
@@ -82,29 +75,27 @@ UDFBarrierFlushDevice(IN PDEVICE_OBJECT TargetDeviceObject);
 
 // write physical sectors
 NTSTATUS
-UDFWriteSectors(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN BOOLEAN Translate, // Translate Logical to Physical
-    IN ULONG Lba,
-    IN ULONG WBCount,
-    IN BOOLEAN Direct, // setting this flag delays flushing of given
-                       // data to indefinite term
-    IN PCHAR Buffer,
-    OUT PSIZE_T WrittenBytes);
+UDFWriteSectors(IN PIRP_CONTEXT IrpContext,
+                IN PVCB Vcb,
+                IN BOOLEAN Translate, // Translate Logical to Physical
+                IN ULONG Lba,
+                IN ULONG WBCount,
+                IN BOOLEAN Direct, // setting this flag delays flushing of given
+                                   // data to indefinite term
+                IN PCHAR Buffer,
+                OUT PSIZE_T WrittenBytes);
 
 // write data at unaligned offset & length
 NTSTATUS
-UDFWriteData(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN BOOLEAN Translate, // Translate Logical to Physical
-    IN LONGLONG Offset,
-    IN SIZE_T Length,
-    IN BOOLEAN Direct, // setting this flag delays flushing of given
-                       // data to indefinite term
-    IN PCHAR Buffer,
-    OUT PSIZE_T WrittenBytes);
+UDFWriteData(IN PIRP_CONTEXT IrpContext,
+             IN PVCB Vcb,
+             IN BOOLEAN Translate, // Translate Logical to Physical
+             IN LONGLONG Offset,
+             IN SIZE_T Length,
+             IN BOOLEAN Direct, // setting this flag delays flushing of given
+                                // data to indefinite term
+             IN PCHAR Buffer,
+             OUT PSIZE_T WrittenBytes);
 
 // This macro copies an unaligned src longword to a dst longword,
 // performing an little/big endian swap.

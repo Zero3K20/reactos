@@ -36,9 +36,9 @@ UDFMayDeferNewCreate(PIRP_CONTEXT IrpContext, PVCB Vcb)
     irpSp = IoGetCurrentIrpStackLocation(IrpContext->Irp);
     options = irpSp->Parameters.Create.Options;
     return FlagOn(options, FILE_NON_DIRECTORY_FILE) &&
-           !FlagOn(
-               options, FILE_DIRECTORY_FILE | FILE_WRITE_THROUGH | FILE_NO_INTERMEDIATE_BUFFERING |
-                            FILE_DELETE_ON_CLOSE | FILE_OPEN_BY_FILE_ID);
+           !FlagOn(options,
+                   FILE_DIRECTORY_FILE | FILE_WRITE_THROUGH | FILE_NO_INTERMEDIATE_BUFFERING |
+                       FILE_DELETE_ON_CLOSE | FILE_OPEN_BY_FILE_ID);
 }
 
 BOOLEAN
@@ -322,8 +322,13 @@ UDFDrainVolumeDataParallel(PIRP_CONTEXT IrpContext, PVCB Vcb, PFCB *Files, uint3
         for (i = 0; i < UDF_DATA_DRAIN_HELPERS; i++)
         {
             HANDLE handle;
-            status = PsCreateSystemThread(
-                &handle, SYNCHRONIZE, &attributes, NULL, NULL, UDFParallelDataDrainThread, drain);
+            status = PsCreateSystemThread(&handle,
+                                          SYNCHRONIZE,
+                                          &attributes,
+                                          NULL,
+                                          NULL,
+                                          UDFParallelDataDrainThread,
+                                          drain);
             if (!NT_SUCCESS(status))
                 break; // Fewer helpers, or unchanged serial fallback.
             drain->Thread[drain->Threads++] = handle;
@@ -345,8 +350,9 @@ UDFDrainVolumeDataParallel(PIRP_CONTEXT IrpContext, PVCB Vcb, PFCB *Files, uint3
             UNREFERENCED_PARAMETER(waitStatus);
             ZwClose(drain->Thread[i]);
         }
-        status = (NTSTATUS)InterlockedCompareExchange(
-            &drain->FirstError, STATUS_SUCCESS, STATUS_SUCCESS);
+        status = (NTSTATUS)InterlockedCompareExchange(&drain->FirstError,
+                                                      STATUS_SUCCESS,
+                                                      STATUS_SUCCESS);
         ASSERT(!NT_SUCCESS(status) || !drain->Threads || drain->Visited == drain->Count);
         MyFreePool__(drain);
     }
@@ -355,13 +361,12 @@ UDFDrainVolumeDataParallel(PIRP_CONTEXT IrpContext, PVCB Vcb, PFCB *Files, uint3
 }
 
 NTSTATUS
-UDFReadNewFileData(
-    PVCB Vcb,
-    PUDF_FILE_INFO FileInfo,
-    int64 Offset,
-    SIZE_T Length,
-    int8 *Buffer,
-    PBOOLEAN Handled)
+UDFReadNewFileData(PVCB Vcb,
+                   PUDF_FILE_INFO FileInfo,
+                   int64 Offset,
+                   SIZE_T Length,
+                   int8 *Buffer,
+                   PBOOLEAN Handled)
 {
     PUDF_DATALOC_INFO dloc = FileInfo->Dloc;
     *Handled = FALSE;
@@ -376,8 +381,9 @@ UDFReadNewFileData(
         (uint64)dloc->FileEntryLen + (uint64)dloc->DataLoc.Length > Vcb->SectorSize)
         return STATUS_FILE_CORRUPT_ERROR;
     if (Length)
-        RtlCopyMemory(
-            Buffer, (int8 *)dloc->FileEntry + dloc->FileEntryLen + (SIZE_T)Offset, Length);
+        RtlCopyMemory(Buffer,
+                      (int8 *)dloc->FileEntry + dloc->FileEntryLen + (SIZE_T)Offset,
+                      Length);
     return STATUS_SUCCESS;
 }
 
@@ -388,11 +394,10 @@ UDFTakeMetadataWritebackError(PVCB Vcb)
 }
 
 VOID
-UDFRememberMetadataWritebackError(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PUDF_FILE_INFO FileInfo,
-    NTSTATUS Status)
+UDFRememberMetadataWritebackError(PIRP_CONTEXT IrpContext,
+                                  PVCB Vcb,
+                                  PUDF_FILE_INFO FileInfo,
+                                  NTSTATUS Status)
 {
     UNREFERENCED_PARAMETER(FileInfo);
     if (!NT_SUCCESS(Status) && IrpContext &&
@@ -437,13 +442,12 @@ typedef struct _UDF_FE_WRITEBACK
 } UDF_FE_WRITEBACK;
 
 static NTSTATUS
-UDFBatchSectorWrite(
-    void *Context,
-    uint32 Partition,
-    uint32 Lba,
-    uint32 Sectors,
-    int8 *Buffer,
-    PSIZE_T WrittenBytes)
+UDFBatchSectorWrite(void *Context,
+                    uint32 Partition,
+                    uint32 Lba,
+                    uint32 Sectors,
+                    int8 *Buffer,
+                    PSIZE_T WrittenBytes)
 {
     UDF_FE_WRITEBACK *batch = Context;
     if (Partition >= batch->Vcb->PartitionMaps)
@@ -454,8 +458,14 @@ UDFBatchSectorWrite(
 #endif
     /* Same translated primary/mirror lower path as an aligned FE extent.
      * All FEs are independent; no FID is part of this transfer. */
-    return UDFWriteSectors(
-        batch->IrpContext, batch->Vcb, TRUE, Lba, Sectors, FALSE, Buffer, WrittenBytes);
+    return UDFWriteSectors(batch->IrpContext,
+                           batch->Vcb,
+                           TRUE,
+                           Lba,
+                           Sectors,
+                           FALSE,
+                           Buffer,
+                           WrittenBytes);
 }
 
 static BOOLEAN
@@ -490,12 +500,11 @@ UDFHoldBatchOwner(PIRP_CONTEXT IrpContext, PVCB Vcb, UDF_FE_WRITEBACK *Batch, PF
  * Inspect only pending closes, retaining the old signed FileId ordering
  * and exact table membership. No reference or queue state changes here. */
 static uint32
-UDFSelectQueuedMetadataOwners(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PFCB CurrentFcb,
-    UDF_FE_OWNER *Candidates,
-    uint32 Limit)
+UDFSelectQueuedMetadataOwners(PIRP_CONTEXT IrpContext,
+                              PVCB Vcb,
+                              PFCB CurrentFcb,
+                              UDF_FE_OWNER *Candidates,
+                              uint32 Limit)
 {
     PLIST_ENTRY entry;
     uint32 count = 0;
@@ -554,8 +563,9 @@ UDFReleaseMetadataOwner(PIRP_CONTEXT IrpContext, PVCB Vcb, PFCB Fcb)
         _SEH2_TRY
         {
             UDFTeardownStructures(IrpContext, Fcb, FALSE, &removed);
-            status = writer ? (NTSTATUS)InterlockedCompareExchange(
-                                  &Vcb->MetadataWritebackError, STATUS_SUCCESS, STATUS_SUCCESS)
+            status = writer ? (NTSTATUS)InterlockedCompareExchange(&Vcb->MetadataWritebackError,
+                                                                   STATUS_SUCCESS,
+                                                                   STATUS_SUCCESS)
                             : UDFTakeMetadataWritebackError(Vcb);
         }
         _SEH2_FINALLY
@@ -601,8 +611,13 @@ UDFNewFidRecorded(PVCB Vcb, PUDF_FILE_INFO Directory, int64 Offset, SIZE_T Lengt
         return FALSE;
     while (Length)
     {
-        lba = UDFExtentOffsetToLba(
-            Vcb, Directory->Dloc->DataLoc.Mapping, Offset, NULL, &available, &flags, NULL);
+        lba = UDFExtentOffsetToLba(Vcb,
+                                   Directory->Dloc->DataLoc.Mapping,
+                                   Offset,
+                                   NULL,
+                                   &available,
+                                   &flags,
+                                   NULL);
         if (lba == LBA_OUT_OF_EXTENT || !available || flags != EXTENT_RECORDED_ALLOCATED)
             return FALSE;
         available = min(available, Length);
@@ -681,9 +696,8 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
             if (owner->Staged && owner->MainHeld && owner->PagingHeld &&
                 owner->Fcb->FileInfo == owner->FileInfo &&
                 UDFNewFileCacheable(vcb, owner->FileInfo) &&
-                FlagOn(
-                    owner->FileInfo->ParentFile->Fcb->FcbState,
-                    UDF_FCB_DIRECTORY | UDF_FCB_ROOT_DIRECTORY))
+                FlagOn(owner->FileInfo->ParentFile->Fcb->FcbState,
+                       UDF_FCB_DIRECTORY | UDF_FCB_ROOT_DIRECTORY))
             {
                 uintptr_t key = (uintptr_t)owner->FileInfo->ParentFile->Fcb;
                 for (j = count;
@@ -793,14 +807,20 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
                                 status = STATUS_FILE_CORRUPT_ERROR;
                                 break;
                             }
-                            lba = UDFExtentOffsetToLba(
-                                vcb, directory->Dloc->DataLoc.Mapping, item->Offset, NULL, NULL,
-                                NULL, NULL);
+                            lba = UDFExtentOffsetToLba(vcb,
+                                                       directory->Dloc->DataLoc.Mapping,
+                                                       item->Offset,
+                                                       NULL,
+                                                       NULL,
+                                                       NULL,
+                                                       NULL);
                             RtlCopyMemory(fid, owner->FileInfo->FileIdent, item->Length);
                             fid->fileCharacteristics = item->Index->FileCharacteristics;
-                            UDFSetUpTag(
-                                vcb, &fid->descTag, (uint16)item->Length,
-                                UDFPhysLbaToPart(vcb, partition, lba), 0);
+                            UDFSetUpTag(vcb,
+                                        &fid->descTag,
+                                        (uint16)item->Length,
+                                        UDFPhysLbaToPart(vcb, partition, lba),
+                                        0);
                             length += item->Length;
                         }
                         if (!NT_SUCCESS(status))
@@ -812,9 +832,14 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
                             SetFlag(context->Flags, IRP_CONTEXT_FLAG_METADATA_PUBLISH);
                         _SEH2_TRY
                         {
-                            status = UDFWriteFile__(
-                                context, vcb, directory, window->Item[i].Offset, length, FALSE,
-                                window->Bytes, &written);
+                            status = UDFWriteFile__(context,
+                                                    vcb,
+                                                    directory,
+                                                    window->Item[i].Offset,
+                                                    length,
+                                                    FALSE,
+                                                    window->Bytes,
+                                                    &written);
                         }
                         _SEH2_FINALLY
                         {
@@ -842,8 +867,9 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
                                 status = STATUS_FILE_CORRUPT_ERROR;
                                 break;
                             }
-                            RtlCopyMemory(
-                                owner->FileInfo->FileIdent, window->Bytes + length, item->Length);
+                            RtlCopyMemory(owner->FileInfo->FileIdent,
+                                          window->Bytes + length,
+                                          item->Length);
                             item->Index->FI_Flags &= ~UDF_FI_FLAG_FI_MODIFIED;
                             owner->Dloc->FE_Flags &= ~UDF_FE_FLAG_NEW_UNPUBLISHED;
                             UDF_METADATA_COUNT(vcb, 31);
@@ -871,12 +897,11 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
 }
 
 static NTSTATUS
-UDFWritebackNewFileBatchInternal(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PFCB CurrentFcb,
-    UDF_FE_VOLUME_SNAPSHOT *Snapshot,
-    PBOOLEAN More)
+UDFWritebackNewFileBatchInternal(PIRP_CONTEXT IrpContext,
+                                 PVCB Vcb,
+                                 PFCB CurrentFcb,
+                                 UDF_FE_VOLUME_SNAPSHOT *Snapshot,
+                                 PBOOLEAN More)
 {
     UDF_FE_WRITEBACK *batch;
     uint32 i;
@@ -947,9 +972,11 @@ UDFWritebackNewFileBatchInternal(
             UDFLockUdfData();
             dataHeld = TRUE;
             uint32 first = batch->Count;
-            uint32 candidates = UDFSelectQueuedMetadataOwners(
-                IrpContext, Vcb, first ? CurrentFcb : NULL, batch->Owner + first,
-                UDF_FE_BATCH_CAPACITY - first);
+            uint32 candidates = UDFSelectQueuedMetadataOwners(IrpContext,
+                                                              Vcb,
+                                                              first ? CurrentFcb : NULL,
+                                                              batch->Owner + first,
+                                                              UDF_FE_BATCH_CAPACITY - first);
             UDFUnlockUdfData();
             dataHeld = FALSE;
             /* Only Count's prefix owns references. Capture uses the unused
@@ -1004,8 +1031,8 @@ UDFWritebackNewFileBatchInternal(
             for (i = 0; i < batch->Count; i++)
             {
                 UDF_FE_OWNER *owner = &batch->Owner[i];
-                ASSERT(
-                    !i || batch->Owner[i - 1].Fcb->FileId.QuadPart < owner->Fcb->FileId.QuadPart);
+                ASSERT(!i ||
+                       batch->Owner[i - 1].Fcb->FileId.QuadPart < owner->Fcb->FileId.QuadPart);
                 UDFAcquireFcbExclusive(IrpContext, owner->Fcb, FALSE);
                 owner->MainHeld = TRUE;
                 UDFAcquirePagingIoExclusive(IrpContext, owner->Fcb);
@@ -1038,9 +1065,12 @@ UDFWritebackNewFileBatchInternal(
                         UDFGetRefPartNumByPhysLba(Vcb, owner->Dloc->FELoc.Mapping[0].extLocation);
                     if (partition < Vcb->PartitionMaps)
                     {
-                        status = UDFStageNewFileEntry(
-                            IrpContext, Vcb, owner->FileInfo, partition, owner->Bytes,
-                            &owner->Staged);
+                        status = UDFStageNewFileEntry(IrpContext,
+                                                      Vcb,
+                                                      owner->FileInfo,
+                                                      partition,
+                                                      owner->Bytes,
+                                                      &owner->Staged);
                         if (NT_SUCCESS(status) && owner->Staged)
                         {
                             /* Serialization may relocate a known-bad FE.
@@ -1076,9 +1106,12 @@ UDFWritebackNewFileBatchInternal(
                 break;
         }
         if (NT_SUCCESS(status))
-            status = UDFCommitFileEntryBatch(
-                batch->Write, batch->StagedCount, batch->Transfer, batch->Order,
-                UDFBatchSectorWrite, batch);
+            status = UDFCommitFileEntryBatch(batch->Write,
+                                             batch->StagedCount,
+                                             batch->Transfer,
+                                             batch->Order,
+                                             UDFBatchSectorWrite,
+                                             batch);
         if (NT_SUCCESS(status))
         {
             for (i = 0; i < batch->Count; i++)

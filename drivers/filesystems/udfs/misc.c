@@ -119,10 +119,10 @@ UDFExceptionFilter(PIRP_CONTEXT IrpContext, PEXCEPTION_POINTERS ExceptionPointer
 * Return Value: Error code
 *
 *************************************************************************/
-_Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFProcessException(
-    _In_opt_ PIRP_CONTEXT IrpContext,
-    _Inout_ PIRP Irp,
-    _In_ NTSTATUS ExceptionCode)
+_Requires_lock_held_(_Global_critical_region_) NTSTATUS
+    UDFProcessException(_In_opt_ PIRP_CONTEXT IrpContext,
+                        _Inout_ PIRP Irp,
+                        _In_ NTSTATUS ExceptionCode)
 {
     PDEVICE_OBJECT Device;
     PVPB Vpb;
@@ -188,10 +188,9 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFProcessException(
                 ExceptionCode = UDFFsdPostRequest(IrpContext, Irp);
             }
         }
-        else if (
-            (ExceptionCode == STATUS_VERIFY_REQUIRED) &&
-            FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_TOP_LEVEL) &&
-            (KeGetCurrentIrql() >= APC_LEVEL))
+        else if ((ExceptionCode == STATUS_VERIFY_REQUIRED) &&
+                 FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_TOP_LEVEL) &&
+                 (KeGetCurrentIrql() >= APC_LEVEL))
         {
 
             ExceptionCode = UDFFsdPostRequest(IrpContext, Irp);
@@ -478,17 +477,16 @@ UDFCreateIrpContext(_In_ PIRP Irp, _In_ BOOLEAN Wait)
             ExRaiseStatus(STATUS_INVALID_DEVICE_REQUEST);
         }
 
-        NT_ASSERT(
-            IrpSp->FileObject != NULL ||
+        NT_ASSERT(IrpSp->FileObject != NULL ||
 
-            (IrpSp->MajorFunction == IRP_MJ_FILE_SYSTEM_CONTROL &&
-             IrpSp->MinorFunction == IRP_MN_USER_FS_REQUEST &&
-             IrpSp->Parameters.FileSystemControl.FsControlCode == FSCTL_INVALIDATE_VOLUMES) ||
+                  (IrpSp->MajorFunction == IRP_MJ_FILE_SYSTEM_CONTROL &&
+                   IrpSp->MinorFunction == IRP_MN_USER_FS_REQUEST &&
+                   IrpSp->Parameters.FileSystemControl.FsControlCode == FSCTL_INVALIDATE_VOLUMES) ||
 
-            (IrpSp->MajorFunction == IRP_MJ_FILE_SYSTEM_CONTROL &&
-             IrpSp->MinorFunction == IRP_MN_MOUNT_VOLUME) ||
+                  (IrpSp->MajorFunction == IRP_MJ_FILE_SYSTEM_CONTROL &&
+                   IrpSp->MinorFunction == IRP_MN_MOUNT_VOLUME) ||
 
-            IrpSp->MajorFunction == IRP_MJ_SHUTDOWN);
+                  IrpSp->MajorFunction == IRP_MJ_SHUTDOWN);
     }
 
     NewIrpContext =
@@ -808,8 +806,9 @@ Return Value:
             if (IrpContext->MinorFunction == IRP_MN_QUERY_DIRECTORY)
             {
 
-                UDFLockUserBuffer(
-                    IrpContext, IrpSp->Parameters.QueryDirectory.Length, IoWriteAccess);
+                UDFLockUserBuffer(IrpContext,
+                                  IrpSp->Parameters.QueryDirectory.Length,
+                                  IoWriteAccess);
             }
 
             break;
@@ -1195,13 +1194,12 @@ UDFFspDispatch(IN PVOID Context // actually is a pointer to IRPContext structure
 typedef ULONG (*ptrUDFGetParameter)(IN PVCB Vcb, IN PCWSTR Name, IN ULONG DefValue);
 
 VOID
-UDFUpdateCompatOption(
-    PVCB Vcb,
-    BOOLEAN Update,
-    BOOLEAN UseCfg,
-    PCWSTR Name,
-    ULONG Flag,
-    BOOLEAN Default)
+UDFUpdateCompatOption(PVCB Vcb,
+                      BOOLEAN Update,
+                      BOOLEAN UseCfg,
+                      PCWSTR Name,
+                      ULONG Flag,
+                      BOOLEAN Default)
 {
     ptrUDFGetParameter UDFGetParameter = UDFGetRegParameter;
 
@@ -1254,39 +1252,73 @@ UDFReadRegKeys(PVCB Vcb, BOOLEAN Update, BOOLEAN UseCfg)
         Vcb->SparseThreshold = UDF_DEFAULT_SPARSE_THRESHOLD;
 
     // Should we update AttrFileTime on Attr changes
-    UDFUpdateCompatOption(
-        Vcb, Update, UseCfg, UDF_UPDATE_TIMES_ATTR, UDF_VCB_IC_UPDATE_ATTR_TIME, FALSE);
+    UDFUpdateCompatOption(Vcb,
+                          Update,
+                          UseCfg,
+                          UDF_UPDATE_TIMES_ATTR,
+                          UDF_VCB_IC_UPDATE_ATTR_TIME,
+                          FALSE);
     // Windows build tools use LastWriteTime to decide whether an output is
     // newer than its inputs.  This driver does not currently load per-volume
     // registry options (UDFGetRegParameter returns the default), so leaving
     // this disabled makes in-place writes retain their old timestamp.
-    UDFUpdateCompatOption(
-        Vcb, Update, UseCfg, UDF_UPDATE_TIMES_MOD, UDF_VCB_IC_UPDATE_MODIFY_TIME, TRUE);
+    UDFUpdateCompatOption(Vcb,
+                          Update,
+                          UseCfg,
+                          UDF_UPDATE_TIMES_MOD,
+                          UDF_VCB_IC_UPDATE_MODIFY_TIME,
+                          TRUE);
     // Should we update AccessFileTime on Exec & so on.
-    UDFUpdateCompatOption(
-        Vcb, Update, UseCfg, UDF_UPDATE_TIMES_ACCS, UDF_VCB_IC_UPDATE_ACCESS_TIME, FALSE);
+    UDFUpdateCompatOption(Vcb,
+                          Update,
+                          UseCfg,
+                          UDF_UPDATE_TIMES_ACCS,
+                          UDF_VCB_IC_UPDATE_ACCESS_TIME,
+                          FALSE);
     // Should we update Archive bit
-    UDFUpdateCompatOption(
-        Vcb, Update, UseCfg, UDF_UPDATE_ATTR_ARCH, UDF_VCB_IC_UPDATE_ARCH_BIT, FALSE);
+    UDFUpdateCompatOption(Vcb,
+                          Update,
+                          UseCfg,
+                          UDF_UPDATE_ATTR_ARCH,
+                          UDF_VCB_IC_UPDATE_ARCH_BIT,
+                          FALSE);
     // Should we update Dir's Times & Attrs on Modify
-    UDFUpdateCompatOption(
-        Vcb, Update, UseCfg, UDF_UPDATE_DIR_TIMES_ATTR_W, UDF_VCB_IC_UPDATE_DIR_WRITE, FALSE);
+    UDFUpdateCompatOption(Vcb,
+                          Update,
+                          UseCfg,
+                          UDF_UPDATE_DIR_TIMES_ATTR_W,
+                          UDF_VCB_IC_UPDATE_DIR_WRITE,
+                          FALSE);
     // Should we update Dir's Times & Attrs on Access
-    UDFUpdateCompatOption(
-        Vcb, Update, UseCfg, UDF_UPDATE_DIR_TIMES_ATTR_R, UDF_VCB_IC_UPDATE_DIR_READ, FALSE);
+    UDFUpdateCompatOption(Vcb,
+                          Update,
+                          UseCfg,
+                          UDF_UPDATE_DIR_TIMES_ATTR_R,
+                          UDF_VCB_IC_UPDATE_DIR_READ,
+                          FALSE);
     // Should we allow user to change Access Time for unchanged Directory
-    UDFUpdateCompatOption(
-        Vcb, Update, UseCfg, UDF_ALLOW_UPDATE_TIMES_ACCS_UCHG_DIR,
-        UDF_VCB_IC_UPDATE_UCHG_DIR_ACCESS_TIME, FALSE);
+    UDFUpdateCompatOption(Vcb,
+                          Update,
+                          UseCfg,
+                          UDF_ALLOW_UPDATE_TIMES_ACCS_UCHG_DIR,
+                          UDF_VCB_IC_UPDATE_UCHG_DIR_ACCESS_TIME,
+                          FALSE);
     // Should we read LONG_ADs with invalid PartitionReferenceNumber
     // (generated by Nero Instant Burner)?
-    UDFUpdateCompatOption(
-        Vcb, Update, UseCfg, UDF_INSTANT_COMPAT_ALLOC_DESCS, UDF_VCB_IC_INSTANT_COMPAT_ALLOC_DESCS,
-        TRUE);
+    UDFUpdateCompatOption(Vcb,
+                          Update,
+                          UseCfg,
+                          UDF_INSTANT_COMPAT_ALLOC_DESCS,
+                          UDF_VCB_IC_INSTANT_COMPAT_ALLOC_DESCS,
+                          TRUE);
 
     // Should we ignore FO_SEQUENTIAL_ONLY
-    UDFUpdateCompatOption(
-        Vcb, Update, UseCfg, UDF_IGNORE_SEQUENTIAL_IO, UDF_VCB_IC_IGNORE_SEQUENTIAL_IO, FALSE);
+    UDFUpdateCompatOption(Vcb,
+                          Update,
+                          UseCfg,
+                          UDF_IGNORE_SEQUENTIAL_IO,
+                          UDF_VCB_IC_IGNORE_SEQUENTIAL_IO,
+                          FALSE);
 
     if (!Update)
     {
@@ -1419,9 +1451,8 @@ Return Value:
 
 */
 VOID
-UDFInitializeStackIrpContextFromLite(
-    OUT PIRP_CONTEXT IrpContext,
-    IN PIRP_CONTEXT_LITE IrpContextLite)
+UDFInitializeStackIrpContextFromLite(OUT PIRP_CONTEXT IrpContext,
+                                     IN PIRP_CONTEXT_LITE IrpContextLite)
 {
     ASSERT(IrpContextLite->NodeIdentifier.NodeTypeCode == UDF_NODE_TYPE_IRP_CONTEXT_LITE);
     ASSERT(IrpContextLite->NodeIdentifier.NodeByteSize == sizeof(struct IRP_CONTEXT_LITE));
@@ -1559,9 +1590,14 @@ UDFToggleMediaEjectDisable(IN PVCB Vcb, IN BOOLEAN PreventRemoval)
 
     Prevent.PreventMediaRemoval = PreventRemoval;
 
-    return UDFPerformDevIoCtrl(
-        IOCTL_DISK_MEDIA_REMOVAL, Vcb->TargetDeviceObject, &Prevent, sizeof(Prevent), NULL, 0,
-        FALSE, NULL);
+    return UDFPerformDevIoCtrl(IOCTL_DISK_MEDIA_REMOVAL,
+                               Vcb->TargetDeviceObject,
+                               &Prevent,
+                               sizeof(Prevent),
+                               NULL,
+                               0,
+                               FALSE,
+                               NULL);
 }
 
 /*++
@@ -1583,10 +1619,9 @@ Return Value:
 
 --*/
 VOID
-UDFCompleteRequest(
-    _Inout_opt_ PIRP_CONTEXT IrpContext OPTIONAL,
-    _Inout_opt_ PIRP Irp OPTIONAL,
-    _In_ NTSTATUS Status)
+UDFCompleteRequest(_Inout_opt_ PIRP_CONTEXT IrpContext OPTIONAL,
+                   _Inout_opt_ PIRP Irp OPTIONAL,
+                   _In_ NTSTATUS Status)
 {
     ASSERT_OPTIONAL_IRP_CONTEXT(IrpContext);
     ASSERT_OPTIONAL_IRP(Irp);
@@ -1726,15 +1761,14 @@ Return Value:
 
 _Requires_lock_held_(_Global_critical_region_)
     _When_(Type == AcquireExclusive && return != FALSE, _Acquires_exclusive_lock_(*Resource))
-        _When_(Type == AcquireShared && return != FALSE, _Acquires_shared_lock_(*Resource)) _When_(
-            Type == AcquireSharedStarveExclusive && return != FALSE,
-            _Acquires_shared_lock_(*Resource))
-            _When_(IgnoreWait == FALSE, _Post_satisfies_(return == TRUE)) BOOLEAN
-    UDFAcquireResource(
-        _In_ PIRP_CONTEXT IrpContext,
-        _Inout_ PERESOURCE Resource,
-        _In_ BOOLEAN IgnoreWait,
-        _In_ enum TYPE_OF_ACQUIRE Type)
+        _When_(Type == AcquireShared && return != FALSE, _Acquires_shared_lock_(*Resource))
+            _When_(Type == AcquireSharedStarveExclusive && return != FALSE,
+                   _Acquires_shared_lock_(*Resource))
+                _When_(IgnoreWait == FALSE, _Post_satisfies_(return == TRUE)) BOOLEAN
+    UDFAcquireResource(_In_ PIRP_CONTEXT IrpContext,
+                       _Inout_ PERESOURCE Resource,
+                       _In_ BOOLEAN IgnoreWait,
+                       _In_ enum TYPE_OF_ACQUIRE Type)
 
 /*++
 
@@ -1784,8 +1818,8 @@ Return Value:
     {
         case AcquireExclusive:
 
-#pragma prefast(                                                                                   \
-    suppress : 28137, "prefast believes Wait should be a constant, but this is ok for CDFS")
+#pragma prefast(suppress : 28137,                                                                  \
+                "prefast believes Wait should be a constant, but this is ok for CDFS")
             Acquired = ExAcquireResourceExclusiveLite(Resource, Wait);
             break;
 

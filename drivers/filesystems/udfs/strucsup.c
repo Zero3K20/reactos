@@ -310,9 +310,9 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
     BOOLEAN Abort = FALSE;
     BOOLEAN Removed;
 
-    AdPrint(
-        ("UDFTeardownStructures, StartingFcb %p %s\n", StartingFcb,
-         Recursive ? "Recursive" : "Flat"));
+    AdPrint(("UDFTeardownStructures, StartingFcb %p %s\n",
+             StartingFcb,
+             Recursive ? "Recursive" : "Flat"));
 
     ASSERT_EXCLUSIVE_FCB(StartingFcb);
 
@@ -452,9 +452,10 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
                 ASSERT(Lcb->ChildFcb == CurrentFcb);
                 ASSERT(Lcb->ParentFcb == ParentFcb);
 
-                AdPrint(
-                    ("UDFTeardownStructures, removing Lcb %p P %p <-> C %p\n", Lcb, ParentFcb,
-                     CurrentFcb));
+                AdPrint(("UDFTeardownStructures, removing Lcb %p P %p <-> C %p\n",
+                         Lcb,
+                         ParentFcb,
+                         CurrentFcb));
 
                 //
                 // Remove LCB from queues (this frees the LCB)
@@ -763,11 +764,10 @@ Return Value:
 *************************************************************************/
 
 PFCB
-UDFCreateFcb(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ FILE_ID FileId,
-    _In_ NODE_TYPE_CODE NodeTypeCode,
-    _Out_opt_ PBOOLEAN FcbExisted)
+UDFCreateFcb(_In_ PIRP_CONTEXT IrpContext,
+             _In_ FILE_ID FileId,
+             _In_ NODE_TYPE_CODE NodeTypeCode,
+             _Out_opt_ PBOOLEAN FcbExisted)
 
 /*++
 
@@ -912,10 +912,9 @@ Return Value:
 *
 *************************************************************************/
 NTSTATUS
-UDFInitializeFCB(
-    IN PFCB Fcb,    // FCB structure to be initialized
-    IN PVCB Vcb,    // logical volume (VCB) pointer
-    IN ULONG Flags) // is this a file/directory, etc.
+UDFInitializeFCB(IN PFCB Fcb,    // FCB structure to be initialized
+                 IN PVCB Vcb,    // logical volume (VCB) pointer
+                 IN ULONG Flags) // is this a file/directory, etc.
 {
     ASSERT_LOCKED_VCB(Vcb);
 
@@ -1038,9 +1037,8 @@ Return Value:
 }
 
 VOID NTAPI /* ReactOS Change: GCC Does not support STDCALL by default */
-UDFDeallocateFcbTable(
-    _In_ PRTL_GENERIC_TABLE FcbTable,
-    _In_ __drv_freesMem(Mem) _Post_invalid_ PVOID Buffer)
+UDFDeallocateFcbTable(_In_ PRTL_GENERIC_TABLE FcbTable,
+                      _In_ __drv_freesMem(Mem) _Post_invalid_ PVOID Buffer)
 /*++
 
 Routine Description:
@@ -1082,13 +1080,12 @@ Return Value:
 *
 *************************************************************************/
 VOID
-UDFInitializeVCB(
-    _In_ PIRP_CONTEXT IrpContext,
-    _Inout_ PVCB Vcb,
-    _In_ PDEVICE_OBJECT TargetDeviceObject,
-    _In_ PVPB Vpb,
-    _In_ PDISK_GEOMETRY DiskGeometry,
-    _In_ ULONG MediaChangeCount)
+UDFInitializeVCB(_In_ PIRP_CONTEXT IrpContext,
+                 _Inout_ PVCB Vcb,
+                 _In_ PDEVICE_OBJECT TargetDeviceObject,
+                 _In_ PVPB Vpb,
+                 _In_ PDISK_GEOMETRY DiskGeometry,
+                 _In_ ULONG MediaChangeCount)
 {
     PAGED_CODE();
 
@@ -1126,10 +1123,11 @@ UDFInitializeVCB(
 
         // Initialize the generic Fcb Table.
 
-        RtlInitializeGenericTable(
-            &Vcb->FcbTable, (PRTL_GENERIC_COMPARE_ROUTINE)UDFFcbTableCompare,
-            (PRTL_GENERIC_ALLOCATE_ROUTINE)UDFAllocateFcbTable,
-            (PRTL_GENERIC_FREE_ROUTINE)UDFDeallocateFcbTable, NULL);
+        RtlInitializeGenericTable(&Vcb->FcbTable,
+                                  (PRTL_GENERIC_COMPARE_ROUTINE)UDFFcbTableCompare,
+                                  (PRTL_GENERIC_ALLOCATE_ROUTINE)UDFAllocateFcbTable,
+                                  (PRTL_GENERIC_FREE_ROUTINE)UDFDeallocateFcbTable,
+                                  NULL);
 
         // Pick up a VPB right now so we know we can pull this filesystem stack
         // off of the storage stack on demand.  This can raise - if it does,
@@ -1328,11 +1326,11 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         Vcb->RootIndexFcb->FcbCleanup = 1;
         Vcb->RootIndexFcb->FcbReference = 1;
 
-        UDFGetFileXTime(
-            Vcb->RootIndexFcb->FileInfo, &(Vcb->RootIndexFcb->CreationTime.QuadPart),
-            &(Vcb->RootIndexFcb->LastAccessTime.QuadPart),
-            &(Vcb->RootIndexFcb->ChangeTime.QuadPart),
-            &(Vcb->RootIndexFcb->LastWriteTime.QuadPart));
+        UDFGetFileXTime(Vcb->RootIndexFcb->FileInfo,
+                        &(Vcb->RootIndexFcb->CreationTime.QuadPart),
+                        &(Vcb->RootIndexFcb->LastAccessTime.QuadPart),
+                        &(Vcb->RootIndexFcb->ChangeTime.QuadPart),
+                        &(Vcb->RootIndexFcb->LastWriteTime.QuadPart));
 
         if (Vcb->SysStreamLbAddr.logicalBlockNum)
         {
@@ -1363,9 +1361,14 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         // Generally, it should be placed in SystemStreamDirectory, but some
         // stupid apps think that RootDirectory is much better place.... :((
         RtlInitUnicodeString(&LocalPath, UDF_FN_NON_ALLOCATABLE);
-        Status = UDFOpenFile__(
-            IrpContext, Vcb, FALSE, TRUE, &LocalPath, Vcb->RootIndexFcb->FileInfo,
-            &Vcb->NonAllocFileInfo, NULL);
+        Status = UDFOpenFile__(IrpContext,
+                               Vcb,
+                               FALSE,
+                               TRUE,
+                               &LocalPath,
+                               Vcb->RootIndexFcb->FileInfo,
+                               &Vcb->NonAllocFileInfo,
+                               NULL);
 
         if (!NT_SUCCESS(Status) && (Status != STATUS_OBJECT_NAME_NOT_FOUND))
         {
@@ -1385,48 +1388,61 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         /* process Non-allocatable */
         if (NT_SUCCESS(Status))
         {
-            UDFMarkSpaceAsXXX(
-                Vcb, Vcb->NonAllocFileInfo->Dloc, Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping,
-                AS_USED); // used
-            UDFDirIndex(
-                UDFGetDirIndexByFileInfo(Vcb->NonAllocFileInfo), Vcb->NonAllocFileInfo->Index)
+            UDFMarkSpaceAsXXX(Vcb,
+                              Vcb->NonAllocFileInfo->Dloc,
+                              Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping,
+                              AS_USED); // used
+            UDFDirIndex(UDFGetDirIndexByFileInfo(Vcb->NonAllocFileInfo),
+                        Vcb->NonAllocFileInfo->Index)
                 ->FI_Flags |= UDF_FI_FLAG_FI_INTERNAL;
         }
         else
         {
             /* try to read Non-allocatable from alternate locations */
             RtlInitUnicodeString(&LocalPath, UDF_FN_NON_ALLOCATABLE_2);
-            Status = UDFOpenFile__(
-                IrpContext, Vcb, FALSE, TRUE, &LocalPath, Vcb->RootIndexFcb->FileInfo,
-                &(Vcb->NonAllocFileInfo), NULL);
+            Status = UDFOpenFile__(IrpContext,
+                                   Vcb,
+                                   FALSE,
+                                   TRUE,
+                                   &LocalPath,
+                                   Vcb->RootIndexFcb->FileInfo,
+                                   &(Vcb->NonAllocFileInfo),
+                                   NULL);
             if (!NT_SUCCESS(Status) && (Status != STATUS_OBJECT_NAME_NOT_FOUND))
             {
                 goto unwind_1;
             }
             if (NT_SUCCESS(Status))
             {
-                UDFMarkSpaceAsXXX(
-                    Vcb, Vcb->NonAllocFileInfo->Dloc, Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping,
-                    AS_USED); // used
-                UDFDirIndex(
-                    UDFGetDirIndexByFileInfo(Vcb->NonAllocFileInfo), Vcb->NonAllocFileInfo->Index)
+                UDFMarkSpaceAsXXX(Vcb,
+                                  Vcb->NonAllocFileInfo->Dloc,
+                                  Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping,
+                                  AS_USED); // used
+                UDFDirIndex(UDFGetDirIndexByFileInfo(Vcb->NonAllocFileInfo),
+                            Vcb->NonAllocFileInfo->Index)
                     ->FI_Flags |= UDF_FI_FLAG_FI_INTERNAL;
             }
             else if (Vcb->SysSDirFileInfo)
             {
                 RtlInitUnicodeString(&LocalPath, UDF_SN_NON_ALLOCATABLE);
-                Status = UDFOpenFile__(
-                    IrpContext, Vcb, FALSE, TRUE, &LocalPath, Vcb->SysSDirFileInfo,
-                    &(Vcb->NonAllocFileInfo), NULL);
+                Status = UDFOpenFile__(IrpContext,
+                                       Vcb,
+                                       FALSE,
+                                       TRUE,
+                                       &LocalPath,
+                                       Vcb->SysSDirFileInfo,
+                                       &(Vcb->NonAllocFileInfo),
+                                       NULL);
                 if (!NT_SUCCESS(Status) && (Status != STATUS_OBJECT_NAME_NOT_FOUND))
                 {
                     goto unwind_1;
                 }
                 if (NT_SUCCESS(Status))
                 {
-                    UDFMarkSpaceAsXXX(
-                        Vcb, Vcb->NonAllocFileInfo->Dloc,
-                        Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping, AS_USED); // used
+                    UDFMarkSpaceAsXXX(Vcb,
+                                      Vcb->NonAllocFileInfo->Dloc,
+                                      Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping,
+                                      AS_USED); // used
                     // UDFDirIndex(UDFGetDirIndexByFileInfo(Vcb->NonAllocFileInfo),
                     //             Vcb->NonAllocFileInfo->Index)->FI_Flags |=
                     //             UDF_FI_FLAG_FI_INTERNAL;
@@ -1448,9 +1464,14 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
 
             RtlInitUnicodeString(&LocalPath, UDF_SN_UID_MAPPING);
 
-            Status = UDFOpenFile__(
-                IrpContext, Vcb, FALSE, TRUE, &LocalPath, Vcb->SysSDirFileInfo,
-                &Vcb->UniqueIDMapFileInfo, NULL);
+            Status = UDFOpenFile__(IrpContext,
+                                   Vcb,
+                                   FALSE,
+                                   TRUE,
+                                   &LocalPath,
+                                   Vcb->SysSDirFileInfo,
+                                   &Vcb->UniqueIDMapFileInfo,
+                                   NULL);
 
             if (NT_SUCCESS(Status))
             {
@@ -1557,8 +1578,8 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
 
         // TODO: use VolumeDasdFcb ?????
 
-        FsRtlSetupAdvancedHeader(
-            &Vcb->VolumeDasdFcb->Header, &Vcb->VolumeDasdFcb->FcbNonpaged->AdvancedFcbHeaderMutex);
+        FsRtlSetupAdvancedHeader(&Vcb->VolumeDasdFcb->Header,
+                                 &Vcb->VolumeDasdFcb->FcbNonpaged->AdvancedFcbHeaderMutex);
 
         // Mark the Fcb as initialized.
 
@@ -1654,11 +1675,10 @@ UDFDeleteCcb(PCCB Ccb)
     NTSTATUS
 */
 NTSTATUS
-UDFCreateBitmapStream(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN ULONG BitmapPsn,
-    IN ULONG BitmapLength)
+UDFCreateBitmapStream(IN PIRP_CONTEXT IrpContext,
+                      IN PVCB Vcb,
+                      IN ULONG BitmapPsn,
+                      IN ULONG BitmapLength)
 {
     NTSTATUS Status;
     PFCB Fcb;
@@ -1727,11 +1747,10 @@ UDFCreateBitmapStream(
 
     _SEH2_TRY
     {
-        FsRtlAddLargeMcbEntry(
-            &Vcb->BitmapMcb,
-            0,                   // Vbn: offset 0 in stream
-            (LONGLONG)BitmapPsn, // Lbn: physical sector on disk
-            (LONGLONG)BitmapSectors);
+        FsRtlAddLargeMcbEntry(&Vcb->BitmapMcb,
+                              0,                   // Vbn: offset 0 in stream
+                              (LONGLONG)BitmapPsn, // Lbn: physical sector on disk
+                              (LONGLONG)BitmapSectors);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -1767,10 +1786,11 @@ UDFCreateBitmapStream(
 
     // Initialize Cache Manager with pin access
 
-    CcInitializeCacheMap(
-        FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize,
-        TRUE, // PinAccess
-        &UdfData.CacheMgrCallBacks, Fcb);
+    CcInitializeCacheMap(FileObject,
+                         (PCC_FILE_SIZES)&Fcb->Header.AllocationSize,
+                         TRUE, // PinAccess
+                         &UdfData.CacheMgrCallBacks,
+                         Fcb);
 
     /* Physical allocation bits can describe FE/FID owners that are still
      * waiting for the volume checkpoint. Keep dirty bitmap BCBs out of the
@@ -1784,9 +1804,9 @@ UDFCreateBitmapStream(
     Vcb->BitmapStreamFileObject = FileObject;
     Vcb->BitmapBcb = NULL;
 
-    UDFPrint(
-        ("UDFCreateBitmapStream: OK, Sectors=%x, FileSize=%I64x\n", BitmapSectors,
-         FileSize.QuadPart));
+    UDFPrint(("UDFCreateBitmapStream: OK, Sectors=%x, FileSize=%I64x\n",
+              BitmapSectors,
+              FileSize.QuadPart));
 
     return STATUS_SUCCESS;
 } // end UDFCreateBitmapStream()

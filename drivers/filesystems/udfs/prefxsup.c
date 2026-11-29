@@ -60,11 +60,10 @@ UdfCompareNames(IN PUNICODE_STRING NameA, IN PUNICODE_STRING NameB)
     NameOffset:  byte offset of UNICODE_STRING within LCB structure
 */
 static PLCB
-UdfFindNameLink(
-    IN PRTL_SPLAY_LINKS *RootNode,
-    IN PUNICODE_STRING Name,
-    IN ULONG LinksOffset,
-    IN ULONG NameOffset)
+UdfFindNameLink(IN PRTL_SPLAY_LINKS *RootNode,
+                IN PUNICODE_STRING Name,
+                IN ULONG LinksOffset,
+                IN ULONG NameOffset)
 {
     PRTL_SPLAY_LINKS Links = *RootNode;
 
@@ -102,11 +101,10 @@ UdfFindNameLink(
     NameOffset:  byte offset of UNICODE_STRING within LCB structure
 */
 static BOOLEAN
-UdfInsertNameLink(
-    IN PRTL_SPLAY_LINKS *RootNode,
-    IN PLCB NameLink,
-    IN ULONG LinksOffset,
-    IN ULONG NameOffset)
+UdfInsertNameLink(IN PRTL_SPLAY_LINKS *RootNode,
+                  IN PLCB NameLink,
+                  IN ULONG LinksOffset,
+                  IN ULONG NameOffset)
 {
     PRTL_SPLAY_LINKS NewLinks = (PRTL_SPLAY_LINKS)((PUCHAR)NameLink + LinksOffset);
     PUNICODE_STRING NewName = (PUNICODE_STRING)((PUCHAR)NameLink + NameOffset);
@@ -168,9 +166,10 @@ UdfInsertNameLinks(IN PFCB ParentFcb, IN PLCB Lcb)
     // Exact case tree (keyed by FileName)
     if (Lcb->FileName.Buffer && Lcb->FileName.Length > 0)
     {
-        if (UdfInsertNameLink(
-                &ParentFcb->ExactCaseRoot, Lcb, FIELD_OFFSET(struct LCB, ExactCaseLinks),
-                FIELD_OFFSET(struct LCB, FileName)))
+        if (UdfInsertNameLink(&ParentFcb->ExactCaseRoot,
+                              Lcb,
+                              FIELD_OFFSET(struct LCB, ExactCaseLinks),
+                              FIELD_OFFSET(struct LCB, FileName)))
         {
             SetFlag(Lcb->Flags, UDF_LCB_FLAG_EXACT_CASE_IN_TREE);
         }
@@ -179,9 +178,10 @@ UdfInsertNameLinks(IN PFCB ParentFcb, IN PLCB Lcb)
     // Ignore case tree (keyed by IgnoreCaseLinkName)
     if (Lcb->IgnoreCaseLinkName.Buffer && Lcb->IgnoreCaseLinkName.Length > 0)
     {
-        if (UdfInsertNameLink(
-                &ParentFcb->IgnoreCaseRoot, Lcb, FIELD_OFFSET(struct LCB, IgnoreCaseLinks),
-                FIELD_OFFSET(struct LCB, IgnoreCaseLinkName)))
+        if (UdfInsertNameLink(&ParentFcb->IgnoreCaseRoot,
+                              Lcb,
+                              FIELD_OFFSET(struct LCB, IgnoreCaseLinks),
+                              FIELD_OFFSET(struct LCB, IgnoreCaseLinkName)))
         {
             SetFlag(Lcb->Flags, UDF_LCB_FLAG_IGNORE_CASE_IN_TREE);
         }
@@ -190,9 +190,10 @@ UdfInsertNameLinks(IN PFCB ParentFcb, IN PLCB Lcb)
     // Short name tree (keyed by ShortName)
     if (Lcb->ShortName.Buffer && Lcb->ShortName.Length > 0)
     {
-        if (UdfInsertNameLink(
-                &ParentFcb->ShortNameRoot, Lcb, FIELD_OFFSET(struct LCB, ShortNameLinks),
-                FIELD_OFFSET(struct LCB, ShortName)))
+        if (UdfInsertNameLink(&ParentFcb->ShortNameRoot,
+                              Lcb,
+                              FIELD_OFFSET(struct LCB, ShortNameLinks),
+                              FIELD_OFFSET(struct LCB, ShortName)))
         {
             SetFlag(Lcb->Flags, UDF_LCB_FLAG_SHORT_NAME_IN_TREE);
         }
@@ -223,9 +224,9 @@ UdfRemoveNameLinks(IN PFCB ParentFcb, IN PLCB Lcb)
         ParentFcb->ShortNameRoot = RtlDelete(&Lcb->ShortNameLinks);
     }
 
-    ClearFlag(
-        Lcb->Flags, UDF_LCB_FLAG_EXACT_CASE_IN_TREE | UDF_LCB_FLAG_IGNORE_CASE_IN_TREE |
-                        UDF_LCB_FLAG_SHORT_NAME_IN_TREE);
+    ClearFlag(Lcb->Flags,
+              UDF_LCB_FLAG_EXACT_CASE_IN_TREE | UDF_LCB_FLAG_IGNORE_CASE_IN_TREE |
+                  UDF_LCB_FLAG_SHORT_NAME_IN_TREE);
 }
 
 /*
@@ -249,14 +250,13 @@ UdfRemoveNameLinks(IN PFCB ParentFcb, IN PLCB Lcb)
       InitialOffset - Directory offset
 */
 PLCB
-UDFInsertPrefix(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB ParentFcb,
-    IN PFCB ChildFcb,
-    IN PUNICODE_STRING FileName OPTIONAL,
-    IN PUNICODE_STRING CaseFileName OPTIONAL,
-    IN PUNICODE_STRING ShortName OPTIONAL,
-    IN ULONGLONG InitialOffset)
+UDFInsertPrefix(IN PIRP_CONTEXT IrpContext,
+                IN PFCB ParentFcb,
+                IN PFCB ChildFcb,
+                IN PUNICODE_STRING FileName OPTIONAL,
+                IN PUNICODE_STRING CaseFileName OPTIONAL,
+                IN PUNICODE_STRING ShortName OPTIONAL,
+                IN ULONGLONG InitialOffset)
 {
     PLCB Lcb;
     ULONG Flags = 0;
@@ -316,14 +316,16 @@ UDFInsertPrefix(
     //
     // Initialize LCB structure
     //
-    UDFPrint(
-        ("UDFInsertPrefix: Lcb=%p, AllocationSize=0x%X, sizeof(LCB)=%u, NameLength=%u\n", Lcb,
-         AllocationSize, (ULONG)sizeof(struct LCB), NameLength));
+    UDFPrint(("UDFInsertPrefix: Lcb=%p, AllocationSize=0x%X, sizeof(LCB)=%u, NameLength=%u\n",
+              Lcb,
+              AllocationSize,
+              (ULONG)sizeof(struct LCB),
+              NameLength));
 
     ULONG BytesToZero = min(AllocationSize, UDF_LCB_BASE_SIZE);
-    UDFPrint(
-        ("  BytesToZero=0x%X (min of AllocationSize and UDF_LCB_BASE_SIZE=0x%X)\n", BytesToZero,
-         UDF_LCB_BASE_SIZE));
+    UDFPrint(("  BytesToZero=0x%X (min of AllocationSize and UDF_LCB_BASE_SIZE=0x%X)\n",
+              BytesToZero,
+              UDF_LCB_BASE_SIZE));
 
     RtlZeroMemory(Lcb, BytesToZero);
 
@@ -562,14 +564,13 @@ UDFFindPrefix(IN PIRP_CONTEXT IrpContext, IN PFCB ParentFcb, IN PFCB ChildFcb)
     Returns the LCB (existing or newly created), or NULL on allocation failure.
 */
 PLCB
-UDFAcquirePrefix(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB ParentFcb,
-    IN PFCB ChildFcb,
-    IN PUNICODE_STRING FileName OPTIONAL,
-    IN PUNICODE_STRING CaseFileName OPTIONAL,
-    IN PUNICODE_STRING ShortName OPTIONAL,
-    IN ULONGLONG InitialOffset)
+UDFAcquirePrefix(IN PIRP_CONTEXT IrpContext,
+                 IN PFCB ParentFcb,
+                 IN PFCB ChildFcb,
+                 IN PUNICODE_STRING FileName OPTIONAL,
+                 IN PUNICODE_STRING CaseFileName OPTIONAL,
+                 IN PUNICODE_STRING ShortName OPTIONAL,
+                 IN ULONGLONG InitialOffset)
 {
     PLCB Lcb;
 
@@ -593,8 +594,13 @@ UDFAcquirePrefix(
     //
     // Need to create new LCB with dynamic names
     //
-    Lcb = UDFInsertPrefix(
-        IrpContext, ParentFcb, ChildFcb, FileName, CaseFileName, ShortName, InitialOffset);
+    Lcb = UDFInsertPrefix(IrpContext,
+                          ParentFcb,
+                          ChildFcb,
+                          FileName,
+                          CaseFileName,
+                          ShortName,
+                          InitialOffset);
 
     if (Lcb)
     {
@@ -663,11 +669,10 @@ UDFReleasePrefix(IN PIRP_CONTEXT IrpContext, IN PLCB Lcb)
         STATUS_INSUFFICIENT_RESOURCES - Memory allocation failed
 */
 NTSTATUS
-UDFBuildFullPathFromLcb(
-    IN PIRP_CONTEXT IrpContext,
-    IN PLCB Lcb,
-    OUT PUNICODE_STRING FullPath,
-    IN BOOLEAN CachePath)
+UDFBuildFullPathFromLcb(IN PIRP_CONTEXT IrpContext,
+                        IN PLCB Lcb,
+                        OUT PUNICODE_STRING FullPath,
+                        IN BOOLEAN CachePath)
 {
     PLCB CurrentLcb;
     PFCB CurrentFcb;
@@ -749,8 +754,8 @@ UDFBuildFullPathFromLcb(
             {
                 ComponentLength = CurrentLcb->FileName.Length;
             }
-            else if (
-                CurrentLcb->ExactCaseLinkName.Buffer && CurrentLcb->ExactCaseLinkName.Length > 0)
+            else if (CurrentLcb->ExactCaseLinkName.Buffer &&
+                     CurrentLcb->ExactCaseLinkName.Length > 0)
             {
                 ComponentLength = CurrentLcb->ExactCaseLinkName.Length;
             }
@@ -812,8 +817,8 @@ UDFBuildFullPathFromLcb(
             {
                 ComponentName = &CurrentLcb->FileName;
             }
-            else if (
-                CurrentLcb->ExactCaseLinkName.Buffer && CurrentLcb->ExactCaseLinkName.Length > 0)
+            else if (CurrentLcb->ExactCaseLinkName.Buffer &&
+                     CurrentLcb->ExactCaseLinkName.Length > 0)
             {
                 ComponentName = &CurrentLcb->ExactCaseLinkName;
             }
@@ -893,8 +898,9 @@ UDFBuildFullPathFromLcb(
             if (Lcb->FileName.Buffer == NULL)
             {
                 // Allocate separate buffer for cache
-                PWCHAR CacheBuffer = (PWCHAR)ExAllocatePoolWithTag(
-                    PagedPool, FullPath->Length + sizeof(WCHAR), TAG_FILE_NAME);
+                PWCHAR CacheBuffer = (PWCHAR)ExAllocatePoolWithTag(PagedPool,
+                                                                   FullPath->Length + sizeof(WCHAR),
+                                                                   TAG_FILE_NAME);
                 if (CacheBuffer)
                 {
                     RtlCopyMemory(CacheBuffer, FullPath->Buffer, FullPath->Length + sizeof(WCHAR));
@@ -1044,13 +1050,12 @@ UDFReleasePrefixImmediate(IN PIRP_CONTEXT IrpContext, IN PLCB Lcb, IN BOOLEAN Cl
     Returns the LCB used to reach *CurrentFcb, or NULL if no prefix found.
  */
 PLCB
-UDFFindPathPrefix(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB StartFcb,
-    IN BOOLEAN IgnoreCase,
-    IN OUT PFCB *CurrentFcb,
-    IN OUT PUNICODE_STRING RemainingName,
-    OUT PBOOLEAN ShortNameMatch)
+UDFFindPathPrefix(IN PIRP_CONTEXT IrpContext,
+                  IN PFCB StartFcb,
+                  IN BOOLEAN IgnoreCase,
+                  IN OUT PFCB *CurrentFcb,
+                  IN OUT PUNICODE_STRING RemainingName,
+                  OUT PBOOLEAN ShortNameMatch)
 {
     PLCB CurrentLcb = NULL;
     PLCB MatchLcb;
@@ -1138,17 +1143,18 @@ UDFFindPathPrefix(
                 RtlCopyMemory(UpcaseBuffer, ComponentName.Buffer, ComponentName.Length);
                 RtlUpcaseUnicodeString(&UpcaseName, &UpcaseName, FALSE);
 
-                MatchLcb = UdfFindNameLink(
-                    &(*CurrentFcb)->IgnoreCaseRoot, &UpcaseName,
-                    FIELD_OFFSET(struct LCB, IgnoreCaseLinks),
-                    FIELD_OFFSET(struct LCB, IgnoreCaseLinkName));
+                MatchLcb = UdfFindNameLink(&(*CurrentFcb)->IgnoreCaseRoot,
+                                           &UpcaseName,
+                                           FIELD_OFFSET(struct LCB, IgnoreCaseLinks),
+                                           FIELD_OFFSET(struct LCB, IgnoreCaseLinkName));
             }
         }
         else if (!IgnoreCase && (*CurrentFcb)->ExactCaseRoot != NULL)
         {
-            MatchLcb = UdfFindNameLink(
-                &(*CurrentFcb)->ExactCaseRoot, &ComponentName,
-                FIELD_OFFSET(struct LCB, ExactCaseLinks), FIELD_OFFSET(struct LCB, FileName));
+            MatchLcb = UdfFindNameLink(&(*CurrentFcb)->ExactCaseRoot,
+                                       &ComponentName,
+                                       FIELD_OFFSET(struct LCB, ExactCaseLinks),
+                                       FIELD_OFFSET(struct LCB, FileName));
         }
 
         // Try short name splay tree if no match yet
@@ -1162,9 +1168,10 @@ UDFFindPathPrefix(
                 RtlCopyMemory(UpcaseBuffer, ComponentName.Buffer, ComponentName.Length);
                 RtlUpcaseUnicodeString(&UpcaseName, &UpcaseName, FALSE);
 
-                MatchLcb = UdfFindNameLink(
-                    &(*CurrentFcb)->ShortNameRoot, &UpcaseName,
-                    FIELD_OFFSET(struct LCB, ShortNameLinks), FIELD_OFFSET(struct LCB, ShortName));
+                MatchLcb = UdfFindNameLink(&(*CurrentFcb)->ShortNameRoot,
+                                           &UpcaseName,
+                                           FIELD_OFFSET(struct LCB, ShortNameLinks),
+                                           FIELD_OFFSET(struct LCB, ShortName));
                 if (MatchLcb)
                 {
                     *ShortNameMatch = TRUE;
@@ -1177,7 +1184,8 @@ UDFFindPathPrefix(
         if (!MatchLcb)
         {
             for (PLIST_ENTRY ListEntry = (*CurrentFcb)->ChildLcbQueue.Flink;
-                 ListEntry != &(*CurrentFcb)->ChildLcbQueue; ListEntry = ListEntry->Flink)
+                 ListEntry != &(*CurrentFcb)->ChildLcbQueue;
+                 ListEntry = ListEntry->Flink)
             {
 
                 PLCB Lcb = CONTAINING_RECORD(ListEntry, struct LCB, ParentFcbLinks);
@@ -1286,11 +1294,10 @@ UDFFindPathPrefix(
     NewParentFcb = NULL for same-directory rename (name change only).
 */
 NTSTATUS
-UDFRenameMovePrefix(
-    IN PIRP_CONTEXT IrpContext,
-    IN PLCB Lcb,
-    IN PUNICODE_STRING NewName,
-    IN PFCB NewParentFcb OPTIONAL)
+UDFRenameMovePrefix(IN PIRP_CONTEXT IrpContext,
+                    IN PLCB Lcb,
+                    IN PUNICODE_STRING NewName,
+                    IN PFCB NewParentFcb OPTIONAL)
 {
     PWCHAR NewBuffer;
     USHORT NewLength;
@@ -1347,10 +1354,9 @@ UDFRenameMovePrefix(
     // Free old IgnoreCaseLinkName if separately allocated
     if (Lcb->IgnoreCaseLinkName.Buffer != NULL)
     {
-        BOOLEAN IgnoreCaseEmbedded =
-            ((PUCHAR)Lcb->IgnoreCaseLinkName.Buffer >= (PUCHAR)Lcb &&
-             (PUCHAR)Lcb->IgnoreCaseLinkName.Buffer <
-                 (PUCHAR)Lcb + Lcb->NodeIdentifier.NodeByteSize);
+        BOOLEAN IgnoreCaseEmbedded = ((PUCHAR)Lcb->IgnoreCaseLinkName.Buffer >= (PUCHAR)Lcb &&
+                                      (PUCHAR)Lcb->IgnoreCaseLinkName.Buffer <
+                                          (PUCHAR)Lcb + Lcb->NodeIdentifier.NodeByteSize);
         if (!IgnoreCaseEmbedded)
         {
             ExFreePoolWithTag(Lcb->IgnoreCaseLinkName.Buffer, 0);

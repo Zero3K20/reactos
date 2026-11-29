@@ -20,8 +20,11 @@ RegTGetKeyHandle(IN HKEY hRootKey, IN PCWSTR KeyName, OUT HKEY *hKey)
 
     RtlInitUnicodeString(&NameString, KeyName);
 
-    InitializeObjectAttributes(
-        &ObjectAttributes, &NameString, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, hRootKey, NULL);
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &NameString,
+                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                               hRootKey,
+                               NULL);
 
     status = ZwOpenKey(hKey, KEY_WRITE | KEY_READ, &ObjectAttributes);
 
@@ -141,14 +144,13 @@ RegTGetDwordValue(IN HKEY hRootKey, IN PCWSTR RegistryPath, IN PCWSTR Name, IN P
     MyFreePool__(ValInfo);
 #else  //WIN_32_MODE
     len = sizeof(ULONG);
-    if (ERROR_SUCCESS == RegQueryValueExW(
-                             hKey,           // handle of key to query
-                             Name,           // address of name of value to query
-                             0,              // reserved
-                             NULL,           // address of buffer for value type
-                             (BYTE *)pUlong, // address of data buffer
-                             &len            // address of data buffer size
-                             ) &&
+    if (ERROR_SUCCESS == RegQueryValueExW(hKey,           // handle of key to query
+                                          Name,           // address of name of value to query
+                                          0,              // reserved
+                                          NULL,           // address of buffer for value type
+                                          (BYTE *)pUlong, // address of data buffer
+                                          &len            // address of data buffer size
+                                          ) &&
         len == sizeof(ULONG))
     {
         retval = TRUE;
@@ -162,12 +164,11 @@ RegTGetDwordValue(IN HKEY hRootKey, IN PCWSTR RegistryPath, IN PCWSTR Name, IN P
 } // end RegTGetDwordValue()
 
 BOOLEAN
-RegTGetStringValue(
-    IN HKEY hRootKey,
-    IN PCWSTR RegistryPath,
-    IN PCWSTR Name,
-    IN PWCHAR pStr,
-    IN ULONG MaxLen)
+RegTGetStringValue(IN HKEY hRootKey,
+                   IN PCWSTR RegistryPath,
+                   IN PCWSTR Name,
+                   IN PWCHAR pStr,
+                   IN ULONG MaxLen)
 {
 #ifndef WIN_32_MODE
     UNICODE_STRING NameString;
@@ -231,14 +232,13 @@ RegTGetStringValue(
     MyFreePool__(ValInfo);
 #else  //WIN_32_MODE
     len = MaxLen;
-    if (ERROR_SUCCESS == RegQueryValueExW(
-                             hKey,         // handle of key to query
-                             Name,         // address of name of value to query
-                             0,            // reserved
-                             NULL,         // address of buffer for value type
-                             (BYTE *)pStr, // address of data buffer
-                             &len          // address of data buffer size
-                             ) &&
+    if (ERROR_SUCCESS == RegQueryValueExW(hKey,         // handle of key to query
+                                          Name,         // address of name of value to query
+                                          0,            // reserved
+                                          NULL,         // address of buffer for value type
+                                          (BYTE *)pStr, // address of data buffer
+                                          &len          // address of data buffer size
+                                          ) &&
         len)
     {
         if (pStr[len - 1])

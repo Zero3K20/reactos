@@ -133,16 +133,15 @@ Return Value:
 
 BOOLEAN
 NTAPI
-UDFFastLock(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER FileOffset,
-    IN PLARGE_INTEGER Length,
-    PEPROCESS ProcessId,
-    ULONG Key,
-    BOOLEAN FailImmediately,
-    BOOLEAN ExclusiveLock,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject)
+UDFFastLock(IN PFILE_OBJECT FileObject,
+            IN PLARGE_INTEGER FileOffset,
+            IN PLARGE_INTEGER Length,
+            PEPROCESS ProcessId,
+            ULONG Key,
+            BOOLEAN FailImmediately,
+            BOOLEAN ExclusiveLock,
+            OUT PIO_STATUS_BLOCK IoStatus,
+            IN PDEVICE_OBJECT DeviceObject)
 {
     BOOLEAN FcbAcquired = FALSE;
     BOOLEAN Results = FALSE;
@@ -188,9 +187,17 @@ UDFFastLock(
 
         //  Now call the FsRtl routine to do the actual processing of the
         //  Lock request
-        if ((Results = FsRtlFastLock(
-                 Fcb->FileLock, FileObject, FileOffset, Length, ProcessId, Key, FailImmediately,
-                 ExclusiveLock, IoStatus, NULL, FALSE)))
+        if ((Results = FsRtlFastLock(Fcb->FileLock,
+                                     FileObject,
+                                     FileOffset,
+                                     Length,
+                                     ProcessId,
+                                     Key,
+                                     FailImmediately,
+                                     ExclusiveLock,
+                                     IoStatus,
+                                     NULL,
+                                     FALSE)))
         {
 
             //  Set the flag indicating if Fast I/O is possible
@@ -239,14 +246,13 @@ Return Value:
 */
 BOOLEAN
 NTAPI
-UDFFastUnlockSingle(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER FileOffset,
-    IN PLARGE_INTEGER Length,
-    PEPROCESS ProcessId,
-    ULONG Key,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject)
+UDFFastUnlockSingle(IN PFILE_OBJECT FileObject,
+                    IN PLARGE_INTEGER FileOffset,
+                    IN PLARGE_INTEGER Length,
+                    PEPROCESS ProcessId,
+                    ULONG Key,
+                    OUT PIO_STATUS_BLOCK IoStatus,
+                    IN PDEVICE_OBJECT DeviceObject)
 
 {
     BOOLEAN Results = FALSE;
@@ -300,8 +306,14 @@ UDFFastUnlockSingle(
         //  Now call the FsRtl routine to do the actual processing of the
         //  Lock request
         Results = TRUE;
-        IoStatus->Status = FsRtlFastUnlockSingle(
-            Fcb->FileLock, FileObject, FileOffset, Length, ProcessId, Key, NULL, FALSE);
+        IoStatus->Status = FsRtlFastUnlockSingle(Fcb->FileLock,
+                                                 FileObject,
+                                                 FileOffset,
+                                                 Length,
+                                                 ProcessId,
+                                                 Key,
+                                                 NULL,
+                                                 FALSE);
         //  Set the flag indicating if Fast I/O is possible
         Fcb->Header.IsFastIoPossible = UDFIsFastIoPossible(Fcb);
 
@@ -339,11 +351,10 @@ Return Value:
 */
 BOOLEAN
 NTAPI
-UDFFastUnlockAll(
-    IN PFILE_OBJECT FileObject,
-    PEPROCESS ProcessId,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject)
+UDFFastUnlockAll(IN PFILE_OBJECT FileObject,
+                 PEPROCESS ProcessId,
+                 OUT PIO_STATUS_BLOCK IoStatus,
+                 IN PDEVICE_OBJECT DeviceObject)
 
 {
     BOOLEAN Results = FALSE;
@@ -433,12 +444,11 @@ Return Value:
 
 BOOLEAN
 NTAPI
-UDFFastUnlockAllByKey(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ PVOID ProcessId,
-    _In_ ULONG Key,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
+UDFFastUnlockAllByKey(_In_ PFILE_OBJECT FileObject,
+                      _In_ PVOID ProcessId,
+                      _In_ ULONG Key,
+                      _Out_ PIO_STATUS_BLOCK IoStatus,
+                      _In_ PDEVICE_OBJECT DeviceObject)
 
 {
     BOOLEAN Results = FALSE;

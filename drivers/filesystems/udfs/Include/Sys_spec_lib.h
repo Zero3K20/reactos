@@ -32,31 +32,28 @@ UDFAttributesToUDF(IN PDIR_INDEX_ITEM FileDirNdx, IN tag *FileEntry, IN ULONG NT
 
 // translate all file information to NT
 NTSTATUS
-UDFFileDirInfoToNT(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PDIR_INDEX_ITEM FileDirNdx,
-    OUT PFILE_BOTH_DIR_INFORMATION NTFileInfo);
+UDFFileDirInfoToNT(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN PDIR_INDEX_ITEM FileDirNdx,
+                   OUT PFILE_BOTH_DIR_INFORMATION NTFileInfo);
 
 // convert NT time to UDF timestamp
 VOID
 UDFTimeToUDF(IN LONGLONG NtTime, OUT PUDF_TIME_STAMP UdfTime);
 // change xxxTime field(s) in (Ext)FileEntry
 VOID
-UDFSetFileXTime(
-    IN PUDF_FILE_INFO FileInfo,
-    IN LONGLONG *CrtTime,
-    IN LONGLONG *AccTime,
-    IN LONGLONG *AttrTime,
-    IN LONGLONG *ChgTime);
+UDFSetFileXTime(IN PUDF_FILE_INFO FileInfo,
+                IN LONGLONG *CrtTime,
+                IN LONGLONG *AccTime,
+                IN LONGLONG *AttrTime,
+                IN LONGLONG *ChgTime);
 // get xxxTime field(s) in (Ext)FileEntry
 VOID
-UDFGetFileXTime(
-    IN PUDF_FILE_INFO FileInfo,
-    OUT LONGLONG *CrtTime,
-    OUT LONGLONG *AccTime,
-    OUT LONGLONG *AttrTime,
-    OUT LONGLONG *ChgTime);
+UDFGetFileXTime(IN PUDF_FILE_INFO FileInfo,
+                OUT LONGLONG *CrtTime,
+                OUT LONGLONG *AccTime,
+                OUT LONGLONG *AttrTime,
+                OUT LONGLONG *ChgTime);
 //
 #define UDFUpdateAccessTime(Vcb, FileInfo)                                                         \
     if (Vcb->CompatFlags & UDF_VCB_IC_UPDATE_ACCESS_TIME)                                          \
@@ -107,9 +104,8 @@ UDFMakeLargeInteger(LONGLONG value)
 }
 
 #define UDFGetNTFileId(Vcb, fi)                                                                    \
-    UDFMakeLargeInteger(                                                                           \
-        (((fi)->Dloc->FELoc.Mapping[0].extLocation - UDFPartStart(Vcb, -2)) +                      \
-         ((LONGLONG)((UINT_PTR)Vcb) << 32)))
+    UDFMakeLargeInteger((((fi)->Dloc->FELoc.Mapping[0].extLocation - UDFPartStart(Vcb, -2)) +      \
+                         ((LONGLONG)((UINT_PTR)Vcb) << 32)))
 
 #define UnicodeIsPrint(a) RtlIsValidOemCharacter(&(a))
 

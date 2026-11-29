@@ -6,11 +6,11 @@
 #define TYPE_OF_OPEN_MASK (0x00000007)
 
 _When_(TypeOfOpen == UnopenedFileObject, _At_(Fcb, _In_opt_))
-    _When_(TypeOfOpen != UnopenedFileObject, _At_(Fcb, _In_)) VOID UDFSetFileObject(
-        _Inout_ PFILE_OBJECT FileObject,
-        _In_ TYPE_OF_OPEN TypeOfOpen,
-        PFCB Fcb,
-        _In_opt_ PCCB Ccb)
+    _When_(TypeOfOpen != UnopenedFileObject, _At_(Fcb, _In_)) VOID
+    UDFSetFileObject(_Inout_ PFILE_OBJECT FileObject,
+                     _In_ TYPE_OF_OPEN TypeOfOpen,
+                     PFCB Fcb,
+                     _In_opt_ PCCB Ccb)
 
 /*++
 

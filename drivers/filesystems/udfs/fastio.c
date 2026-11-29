@@ -38,15 +38,14 @@
 *************************************************************************/
 BOOLEAN
 NTAPI
-UDFFastIoCheckIfPossible(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER FileOffset,
-    IN ULONG Length,
-    IN BOOLEAN Wait,
-    IN ULONG LockKey,
-    IN BOOLEAN CheckForReadOperation,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject)
+UDFFastIoCheckIfPossible(IN PFILE_OBJECT FileObject,
+                         IN PLARGE_INTEGER FileOffset,
+                         IN ULONG Length,
+                         IN BOOLEAN Wait,
+                         IN ULONG LockKey,
+                         IN BOOLEAN CheckForReadOperation,
+                         OUT PIO_STATUS_BLOCK IoStatus,
+                         IN PDEVICE_OBJECT DeviceObject)
 {
     BOOLEAN ReturnedStatus = FALSE;
     PFCB Fcb;
@@ -76,9 +75,12 @@ UDFFastIoCheckIfPossible(
     if (CheckForReadOperation)
     {
 
-        if (Fcb->FileLock == NULL ||
-            FsRtlFastCheckLockForRead(
-                Fcb->FileLock, FileOffset, &IoLength, LockKey, FileObject, PsGetCurrentProcess()))
+        if (Fcb->FileLock == NULL || FsRtlFastCheckLockForRead(Fcb->FileLock,
+                                                               FileOffset,
+                                                               &IoLength,
+                                                               LockKey,
+                                                               FileObject,
+                                                               PsGetCurrentProcess()))
         {
 
             ReturnedStatus = TRUE;
@@ -88,10 +90,14 @@ UDFFastIoCheckIfPossible(
     {
 
         if (Fcb->FileLock == NULL ||
-            (!FlagOn(
-                 Fcb->Vcb->VcbState, VCB_STATE_MEDIA_WRITE_PROTECT | VCB_STATE_VOLUME_READ_ONLY) &&
-             FsRtlFastCheckLockForWrite(
-                 Fcb->FileLock, FileOffset, &IoLength, LockKey, FileObject, PsGetCurrentProcess())))
+            (!FlagOn(Fcb->Vcb->VcbState,
+                     VCB_STATE_MEDIA_WRITE_PROTECT | VCB_STATE_VOLUME_READ_ONLY) &&
+             FsRtlFastCheckLockForWrite(Fcb->FileLock,
+                                        FileOffset,
+                                        &IoLength,
+                                        LockKey,
+                                        FileObject,
+                                        PsGetCurrentProcess())))
         {
 
             ReturnedStatus = TRUE;
@@ -141,12 +147,11 @@ UDFIsFastIoPossible(IN PFCB Fcb)
 *************************************************************************/
 BOOLEAN
 NTAPI
-UDFFastIoQueryBasicInfo(
-    IN PFILE_OBJECT FileObject,
-    IN BOOLEAN Wait,
-    OUT PFILE_BASIC_INFORMATION Buffer,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject)
+UDFFastIoQueryBasicInfo(IN PFILE_OBJECT FileObject,
+                        IN BOOLEAN Wait,
+                        OUT PFILE_BASIC_INFORMATION Buffer,
+                        OUT PIO_STATUS_BLOCK IoStatus,
+                        IN PDEVICE_OBJECT DeviceObject)
 {
     BOOLEAN ReturnedStatus = FALSE; // fast i/o failed/not allowed
     TYPE_OF_OPEN TypeOfOpen;
@@ -238,12 +243,11 @@ UDFFastIoQueryBasicInfo(
 *************************************************************************/
 BOOLEAN
 NTAPI
-UDFFastIoQueryStdInfo(
-    IN PFILE_OBJECT FileObject,
-    IN BOOLEAN Wait,
-    OUT PFILE_STANDARD_INFORMATION Buffer,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject)
+UDFFastIoQueryStdInfo(IN PFILE_OBJECT FileObject,
+                      IN BOOLEAN Wait,
+                      OUT PFILE_STANDARD_INFORMATION Buffer,
+                      OUT PIO_STATUS_BLOCK IoStatus,
+                      IN PDEVICE_OBJECT DeviceObject)
 {
     BOOLEAN ReturnedStatus = FALSE; // fast i/o failed/not allowed
     TYPE_OF_OPEN TypeOfOpen;
@@ -317,9 +321,8 @@ UDFFastIoQueryStdInfo(
 
 NTSTATUS
 NTAPI
-UDFFilterCallbackAcquireForCreateSection(
-    IN PFS_FILTER_CALLBACK_DATA CallbackData,
-    IN PVOID *CompletionContext)
+UDFFilterCallbackAcquireForCreateSection(IN PFS_FILTER_CALLBACK_DATA CallbackData,
+                                         IN PVOID *CompletionContext)
 {
     UNREFERENCED_PARAMETER(CompletionContext);
 
@@ -567,12 +570,11 @@ UDFRelReadAhead(IN PVOID Context)
 *************************************************************************/
 BOOLEAN
 NTAPI
-UDFFastIoQueryNetInfo(
-    IN PFILE_OBJECT FileObject,
-    IN BOOLEAN Wait,
-    OUT PFILE_NETWORK_OPEN_INFORMATION Buffer,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject)
+UDFFastIoQueryNetInfo(IN PFILE_OBJECT FileObject,
+                      IN BOOLEAN Wait,
+                      OUT PFILE_NETWORK_OPEN_INFORMATION Buffer,
+                      OUT PIO_STATUS_BLOCK IoStatus,
+                      IN PDEVICE_OBJECT DeviceObject)
 {
     BOOLEAN ReturnedStatus = FALSE; // fast i/o failed/not allowed
     TYPE_OF_OPEN TypeOfOpen;
@@ -873,11 +875,10 @@ IN PDEVICE_OBJECT               DeviceObject)
 *************************************************************************/
 NTSTATUS
 NTAPI
-UDFFastIoAcqModWrite(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER EndingOffset,
-    OUT PERESOURCE *ResourceToRelease,
-    IN PDEVICE_OBJECT DeviceObject)
+UDFFastIoAcqModWrite(IN PFILE_OBJECT FileObject,
+                     IN PLARGE_INTEGER EndingOffset,
+                     OUT PERESOURCE *ResourceToRelease,
+                     IN PDEVICE_OBJECT DeviceObject)
 {
     PFCB Fcb = (PFCB)FileObject->FsContext;
 
@@ -1020,30 +1021,28 @@ UDFFastIoRelCcFlush(IN PFILE_OBJECT FileObject, IN PDEVICE_OBJECT DeviceObject)
 
 BOOLEAN
 NTAPI
-UDFFastIoCopyRead(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER FileOffset,
-    IN ULONG Length,
-    IN BOOLEAN Wait,
-    IN ULONG LockKey,
-    IN PVOID Buffer,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject)
+UDFFastIoCopyRead(IN PFILE_OBJECT FileObject,
+                  IN PLARGE_INTEGER FileOffset,
+                  IN ULONG Length,
+                  IN BOOLEAN Wait,
+                  IN ULONG LockKey,
+                  IN PVOID Buffer,
+                  OUT PIO_STATUS_BLOCK IoStatus,
+                  IN PDEVICE_OBJECT DeviceObject)
 {
     return FALSE;
 }
 
 BOOLEAN
 NTAPI
-UDFFastIoCopyWrite(
-    IN PFILE_OBJECT FileObject,
-    IN PLARGE_INTEGER FileOffset,
-    IN ULONG Length,
-    IN BOOLEAN Wait,
-    IN ULONG LockKey,
-    IN PVOID Buffer,
-    OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject)
+UDFFastIoCopyWrite(IN PFILE_OBJECT FileObject,
+                   IN PLARGE_INTEGER FileOffset,
+                   IN ULONG Length,
+                   IN BOOLEAN Wait,
+                   IN ULONG LockKey,
+                   IN PVOID Buffer,
+                   OUT PIO_STATUS_BLOCK IoStatus,
+                   IN PDEVICE_OBJECT DeviceObject)
 {
     return FALSE;
 }

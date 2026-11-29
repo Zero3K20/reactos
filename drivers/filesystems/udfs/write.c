@@ -124,8 +124,13 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 LONGLONG Psn;
                 LONGLONG SectorCount;
 
-                if (FsRtlLookupLargeMcbEntry(
-                        &Vcb->BitmapMcb, Vbn, &Psn, &SectorCount, NULL, NULL, NULL))
+                if (FsRtlLookupLargeMcbEntry(&Vcb->BitmapMcb,
+                                             Vbn,
+                                             &Psn,
+                                             &SectorCount,
+                                             NULL,
+                                             NULL,
+                                             NULL))
                 {
 
                     ULONG SectorsToWrite = (ULONG)min(
@@ -133,23 +138,30 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                         (LONGLONG)((ByteCount + Vcb->SectorSize - 1) >> Vcb->SectorShift));
                     SIZE_T WrittenBytes;
 
-                    Status = UDFWriteSectors(
-                        IrpContext, Vcb, TRUE, (ULONG)Psn, SectorsToWrite, FALSE,
-                        (PCHAR)SystemBuffer, &WrittenBytes);
+                    Status = UDFWriteSectors(IrpContext,
+                                             Vcb,
+                                             TRUE,
+                                             (ULONG)Psn,
+                                             SectorsToWrite,
+                                             FALSE,
+                                             (PCHAR)SystemBuffer,
+                                             &WrittenBytes);
                     NumberBytesWritten = (ULONG)WrittenBytes;
                     if (!NT_SUCCESS(Status))
                     {
-                        UDFPrint(
-                            ("UDF BM: PagingIo WRITE FAILED Vbn=%I64x Psn=%I64x Sectors=%x "
-                             "Status=%x\n",
-                             Vbn, Psn, SectorsToWrite, Status));
+                        UDFPrint(("UDF BM: PagingIo WRITE FAILED Vbn=%I64x Psn=%I64x Sectors=%x "
+                                  "Status=%x\n",
+                                  Vbn,
+                                  Psn,
+                                  SectorsToWrite,
+                                  Status));
                     }
                 }
                 else
                 {
-                    UDFPrint(
-                        ("UDF BM: PagingIo WRITE MCB MISS Vbn=%I64x ByteCount=%x\n", Vbn,
-                         ByteCount));
+                    UDFPrint(("UDF BM: PagingIo WRITE MCB MISS Vbn=%I64x ByteCount=%x\n",
+                              Vbn,
+                              ByteCount));
                     Status = STATUS_NONEXISTENT_SECTOR;
                 }
                 UDFUnlockCallersBuffer(IrpContext, Irp, SystemBuffer);
@@ -204,9 +216,10 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
     if (PagingIo && TypeOfOpen == UserFileOpen && FlagOn(Fcb->FcbState, UDF_FCB_PAGING_FILE))
     {
 
-        Status = UDFPagingFileIo(
-            IrpContext, Fcb, IrpSp->Parameters.Write.ByteOffset.QuadPart,
-            IrpSp->Parameters.Write.Length);
+        Status = UDFPagingFileIo(IrpContext,
+                                 Fcb,
+                                 IrpSp->Parameters.Write.ByteOffset.QuadPart,
+                                 IrpSp->Parameters.Write.Length);
         UDFCompleteRequest(IrpContext, Irp, Status);
         return Status;
     }
@@ -251,10 +264,10 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
     // See if we have to defer the write.
 
     if (!NonCachedIo &&
-        !CcCanIWrite(
-            FileObject, ByteCount,
-            (BOOLEAN)(Wait && !BooleanFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_IN_FSP)),
-            BooleanFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_DEFERRED_WRITE)))
+        !CcCanIWrite(FileObject,
+                     ByteCount,
+                     (BOOLEAN)(Wait && !BooleanFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_IN_FSP)),
+                     BooleanFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_DEFERRED_WRITE)))
     {
 
         BOOLEAN Retrying = BooleanFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_DEFERRED_WRITE);
@@ -342,8 +355,13 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
             // It is very important for ChkUdf utility.
             Vcb->SerialNumber--;
             // Perform actual Write
-            Status = UDFReadWriteSectors(
-                IrpContext, Vcb, StartingOffset, ByteCount, TRUE, SystemBuffer, TRUE);
+            Status = UDFReadWriteSectors(IrpContext,
+                                         Vcb,
+                                         StartingOffset,
+                                         ByteCount,
+                                         TRUE,
+                                         SystemBuffer,
+                                         TRUE);
             NumberBytesWritten = NT_SUCCESS(Status) ? ByteCount : 0;
             UDFUnlockCallersBuffer(IrpContext, Irp, SystemBuffer);
             try_return(Status);
@@ -421,10 +439,10 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 NumberBytesWritten = (ULONG)(Fcb->Header.FileSize.QuadPart - StartingOffset);
             }
 
-            CcFlushCache(
-                &Fcb->FcbNonpaged->SegmentObject,
-                WriteToEof ? &Fcb->Header.FileSize : (PLARGE_INTEGER)&StartingOffset,
-                NumberBytesWritten, &Irp->IoStatus);
+            CcFlushCache(&Fcb->FcbNonpaged->SegmentObject,
+                         WriteToEof ? &Fcb->Header.FileSize : (PLARGE_INTEGER)&StartingOffset,
+                         NumberBytesWritten,
+                         &Irp->IoStatus);
 
             // If the flush failed, return error to the caller
             if (!NT_SUCCESS(Status = Irp->IoStatus.Status))
@@ -434,9 +452,10 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
             }
 
             // Attempt the purge
-            BOOLEAN SuccessfulPurge = CcPurgeCacheSection(
-                &Fcb->FcbNonpaged->SegmentObject, (PLARGE_INTEGER)&StartingOffset,
-                NumberBytesWritten, FALSE);
+            BOOLEAN SuccessfulPurge = CcPurgeCacheSection(&Fcb->FcbNonpaged->SegmentObject,
+                                                          (PLARGE_INTEGER)&StartingOffset,
+                                                          NumberBytesWritten,
+                                                          FALSE);
             NumberBytesWritten = 0;
 
             // We are finished with our flushing and purging
@@ -581,8 +600,10 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
 
                 if (ExtendFS)
                 {
-                    Status = UDFResizeFile__(
-                        IrpContext, Vcb, Fcb->FileInfo, StartingOffset + TruncatedLength);
+                    Status = UDFResizeFile__(IrpContext,
+                                             Vcb,
+                                             Fcb->FileInfo,
+                                             StartingOffset + TruncatedLength);
 
                     if (!NT_SUCCESS(Status))
                     {
@@ -645,9 +666,11 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 // This is the first cached I/O operation. You must ensure
                 // that the FCB Header contains valid sizes at this time
 
-                CcInitializeCacheMap(
-                    FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize, FALSE,
-                    &UdfData.CacheMgrCallBacks, Fcb);
+                CcInitializeCacheMap(FileObject,
+                                     (PCC_FILE_SIZES)&Fcb->Header.AllocationSize,
+                                     FALSE,
+                                     &UdfData.CacheMgrCallBacks,
+                                     Fcb);
 
                 CcSetReadAheadGranularity(FileObject, READ_AHEAD_GRANULARITY);
             }
@@ -672,9 +695,11 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
 
                 Fcb->NtReqFCBFlags |= UDF_NTREQ_FCB_MODIFIED;
 
-                if (!CcCopyWrite(
-                        FileObject, (PLARGE_INTEGER)&StartingOffset, TruncatedLength, Wait,
-                        SystemBuffer))
+                if (!CcCopyWrite(FileObject,
+                                 (PLARGE_INTEGER)&StartingOffset,
+                                 TruncatedLength,
+                                 Wait,
+                                 SystemBuffer))
                 {
 
                     // The caller was not prepared to block and data is not immediately
@@ -767,9 +792,14 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 //  In-ICB (embedded) data — write via extent walker
                 //  (data lives inside the ICB sector, no disk extent to dispatch).
 
-                Status = UDFWriteFile__(
-                    IrpContext, Vcb, Fcb->FileInfo, StartingOffset, TruncatedLength, FALSE,
-                    (PCHAR)SystemBuffer, &NumberBytesWritten);
+                Status = UDFWriteFile__(IrpContext,
+                                        Vcb,
+                                        Fcb->FileInfo,
+                                        StartingOffset,
+                                        TruncatedLength,
+                                        FALSE,
+                                        (PCHAR)SystemBuffer,
+                                        &NumberBytesWritten);
             }
             else
             {
@@ -788,10 +818,12 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 /* File data copy-on-write: put recorded data being
                  * overwritten in new blocks (cow.c). */
                 {
-                    PUDF_COW_FREE Replaced =
-                        Vcb->Cow ? UDFCowRelocateData(
-                                       IrpContext, Vcb, Fcb, StartingOffset, TruncatedLength)
-                                 : NULL;
+                    PUDF_COW_FREE Replaced = Vcb->Cow ? UDFCowRelocateData(IrpContext,
+                                                                           Vcb,
+                                                                           Fcb,
+                                                                           StartingOffset,
+                                                                           TruncatedLength)
+                                                      : NULL;
                     Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength);
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
                     /* Record the new mapping now so the next checkpoint
@@ -808,10 +840,13 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                         Taken = !Owned && ExAcquireResourceExclusiveLite(Main, FALSE);
                         if (Owned || Taken)
                         {
-                            (VOID) UDFFlushFE(
-                                IrpContext, Vcb, Fcb->FileInfo,
-                                UDFGetRefPartNumByPhysLba(
-                                    Vcb, Fcb->FileInfo->Dloc->FELoc.Mapping[0].extLocation));
+                            (VOID)
+                                UDFFlushFE(IrpContext,
+                                           Vcb,
+                                           Fcb->FileInfo,
+                                           UDFGetRefPartNumByPhysLba(
+                                               Vcb,
+                                               Fcb->FileInfo->Dloc->FELoc.Mapping[0].extLocation));
                             if (Taken)
                                 ExReleaseResourceLite(Main);
                         }
@@ -944,9 +979,8 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
 *
 *************************************************************************/
 VOID NTAPI
-UDFDeferredWriteCallBack(
-    IN PVOID Context1, // Should be IrpContext
-    IN PVOID Context2  // Should be Irp
+UDFDeferredWriteCallBack(IN PVOID Context1, // Should be IrpContext
+                         IN PVOID Context2  // Should be Irp
 )
 {
     UDFPrint(("UDFDeferredWriteCallBack\n"));
@@ -966,15 +1000,14 @@ UDFDeferredWriteCallBack(
 #define USE_CcCopyWrite_TO_ZERO
 
 VOID
-UDFPurgeCacheEx_(
-    PFCB Fcb,
-    LONGLONG Offset,
-    LONGLONG Length,
-    //#ifndef ALLOW_SPARSE
-    BOOLEAN CanWait,
-    //#endif //ALLOW_SPARSE
-    PVCB Vcb,
-    PFILE_OBJECT FileObject)
+UDFPurgeCacheEx_(PFCB Fcb,
+                 LONGLONG Offset,
+                 LONGLONG Length,
+                 //#ifndef ALLOW_SPARSE
+                 BOOLEAN CanWait,
+                 //#endif //ALLOW_SPARSE
+                 PVCB Vcb,
+                 PFILE_OBJECT FileObject)
 {
     ULONG Off_l;
 #ifdef USE_CcCopyWrite_TO_ZERO
@@ -1030,9 +1063,11 @@ UDFPurgeCacheEx_(
                     {
                         if (SectionObject->SharedCacheMap)
                         {
-                            CcCopyWrite(
-                                FileObject, (PLARGE_INTEGER)&Offset, PgLen, TRUE || CanWait,
-                                Vcb->ZBuffer);
+                            CcCopyWrite(FileObject,
+                                        (PLARGE_INTEGER)&Offset,
+                                        PgLen,
+                                        TRUE || CanWait,
+                                        Vcb->ZBuffer);
                         }
                         Offset += PgLen;
                         Length -= PgLen;
@@ -1078,9 +1113,11 @@ UDFPurgeCacheEx_(
 #endif //DBG
                         if (SectionObject->SharedCacheMap)
                         {
-                            CcCopyWrite(
-                                FileObject, (PLARGE_INTEGER)&OffsetX, PgLen, TRUE || CanWait,
-                                Vcb->ZBuffer);
+                            CcCopyWrite(FileObject,
+                                        (PLARGE_INTEGER)&OffsetX,
+                                        PgLen,
+                                        TRUE || CanWait,
+                                        Vcb->ZBuffer);
                         }
                         Length -= PgLen;
 #ifdef DBG
@@ -1102,8 +1139,10 @@ UDFPurgeCacheEx_(
                 MmPrint(("    CcPurgeCacheSection()\n"));
                 if (PURGE_BLOCK_SZ > Length)
                 {
-                    CcPurgeCacheSection(
-                        SectionObject, (PLARGE_INTEGER)&Offset, (ULONG)Length, FALSE);
+                    CcPurgeCacheSection(SectionObject,
+                                        (PLARGE_INTEGER)&Offset,
+                                        (ULONG)Length,
+                                        FALSE);
                     /*
                     NtReqFcb->CommonFCBHeader.ValidDataLength.QuadPart += Length;
                     ASSERT(NtReqFcb->CommonFCBHeader.ValidDataLength.QuadPart <=
@@ -1118,8 +1157,10 @@ UDFPurgeCacheEx_(
                 }
                 else
                 {
-                    CcPurgeCacheSection(
-                        SectionObject, (PLARGE_INTEGER)&Offset, PURGE_BLOCK_SZ, FALSE);
+                    CcPurgeCacheSection(SectionObject,
+                                        (PLARGE_INTEGER)&Offset,
+                                        PURGE_BLOCK_SZ,
+                                        FALSE);
                     /*
                     NtReqFcb->CommonFCBHeader.ValidDataLength.QuadPart += PURGE_BLOCK_SZ;
                     ASSERT(NtReqFcb->CommonFCBHeader.ValidDataLength.QuadPart <=
@@ -1149,12 +1190,11 @@ UDFPurgeCacheEx_(
 } // end UDFPurgeCacheEx_()
 
 BOOLEAN
-UDFZeroData(
-    IN PVCB Vcb,
-    IN PFILE_OBJECT FileObject,
-    IN ULONG StartingZero,
-    IN ULONG ByteCount,
-    BOOLEAN CanWait)
+UDFZeroData(IN PVCB Vcb,
+            IN PFILE_OBJECT FileObject,
+            IN ULONG StartingZero,
+            IN ULONG ByteCount,
+            BOOLEAN CanWait)
 
 /*++
 

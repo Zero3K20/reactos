@@ -111,24 +111,32 @@ UDFCommonQueryInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
                 switch (FileInformationClass)
                 {
                     case FileBasicInformation:
-                        Status = UDFGetBasicInformation(
-                            IrpSp->FileObject, Fcb, (PFILE_BASIC_INFORMATION)Buffer, &Length);
+                        Status = UDFGetBasicInformation(IrpSp->FileObject,
+                                                        Fcb,
+                                                        (PFILE_BASIC_INFORMATION)Buffer,
+                                                        &Length);
                         break;
                     case FileStandardInformation:
-                        Status = UDFGetStandardInformation(
-                            Fcb, (PFILE_STANDARD_INFORMATION)Buffer, &Length);
+                        Status = UDFGetStandardInformation(Fcb,
+                                                           (PFILE_STANDARD_INFORMATION)Buffer,
+                                                           &Length);
                         break;
                     case FileNetworkOpenInformation:
-                        Status = UDFGetNetworkInformation(
-                            Fcb, (PFILE_NETWORK_OPEN_INFORMATION)Buffer, &Length);
+                        Status = UDFGetNetworkInformation(Fcb,
+                                                          (PFILE_NETWORK_OPEN_INFORMATION)Buffer,
+                                                          &Length);
                         break;
                     case FileInternalInformation:
-                        Status = UDFGetInternalInformation(
-                            IrpContext, Fcb, (PFILE_INTERNAL_INFORMATION)Buffer, &Length);
+                        Status = UDFGetInternalInformation(IrpContext,
+                                                           Fcb,
+                                                           (PFILE_INTERNAL_INFORMATION)Buffer,
+                                                           &Length);
                         break;
                     case FileEaInformation:
-                        Status = UDFGetEaInformation(
-                            IrpContext, Fcb, (PFILE_EA_INFORMATION)Buffer, &Length);
+                        Status = UDFGetEaInformation(IrpContext,
+                                                     Fcb,
+                                                     (PFILE_EA_INFORMATION)Buffer,
+                                                     &Length);
                         break;
                     case FileNameInformation:
 
@@ -141,8 +149,9 @@ UDFCommonQueryInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
                             break;
                         }
 
-                        Status = UDFGetFullNameInformation(
-                            IrpSp->FileObject, (PFILE_NAME_INFORMATION)Buffer, &Length);
+                        Status = UDFGetFullNameInformation(IrpSp->FileObject,
+                                                           (PFILE_NAME_INFORMATION)Buffer,
+                                                           &Length);
                         break;
                     case FileAlternateNameInformation:
                         Status =
@@ -153,12 +162,15 @@ UDFCommonQueryInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
                         //                // Status = UDFGetCompressionInformation(...);
                         //                break;
                     case FilePositionInformation:
-                        Status = UDFGetPositionInformation(
-                            IrpSp->FileObject, (PFILE_POSITION_INFORMATION)Buffer, &Length);
+                        Status = UDFGetPositionInformation(IrpSp->FileObject,
+                                                           (PFILE_POSITION_INFORMATION)Buffer,
+                                                           &Length);
                         break;
                     case FileStreamInformation:
-                        Status = UDFGetFileStreamInformation(
-                            IrpContext, Fcb, (PFILE_STREAM_INFORMATION)Buffer, (PULONG)&Length);
+                        Status = UDFGetFileStreamInformation(IrpContext,
+                                                             Fcb,
+                                                             (PFILE_STREAM_INFORMATION)Buffer,
+                                                             (PULONG)&Length);
                         break;
                     case FileAllInformation:
                     {
@@ -173,32 +185,36 @@ UDFCommonQueryInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
 
                         PFILE_ALL_INFORMATION PtrAllInfo = (PFILE_ALL_INFORMATION)Buffer;
 
-                        Length -=
-                            (sizeof(FILE_MODE_INFORMATION) + sizeof(FILE_ACCESS_INFORMATION) +
-                             sizeof(FILE_ALIGNMENT_INFORMATION));
+                        Length -= (sizeof(FILE_MODE_INFORMATION) + sizeof(FILE_ACCESS_INFORMATION) +
+                                   sizeof(FILE_ALIGNMENT_INFORMATION));
 
                         // Get the remaining stuff.
-                        if (!NT_SUCCESS(
-                                Status = UDFGetBasicInformation(
-                                    IrpSp->FileObject, Fcb, &(PtrAllInfo->BasicInformation),
-                                    &Length)) ||
+                        if (!NT_SUCCESS(Status =
+                                            UDFGetBasicInformation(IrpSp->FileObject,
+                                                                   Fcb,
+                                                                   &(PtrAllInfo->BasicInformation),
+                                                                   &Length)) ||
+                            !NT_SUCCESS(Status = UDFGetStandardInformation(
+                                            Fcb,
+                                            &(PtrAllInfo->StandardInformation),
+                                            &Length)) ||
+                            !NT_SUCCESS(Status = UDFGetInternalInformation(
+                                            IrpContext,
+                                            Fcb,
+                                            &(PtrAllInfo->InternalInformation),
+                                            &Length)) ||
+                            !NT_SUCCESS(Status = UDFGetEaInformation(IrpContext,
+                                                                     Fcb,
+                                                                     &(PtrAllInfo->EaInformation),
+                                                                     &Length)) ||
+                            !NT_SUCCESS(Status = UDFGetPositionInformation(
+                                            IrpSp->FileObject,
+                                            &(PtrAllInfo->PositionInformation),
+                                            &Length)) ||
                             !NT_SUCCESS(
-                                Status = UDFGetStandardInformation(
-                                    Fcb, &(PtrAllInfo->StandardInformation), &Length)) ||
-                            !NT_SUCCESS(
-                                Status = UDFGetInternalInformation(
-                                    IrpContext, Fcb, &(PtrAllInfo->InternalInformation),
-                                    &Length)) ||
-                            !NT_SUCCESS(
-                                Status = UDFGetEaInformation(
-                                    IrpContext, Fcb, &(PtrAllInfo->EaInformation), &Length)) ||
-                            !NT_SUCCESS(
-                                Status = UDFGetPositionInformation(
-                                    IrpSp->FileObject, &(PtrAllInfo->PositionInformation),
-                                    &Length)) ||
-                            !NT_SUCCESS(
-                                Status = UDFGetFullNameInformation(
-                                    IrpSp->FileObject, &(PtrAllInfo->NameInformation), &Length)))
+                                Status = UDFGetFullNameInformation(IrpSp->FileObject,
+                                                                   &(PtrAllInfo->NameInformation),
+                                                                   &Length)))
                             break;
                     }
 
@@ -382,8 +398,11 @@ UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
         switch (FunctionalityRequested)
         {
             case FileBasicInformation:
-                Status = UDFSetBasicInformation(
-                    IrpContext, Fcb, Ccb, FileObject, (PFILE_BASIC_INFORMATION)Buffer);
+                Status = UDFSetBasicInformation(IrpContext,
+                                                Fcb,
+                                                Ccb,
+                                                FileObject,
+                                                (PFILE_BASIC_INFORMATION)Buffer);
                 break;
             case FilePositionInformation:
             {
@@ -408,8 +427,11 @@ UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
                 break;
             }
             case FileDispositionInformation:
-                Status = UDFSetDispositionInfo(
-                    IrpContext, FileObject, Fcb, Ccb, (PFILE_DISPOSITION_INFORMATION)Buffer);
+                Status = UDFSetDispositionInfo(IrpContext,
+                                               FileObject,
+                                               Fcb,
+                                               Ccb,
+                                               (PFILE_DISPOSITION_INFORMATION)Buffer);
                 break;
             case FileRenameInformation:
                 if (!CanWait)
@@ -417,8 +439,11 @@ UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
                     PostRequest = TRUE;
                     try_return(Status = STATUS_PENDING);
                 }
-                Status = UDFSetRenameInfo(
-                    IrpContext, Fcb, Ccb, FileObject, (PFILE_RENAME_INFORMATION)Buffer);
+                Status = UDFSetRenameInfo(IrpContext,
+                                          Fcb,
+                                          Ccb,
+                                          FileObject,
+                                          (PFILE_RENAME_INFORMATION)Buffer);
                 if (Status == STATUS_PENDING)
                 {
                     PostRequest = TRUE;
@@ -432,19 +457,32 @@ UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
                     PostRequest = TRUE;
                     try_return(Status = STATUS_PENDING);
                 }
-                Status = UDFHardLink(
-                    IrpContext, IrpSp, Fcb, Ccb, FileObject, (PFILE_LINK_INFORMATION)Buffer);
+                Status = UDFHardLink(IrpContext,
+                                     IrpSp,
+                                     Fcb,
+                                     Ccb,
+                                     FileObject,
+                                     (PFILE_LINK_INFORMATION)Buffer);
                 break;
 #endif //UDF_ALLOW_HARD_LINKS
             case FileAllocationInformation:
-                Status = UDFSetAllocationInfo(
-                    Fcb, Ccb, Vcb, FileObject, IrpContext, Irp,
-                    (PFILE_ALLOCATION_INFORMATION)Buffer);
+                Status = UDFSetAllocationInfo(Fcb,
+                                              Ccb,
+                                              Vcb,
+                                              FileObject,
+                                              IrpContext,
+                                              Irp,
+                                              (PFILE_ALLOCATION_INFORMATION)Buffer);
                 break;
             case FileEndOfFileInformation:
-                Status = UDFSetEndOfFileInfo(
-                    IrpContext, IrpSp, Fcb, Ccb, Vcb, FileObject, Irp,
-                    (PFILE_END_OF_FILE_INFORMATION)Buffer);
+                Status = UDFSetEndOfFileInfo(IrpContext,
+                                             IrpSp,
+                                             Fcb,
+                                             Ccb,
+                                             Vcb,
+                                             FileObject,
+                                             Irp,
+                                             (PFILE_END_OF_FILE_INFORMATION)Buffer);
                 // A paging file gets its blocks recorded now, never during paging.
                 if (NT_SUCCESS(Status) && Status != STATUS_PENDING &&
                     FlagOn(Fcb->FcbState, UDF_FCB_PAGING_FILE))
@@ -513,11 +551,10 @@ UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
     Return some time-stamps and file attributes to the caller.
  */
 NTSTATUS
-UDFGetBasicInformation(
-    IN PFILE_OBJECT FileObject,
-    IN PFCB Fcb,
-    IN PFILE_BASIC_INFORMATION PtrBuffer,
-    IN OUT LONG *PtrReturnedLength)
+UDFGetBasicInformation(IN PFILE_OBJECT FileObject,
+                       IN PFCB Fcb,
+                       IN PFILE_BASIC_INFORMATION PtrBuffer,
+                       IN OUT LONG *PtrReturnedLength)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     PUDF_FILE_INFO FileInfo;
@@ -606,10 +643,9 @@ UDFGetBasicInformation(
     Return file sizes to the caller.
  */
 NTSTATUS
-UDFGetStandardInformation(
-    IN PFCB Fcb,
-    IN PFILE_STANDARD_INFORMATION PtrBuffer,
-    IN OUT LONG *PtrReturnedLength)
+UDFGetStandardInformation(IN PFCB Fcb,
+                          IN PFILE_STANDARD_INFORMATION PtrBuffer,
+                          IN OUT LONG *PtrReturnedLength)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     PUDF_FILE_INFO FileInfo;
@@ -679,10 +715,9 @@ UDFGetStandardInformation(
     Return some time-stamps and file attributes to the caller.
  */
 NTSTATUS
-UDFGetNetworkInformation(
-    IN PFCB Fcb,
-    IN PFILE_NETWORK_OPEN_INFORMATION PtrBuffer,
-    IN OUT PLONG PtrReturnedLength)
+UDFGetNetworkInformation(IN PFCB Fcb,
+                         IN PFILE_NETWORK_OPEN_INFORMATION PtrBuffer,
+                         IN OUT PLONG PtrReturnedLength)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     PUDF_FILE_INFO FileInfo;
@@ -736,8 +771,9 @@ UDFGetNetworkInformation(
         // Similarly, fill in attributes indicating a hidden file, system
         // file, compressed file, temporary file, etc. if the FSD supports
         // such file attribute values.
-        PtrBuffer->FileAttributes |= UDFAttributesToNT(
-            UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo), FileInfo->Index), NULL);
+        PtrBuffer->FileAttributes |=
+            UDFAttributesToNT(UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo), FileInfo->Index),
+                              NULL);
         if (!PtrBuffer->FileAttributes)
         {
             PtrBuffer->FileAttributes = FILE_ATTRIBUTE_NORMAL;
@@ -762,11 +798,10 @@ UDFGetNetworkInformation(
     Return some time-stamps and file attributes to the caller.
  */
 NTSTATUS
-UDFGetInternalInformation(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PFCB Fcb,
-    _Out_ PFILE_INTERNAL_INFORMATION Buffer,
-    _Inout_ PLONG Length)
+UDFGetInternalInformation(_In_ PIRP_CONTEXT IrpContext,
+                          _In_ PFCB Fcb,
+                          _Out_ PFILE_INTERNAL_INFORMATION Buffer,
+                          _Inout_ PLONG Length)
 {
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -795,11 +830,10 @@ UDFGetInternalInformation(
     Return zero-filled EAs to the caller.
  */
 NTSTATUS
-UDFGetEaInformation(
-    PIRP_CONTEXT IrpContext,
-    IN PFCB Fcb,
-    IN PFILE_EA_INFORMATION PtrBuffer,
-    IN OUT PLONG PtrReturnedLength)
+UDFGetEaInformation(PIRP_CONTEXT IrpContext,
+                    IN PFCB Fcb,
+                    IN PFILE_EA_INFORMATION PtrBuffer,
+                    IN OUT PLONG PtrReturnedLength)
 {
     NTSTATUS RC = STATUS_SUCCESS;
 
@@ -835,10 +869,9 @@ UDFGetEaInformation(
     Return file's long name to the caller.
  */
 NTSTATUS
-UDFGetFullNameInformation(
-    IN PFILE_OBJECT FileObject,
-    IN PFILE_NAME_INFORMATION PtrBuffer,
-    IN OUT PLONG PtrReturnedLength)
+UDFGetFullNameInformation(IN PFILE_OBJECT FileObject,
+                          IN PFILE_NAME_INFORMATION PtrBuffer,
+                          IN OUT PLONG PtrReturnedLength)
 {
     ULONG BytesToCopy;
 
@@ -852,9 +885,8 @@ UDFGetFullNameInformation(
     PtrBuffer->FileNameLength = FileObject->FileName.Length;
 
     /* Calculate amount of bytes to copy not to overflow the buffer */
-    BytesToCopy =
-        min(FileObject->FileName.Length,
-            *PtrReturnedLength - FIELD_OFFSET(FILE_NAME_INFORMATION, FileName[0]));
+    BytesToCopy = min(FileObject->FileName.Length,
+                      *PtrReturnedLength - FIELD_OFFSET(FILE_NAME_INFORMATION, FileName[0]));
 
     /* Fill in the bytes */
     RtlCopyMemory(PtrBuffer->FileName, FileObject->FileName.Buffer, BytesToCopy);
@@ -879,10 +911,9 @@ UDFGetFullNameInformation(
     Return file short(8.3) name to the caller.
  */
 NTSTATUS
-UDFGetAltNameInformation(
-    IN PFCB Fcb,
-    IN PFILE_NAME_INFORMATION PtrBuffer,
-    IN OUT PLONG PtrReturnedLength)
+UDFGetAltNameInformation(IN PFCB Fcb,
+                         IN PFILE_NAME_INFORMATION PtrBuffer,
+                         IN OUT PLONG PtrReturnedLength)
 {
     PDIR_INDEX_ITEM DirNdx;
     ULONG BytesToCopy;
@@ -920,10 +951,9 @@ UDFGetAltNameInformation(
     Get file position information
  */
 NTSTATUS
-UDFGetPositionInformation(
-    IN PFILE_OBJECT FileObject,
-    IN PFILE_POSITION_INFORMATION PtrBuffer,
-    IN OUT PLONG PtrReturnedLength)
+UDFGetPositionInformation(IN PFILE_OBJECT FileObject,
+                          IN PFILE_POSITION_INFORMATION PtrBuffer,
+                          IN OUT PLONG PtrReturnedLength)
 {
     if (*PtrReturnedLength < (LONG)sizeof(FILE_POSITION_INFORMATION))
     {
@@ -940,11 +970,10 @@ UDFGetPositionInformation(
     Get file file stream(s) information
  */
 NTSTATUS
-UDFGetFileStreamInformation(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB Fcb,
-    IN PFILE_STREAM_INFORMATION PtrBuffer,
-    IN OUT PULONG PtrReturnedLength)
+UDFGetFileStreamInformation(IN PIRP_CONTEXT IrpContext,
+                            IN PFCB Fcb,
+                            IN PFILE_STREAM_INFORMATION PtrBuffer,
+                            IN OUT PULONG PtrReturnedLength)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     PUDF_FILE_INFO FileInfo;
@@ -986,7 +1015,8 @@ UDFGetFileStreamInformation(
         ASSERT(DirNdx);
 
         NTFileInfo = (PFILE_BOTH_DIR_INFORMATION)MyAllocatePool__(
-            NonPagedPool, sizeof(FILE_BOTH_DIR_INFORMATION) + UDF_NAME_LEN * sizeof(WCHAR));
+            NonPagedPool,
+            sizeof(FILE_BOTH_DIR_INFORMATION) + UDF_NAME_LEN * sizeof(WCHAR));
         if (!NTFileInfo)
             try_return(RC = STATUS_INSUFFICIENT_RESOURCES);
 
@@ -1073,11 +1103,12 @@ UDFGetFileStreamInformation(
             CurrentInfo->StreamAllocationSize = NTFileInfo->AllocationSize;
 
             RtlCopyMemory(&CurrentInfo->StreamName[0], StreamPrefix.Buffer, StreamPrefix.Length);
-            RtlCopyMemory(
-                &CurrentInfo->StreamName[1], SDirIndex->FName.Buffer, SDirIndex->FName.Length);
-            RtlCopyMemory(
-                &CurrentInfo->StreamName[1 + SDirIndex->FName.Length / sizeof(WCHAR)],
-                StreamSuffix.Buffer, StreamSuffix.Length);
+            RtlCopyMemory(&CurrentInfo->StreamName[1],
+                          SDirIndex->FName.Buffer,
+                          SDirIndex->FName.Length);
+            RtlCopyMemory(&CurrentInfo->StreamName[1 + SDirIndex->FName.Length / sizeof(WCHAR)],
+                          StreamSuffix.Buffer,
+                          StreamSuffix.Length);
 
             // Link the previous entry to this one using the aligned distance.
             Previous->NextEntryOffset = (ULONG)((ULONG_PTR)CurrentInfo - (ULONG_PTR)Previous);
@@ -1117,12 +1148,11 @@ UDFGetFileStreamInformation(
     Set some time-stamps and file attributes supplied by the caller.
  */
 NTSTATUS
-UDFSetBasicInformation(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB Fcb,
-    IN PCCB Ccb,
-    IN PFILE_OBJECT FileObject,
-    IN PFILE_BASIC_INFORMATION PtrBuffer)
+UDFSetBasicInformation(IN PIRP_CONTEXT IrpContext,
+                       IN PFCB Fcb,
+                       IN PCCB Ccb,
+                       IN PFILE_OBJECT FileObject,
+                       IN PFILE_BASIC_INFORMATION PtrBuffer)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     ULONG NotifyFilter = 0;
@@ -1172,12 +1202,12 @@ UDFSetBasicInformation(
         {
             UDFUpdateAttrTime(Fcb->Vcb, Fcb->FileInfo);
         }
-        else if (
-            UDFIsADirectory(Fcb->FileInfo) &&
-            !(Fcb->Vcb->CompatFlags & UDF_VCB_IC_UPDATE_UCHG_DIR_ACCESS_TIME) &&
-            ((Fcb->FileInfo->Dloc->DataLoc.Modified || Fcb->FileInfo->Dloc->AllocLoc.Modified ||
-              (Fcb->FileInfo->Dloc->FE_Flags & UDF_FE_FLAG_FE_MODIFIED) ||
-              Fcb->FileInfo->Dloc->FELoc.Modified)))
+        else if (UDFIsADirectory(Fcb->FileInfo) &&
+                 !(Fcb->Vcb->CompatFlags & UDF_VCB_IC_UPDATE_UCHG_DIR_ACCESS_TIME) &&
+                 ((Fcb->FileInfo->Dloc->DataLoc.Modified ||
+                   Fcb->FileInfo->Dloc->AllocLoc.Modified ||
+                   (Fcb->FileInfo->Dloc->FE_Flags & UDF_FE_FLAG_FE_MODIFIED) ||
+                   Fcb->FileInfo->Dloc->FELoc.Modified)))
         {
             // ignore Access Time Modification for unchanged Dir
             if (!PtrBuffer->CreationTime.QuadPart && PtrBuffer->LastAccessTime.QuadPart &&
@@ -1185,10 +1215,11 @@ UDFSetBasicInformation(
                 try_return(RC);
         }
 
-        UDFSetFileXTime(
-            Fcb->FileInfo, &(PtrBuffer->CreationTime.QuadPart),
-            &(PtrBuffer->LastAccessTime.QuadPart), &(PtrBuffer->ChangeTime.QuadPart),
-            &(PtrBuffer->LastWriteTime.QuadPart));
+        UDFSetFileXTime(Fcb->FileInfo,
+                        &(PtrBuffer->CreationTime.QuadPart),
+                        &(PtrBuffer->LastAccessTime.QuadPart),
+                        &(PtrBuffer->ChangeTime.QuadPart),
+                        &(PtrBuffer->LastWriteTime.QuadPart));
 
         if (PtrBuffer->CreationTime.QuadPart)
         {
@@ -1273,9 +1304,13 @@ UDFSetBasicInformation(
         if (NotifyFilter)
         {
 
-            UDFNotifyReportChange(
-                IrpContext, Fcb->Vcb, Fcb, NotifyFilter, FILE_ACTION_MODIFIED, Ccb->Lcb,
-                FileObject);
+            UDFNotifyReportChange(IrpContext,
+                                  Fcb->Vcb,
+                                  Fcb,
+                                  NotifyFilter,
+                                  FILE_ACTION_MODIFIED,
+                                  Ccb->Lcb,
+                                  FileObject);
 
             UDFSetFileSizeInDirNdx(Fcb->Vcb, Fcb->FileInfo, NULL);
             Fcb->FileInfo->Dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
@@ -1363,8 +1398,8 @@ UDFMarkStreamsForDeletion(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PFCB Fcb, 
                     {
 
                         MmPrint(("    MmFlushImageSection() for Stream\n"));
-                        if (!MmFlushImageSection(
-                                &(ScanFileInfo->Fcb->FcbNonpaged->SegmentObject), MmFlushForDelete))
+                        if (!MmFlushImageSection(&(ScanFileInfo->Fcb->FcbNonpaged->SegmentObject),
+                                                 MmFlushForDelete))
                         {
 
                             try_return(RC = STATUS_CANNOT_DELETE);
@@ -1415,8 +1450,8 @@ UDFMarkStreamsForDeletion(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PFCB Fcb, 
                             ASSERT(!(FileInfo->Fcb->FcbState & UDF_FCB_ROOT_DIRECTORY));
                             if (FileInfo->ParentFile && FileInfo->ParentFile->Fcb)
                             {
-                                ASSERT(!(
-                                    FileInfo->ParentFile->Fcb->FcbState & UDF_FCB_ROOT_DIRECTORY));
+                                ASSERT(!(FileInfo->ParentFile->Fcb->FcbState &
+                                         UDF_FCB_ROOT_DIRECTORY));
                             }
                         }
 #endif // UDF_DBG
@@ -1565,12 +1600,11 @@ UDFMarkStreamsForDeletion(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PFCB Fcb, 
     (Un)Mark file for deletion.
  */
 NTSTATUS
-UDFSetDispositionInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFILE_OBJECT FileObject,
-    IN PFCB Fcb,
-    IN PCCB Ccb,
-    IN PFILE_DISPOSITION_INFORMATION Buffer)
+UDFSetDispositionInfo(IN PIRP_CONTEXT IrpContext,
+                      IN PFILE_OBJECT FileObject,
+                      IN PFCB Fcb,
+                      IN PCCB Ccb,
+                      IN PFILE_DISPOSITION_INFORMATION Buffer)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     PVCB Vcb = IrpContext->Vcb;
@@ -1654,9 +1688,8 @@ UDFSetDispositionInfo(
             // in this case.
             MmPrint(("    MmFlushImageSection()\n"));
 
-            if (!MmFlushImageSection(
-                    &Fcb->FcbNonpaged->SegmentObject,
-                    (lc > 1) ? MmFlushForWrite : MmFlushForDelete))
+            if (!MmFlushImageSection(&Fcb->FcbNonpaged->SegmentObject,
+                                     (lc > 1) ? MmFlushForWrite : MmFlushForDelete))
             {
 
                 try_return(RC = STATUS_CANNOT_DELETE);
@@ -1684,9 +1717,16 @@ UDFSetDispositionInfo(
 
         if ((Fcb->FcbState & UDF_FCB_DIRECTORY) && Ccb)
         {
-            FsRtlNotifyFullChangeDirectory(
-                Vcb->NotifySync, &(Vcb->NextNotifyIRP), (PVOID)Ccb, NULL, FALSE, FALSE, 0, NULL,
-                NULL, NULL);
+            FsRtlNotifyFullChangeDirectory(Vcb->NotifySync,
+                                           &(Vcb->NextNotifyIRP),
+                                           (PVOID)Ccb,
+                                           NULL,
+                                           FALSE,
+                                           FALSE,
+                                           0,
+                                           NULL,
+                                           NULL,
+                                           NULL);
         }
 
     try_exit:
@@ -1704,14 +1744,13 @@ UDFSetDispositionInfo(
       Change file allocation length.
  */
 NTSTATUS
-UDFSetAllocationInfo(
-    IN PFCB Fcb,
-    IN PCCB Ccb,
-    IN PVCB Vcb,
-    IN PFILE_OBJECT FileObject,
-    IN PIRP_CONTEXT IrpContext,
-    IN PIRP Irp,
-    IN PFILE_ALLOCATION_INFORMATION Buffer)
+UDFSetAllocationInfo(IN PFCB Fcb,
+                     IN PCCB Ccb,
+                     IN PVCB Vcb,
+                     IN PFILE_OBJECT FileObject,
+                     IN PIRP_CONTEXT IrpContext,
+                     IN PIRP Irp,
+                     IN PFILE_ALLOCATION_INFORMATION Buffer)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     BOOLEAN TruncatedFile = FALSE;
@@ -1748,9 +1787,11 @@ UDFSetAllocationInfo(
             ASSERT(!FlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE));
             //  Now initialize the cache map.
             MmPrint(("    CcInitializeCacheMap()\n"));
-            CcInitializeCacheMap(
-                FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize, FALSE,
-                &(UdfData.CacheMgrCallBacks), Fcb);
+            CcInitializeCacheMap(FileObject,
+                                 (PCC_FILE_SIZES)&Fcb->Header.AllocationSize,
+                                 FALSE,
+                                 &(UdfData.CacheMgrCallBacks),
+                                 Fcb);
 
             CacheMapInitialized = TRUE;
         }
@@ -1815,8 +1856,10 @@ UDFSetAllocationInfo(
                      * file, including by the ordered-truncate layout guard.
                      * Keep the live FCB and Cache Manager sizes unchanged
                      * until the file-system resize has actually succeeded. */
-                    RC = UDFResizeFile__(
-                        IrpContext, Vcb, Fcb->FileInfo, Buffer->AllocationSize.QuadPart);
+                    RC = UDFResizeFile__(IrpContext,
+                                         Vcb,
+                                         Fcb->FileInfo,
+                                         Buffer->AllocationSize.QuadPart);
                     if (!NT_SUCCESS(RC))
                         try_return(RC);
                     Fcb->Header.FileSize = Buffer->AllocationSize;
@@ -1856,15 +1899,23 @@ UDFSetAllocationInfo(
             // Inform any pending IRPs (notify change directory).
             if (UDFIsAStream(Fcb->FileInfo))
             {
-                UDFNotifyReportChange(
-                    IrpContext, Vcb, Fcb, FILE_NOTIFY_CHANGE_STREAM_SIZE,
-                    FILE_ACTION_MODIFIED_STREAM, Ccb->Lcb, FileObject);
+                UDFNotifyReportChange(IrpContext,
+                                      Vcb,
+                                      Fcb,
+                                      FILE_NOTIFY_CHANGE_STREAM_SIZE,
+                                      FILE_ACTION_MODIFIED_STREAM,
+                                      Ccb->Lcb,
+                                      FileObject);
             }
             else
             {
-                UDFNotifyReportChange(
-                    IrpContext, Vcb, Fcb, FILE_NOTIFY_CHANGE_SIZE, FILE_ACTION_MODIFIED, Ccb->Lcb,
-                    FileObject);
+                UDFNotifyReportChange(IrpContext,
+                                      Vcb,
+                                      Fcb,
+                                      FILE_NOTIFY_CHANGE_SIZE,
+                                      FILE_ACTION_MODIFIED,
+                                      Ccb->Lcb,
+                                      FileObject);
             }
         }
 
@@ -1891,15 +1942,14 @@ UDFSetAllocationInfo(
     Set end of file (resize).
  */
 NTSTATUS
-UDFSetEndOfFileInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PIO_STACK_LOCATION IrpSp,
-    IN PFCB Fcb,
-    IN PCCB Ccb,
-    IN PVCB Vcb,
-    IN PFILE_OBJECT FileObject,
-    IN PIRP Irp,
-    IN PFILE_END_OF_FILE_INFORMATION PtrBuffer)
+UDFSetEndOfFileInfo(IN PIRP_CONTEXT IrpContext,
+                    IN PIO_STACK_LOCATION IrpSp,
+                    IN PFCB Fcb,
+                    IN PCCB Ccb,
+                    IN PVCB Vcb,
+                    IN PFILE_OBJECT FileObject,
+                    IN PIRP Irp,
+                    IN PFILE_END_OF_FILE_INFORMATION PtrBuffer)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     NTSTATUS CloseStatus = STATUS_SUCCESS;
@@ -1955,9 +2005,11 @@ UDFSetEndOfFileInfo(
             ASSERT(!FlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE));
             //  Now initialize the cache map.
             MmPrint(("    CcInitializeCacheMap()\n"));
-            CcInitializeCacheMap(
-                FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize, FALSE,
-                &UdfData.CacheMgrCallBacks, Fcb);
+            CcInitializeCacheMap(FileObject,
+                                 (PCC_FILE_SIZES)&Fcb->Header.AllocationSize,
+                                 FALSE,
+                                 &UdfData.CacheMgrCallBacks,
+                                 Fcb);
 
             CacheMapInitialized = TRUE;
         }
@@ -2094,8 +2146,9 @@ UDFSetEndOfFileInfo(
                 Ccb->Flags &= ~UDF_CCB_ATTRIBUTES_SET;
                 Attr = UDFAttributesToNT(DirNdx, Fcb->FileInfo->Dloc->FileEntry);
                 if (!(Attr & FILE_ATTRIBUTE_ARCHIVE))
-                    UDFAttributesToUDF(
-                        DirNdx, Fcb->FileInfo->Dloc->FileEntry, Attr | FILE_ATTRIBUTE_ARCHIVE);
+                    UDFAttributesToUDF(DirNdx,
+                                       Fcb->FileInfo->Dloc->FileEntry,
+                                       Attr | FILE_ATTRIBUTE_ARCHIVE);
             }
 
             // NOTE: The invocation to CcSetFileSizes() will quite possibly
@@ -2122,15 +2175,23 @@ UDFSetEndOfFileInfo(
             // Inform any pending IRPs (notify change directory).
             if (UDFIsAStream(Fcb->FileInfo))
             {
-                UDFNotifyReportChange(
-                    IrpContext, Vcb, Fcb, FILE_NOTIFY_CHANGE_STREAM_SIZE,
-                    FILE_ACTION_MODIFIED_STREAM, Ccb->Lcb, FileObject);
+                UDFNotifyReportChange(IrpContext,
+                                      Vcb,
+                                      Fcb,
+                                      FILE_NOTIFY_CHANGE_STREAM_SIZE,
+                                      FILE_ACTION_MODIFIED_STREAM,
+                                      Ccb->Lcb,
+                                      FileObject);
             }
             else
             {
-                UDFNotifyReportChange(
-                    IrpContext, Vcb, Fcb, FILE_NOTIFY_CHANGE_SIZE, FILE_ACTION_MODIFIED, Ccb->Lcb,
-                    FileObject);
+                UDFNotifyReportChange(IrpContext,
+                                      Vcb,
+                                      Fcb,
+                                      FILE_NOTIFY_CHANGE_SIZE,
+                                      FILE_ACTION_MODIFIED,
+                                      Ccb->Lcb,
+                                      FileObject);
             }
         }
 
@@ -2158,17 +2219,16 @@ UDFSetEndOfFileInfo(
 } // end UDFSetEndOfFileInfo()
 
 NTSTATUS
-UDFPrepareForRenameMoveLink(
-    IN PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PBOOLEAN SingleDir,
-    PBOOLEAN AcquiredDir1,
-    PBOOLEAN AcquiredFcb1,
-    IN PCCB Ccb1,
-    PUDF_FILE_INFO File1,
-    PUDF_FILE_INFO Dir1,
-    PUDF_FILE_INFO Dir2,
-    BOOLEAN HardLink)
+UDFPrepareForRenameMoveLink(IN PIRP_CONTEXT IrpContext,
+                            PVCB Vcb,
+                            PBOOLEAN SingleDir,
+                            PBOOLEAN AcquiredDir1,
+                            PBOOLEAN AcquiredFcb1,
+                            IN PCCB Ccb1,
+                            PUDF_FILE_INFO File1,
+                            PUDF_FILE_INFO Dir1,
+                            PUDF_FILE_INFO Dir2,
+                            BOOLEAN HardLink)
 {
     // convert acquisition to Exclusive
     // this will prevent us from the following situation:
@@ -2281,12 +2341,11 @@ UDFRenameHasOnlyMetadataPeers(IN PFCB Fcb, IN PCCB Ccb, IN PFILE_OBJECT FileObje
     Rename or move file
  */
 NTSTATUS
-UDFSetRenameInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PFCB Fcb,
-    IN PCCB Ccb,
-    IN PFILE_OBJECT FileObject, // Source File
-    IN PFILE_RENAME_INFORMATION PtrBuffer)
+UDFSetRenameInfo(IN PIRP_CONTEXT IrpContext,
+                 IN PFCB Fcb,
+                 IN PCCB Ccb,
+                 IN PFILE_OBJECT FileObject, // Source File
+                 IN PFILE_RENAME_INFORMATION PtrBuffer)
 {
     PIRP Irp = IrpContext->Irp;
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
@@ -2556,8 +2615,12 @@ UDFSetRenameInfo(
 
                     // Look up target name in directory index
                     DIR_ENUM_CONTEXT TargetDirContext;
-                    NTSTATUS FindStatus = UDFFindDirEntry(
-                        Vcb, TargetDirInfo, &NewName, IgnoreCase, TRUE, &TargetDirContext);
+                    NTSTATUS FindStatus = UDFFindDirEntry(Vcb,
+                                                          TargetDirInfo,
+                                                          &NewName,
+                                                          IgnoreCase,
+                                                          TRUE,
+                                                          &TargetDirContext);
 
                     if (NT_SUCCESS(FindStatus) && TargetDirContext.DirNdx)
                     {
@@ -2586,7 +2649,8 @@ UDFSetRenameInfo(
 
                                 PLIST_ENTRY Link;
                                 for (Link = TargetParentFcb->ChildLcbQueue.Flink;
-                                     Link != &TargetParentFcb->ChildLcbQueue; Link = Link->Flink)
+                                     Link != &TargetParentFcb->ChildLcbQueue;
+                                     Link = Link->Flink)
                                 {
                                     PLCB TestLcb =
                                         CONTAINING_RECORD(Link, struct LCB, ParentFcbLinks);
@@ -2660,9 +2724,14 @@ UDFSetRenameInfo(
                 }
             }
 
-            RC = UDFRenameMoveFile__(
-                IrpContext, Vcb, IgnoreCase, &ReplaceIfExists, &NewName, DirInfo, TargetDirInfo,
-                FileInfo);
+            RC = UDFRenameMoveFile__(IrpContext,
+                                     Vcb,
+                                     IgnoreCase,
+                                     &ReplaceIfExists,
+                                     &NewName,
+                                     DirInfo,
+                                     TargetDirInfo,
+                                     FileInfo);
         }
         if (!NT_SUCCESS(RC))
         {
@@ -2693,9 +2762,8 @@ UDFSetRenameInfo(
             }
         }
 
-        ASSERT(
-            UDFDirIndex(FileInfo->ParentFile->Dloc->DirIndex, FileInfo->Index)->FileInfo ==
-            FileInfo);
+        ASSERT(UDFDirIndex(FileInfo->ParentFile->Dloc->DirIndex, FileInfo->Index)->FileInfo ==
+               FileInfo);
 
         {
             ULONG Filter = UDFIsADirectory(FileInfo) ? FILE_NOTIFY_CHANGE_DIR_NAME
@@ -2705,21 +2773,32 @@ UDFSetRenameInfo(
             // Use FileObject->FileName — stable path independent of LCB chain
             if (SingleDir && !ReplaceIfExists)
             {
-                UDFNotifyReportChange(
-                    IrpContext, Vcb, Fcb, Filter, FILE_ACTION_RENAMED_OLD_NAME, Ccb->Lcb,
-                    FileObject);
+                UDFNotifyReportChange(IrpContext,
+                                      Vcb,
+                                      Fcb,
+                                      Filter,
+                                      FILE_ACTION_RENAMED_OLD_NAME,
+                                      Ccb->Lcb,
+                                      FileObject);
             }
             else
             {
-                UDFNotifyReportChange(
-                    IrpContext, Vcb, Fcb, Filter, FILE_ACTION_REMOVED, Ccb->Lcb, FileObject);
+                UDFNotifyReportChange(IrpContext,
+                                      Vcb,
+                                      Fcb,
+                                      Filter,
+                                      FILE_ACTION_REMOVED,
+                                      Ccb->Lcb,
+                                      FileObject);
             }
 
             // Step 2: Move LCB to new parent and update name
             if (Ccb->Lcb)
             {
-                RC = UDFRenameMovePrefix(
-                    IrpContext, Ccb->Lcb, &NewName, SingleDir ? NULL : TargetDirInfo->Fcb);
+                RC = UDFRenameMovePrefix(IrpContext,
+                                         Ccb->Lcb,
+                                         &NewName,
+                                         SingleDir ? NULL : TargetDirInfo->Fcb);
                 if (!NT_SUCCESS(RC))
                 {
                     try_return(RC);
@@ -2736,22 +2815,36 @@ UDFSetRenameInfo(
             // After UDFRenameMovePrefix, LCB has new name — pass it explicitly
             if (SingleDir && !ReplaceIfExists)
             {
-                UDFNotifyReportChange(
-                    IrpContext, Vcb, Fcb, Filter, FILE_ACTION_RENAMED_NEW_NAME, Ccb->Lcb, NULL);
+                UDFNotifyReportChange(IrpContext,
+                                      Vcb,
+                                      Fcb,
+                                      Filter,
+                                      FILE_ACTION_RENAMED_NEW_NAME,
+                                      Ccb->Lcb,
+                                      NULL);
             }
             else if (ReplaceIfExists)
             {
-                UDFNotifyReportChange(
-                    IrpContext, Vcb, Fcb,
-                    FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE |
-                        FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_LAST_ACCESS |
-                        FILE_NOTIFY_CHANGE_CREATION | FILE_NOTIFY_CHANGE_EA,
-                    FILE_ACTION_MODIFIED, Ccb->Lcb, NULL);
+                UDFNotifyReportChange(IrpContext,
+                                      Vcb,
+                                      Fcb,
+                                      FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE |
+                                          FILE_NOTIFY_CHANGE_LAST_WRITE |
+                                          FILE_NOTIFY_CHANGE_LAST_ACCESS |
+                                          FILE_NOTIFY_CHANGE_CREATION | FILE_NOTIFY_CHANGE_EA,
+                                      FILE_ACTION_MODIFIED,
+                                      Ccb->Lcb,
+                                      NULL);
             }
             else
             {
-                UDFNotifyReportChange(
-                    IrpContext, Vcb, Fcb, Filter, FILE_ACTION_ADDED, Ccb->Lcb, NULL);
+                UDFNotifyReportChange(IrpContext,
+                                      Vcb,
+                                      Fcb,
+                                      Filter,
+                                      FILE_ACTION_ADDED,
+                                      Ccb->Lcb,
+                                      NULL);
             }
         }
 
@@ -2854,7 +2947,8 @@ UDFFindFreeFileId(IN PVCB Vcb, IN FILE_ID FileId)
     if (!Vcb->FileIdCache)
     {
         if (!(Vcb->FileIdCache = (PUDFFileIDCacheItem)MyAllocatePool__(
-                  NonPagedPool, sizeof(UDFFileIDCacheItem) * FILE_ID_CACHE_GRANULARITY)))
+                  NonPagedPool,
+                  sizeof(UDFFileIDCacheItem) * FILE_ID_CACHE_GRANULARITY)))
             return (-1);
         RtlZeroMemory(Vcb->FileIdCache, FILE_ID_CACHE_GRANULARITY * sizeof(UDFFileIDCacheItem));
         Vcb->FileIdCount = FILE_ID_CACHE_GRANULARITY;
@@ -2864,16 +2958,16 @@ UDFFindFreeFileId(IN PVCB Vcb, IN FILE_ID FileId)
         if (!Vcb->FileIdCache[i].FullName.Buffer)
             return i;
     }
-    if (!MyReallocPool__(
-            (PCHAR)(Vcb->FileIdCache), Vcb->FileIdCount * sizeof(UDFFileIDCacheItem),
-            (PCHAR *)&(Vcb->FileIdCache),
-            (Vcb->FileIdCount + FILE_ID_CACHE_GRANULARITY) * sizeof(UDFFileIDCacheItem)))
+    if (!MyReallocPool__((PCHAR)(Vcb->FileIdCache),
+                         Vcb->FileIdCount * sizeof(UDFFileIDCacheItem),
+                         (PCHAR *)&(Vcb->FileIdCache),
+                         (Vcb->FileIdCount + FILE_ID_CACHE_GRANULARITY) *
+                             sizeof(UDFFileIDCacheItem)))
     {
         return (-1);
     }
-    RtlZeroMemory(
-        &(Vcb->FileIdCache[Vcb->FileIdCount]),
-        FILE_ID_CACHE_GRANULARITY * sizeof(UDFFileIDCacheItem));
+    RtlZeroMemory(&(Vcb->FileIdCache[Vcb->FileIdCount]),
+                  FILE_ID_CACHE_GRANULARITY * sizeof(UDFFileIDCacheItem));
     Vcb->FileIdCount += FILE_ID_CACHE_GRANULARITY;
     return (Vcb->FileIdCount - FILE_ID_CACHE_GRANULARITY);
 } // end UDFFindFreeFileId()
@@ -2937,11 +3031,10 @@ UDFReleaseFileIdCache(IN PVCB Vcb)
 } // end UDFReleaseFileIdCache()
 
 NTSTATUS
-UDFGetOpenParamsByFileId(
-    IN PVCB Vcb,
-    IN FILE_ID FileId,
-    OUT PUNICODE_STRING *FName,
-    OUT BOOLEAN *IgnoreCase)
+UDFGetOpenParamsByFileId(IN PVCB Vcb,
+                         IN FILE_ID FileId,
+                         OUT PUNICODE_STRING *FName,
+                         OUT BOOLEAN *IgnoreCase)
 {
     LONG i;
 
@@ -2957,13 +3050,12 @@ UDFGetOpenParamsByFileId(
     create hard link for the file
  */
 NTSTATUS
-UDFHardLink(
-    IN PIRP_CONTEXT IrpContext,
-    IN PIO_STACK_LOCATION IrpSp,
-    IN PFCB Fcb1,
-    IN PCCB Ccb1,
-    IN PFILE_OBJECT FileObject1, // Source File
-    IN PFILE_LINK_INFORMATION PtrBuffer)
+UDFHardLink(IN PIRP_CONTEXT IrpContext,
+            IN PIO_STACK_LOCATION IrpSp,
+            IN PFCB Fcb1,
+            IN PCCB Ccb1,
+            IN PFILE_OBJECT FileObject1, // Source File
+            IN PFILE_LINK_INFORMATION PtrBuffer)
 {
     // Target Directory
     PFILE_OBJECT DirObject2 = IrpSp->Parameters.SetFile.FileObject;
@@ -3043,9 +3135,16 @@ UDFHardLink(
         /*        if (UDFIsAStreamDir(Dir2))
             try_return (RC = STATUS_ACCESS_DENIED);*/
 
-        RC = UDFPrepareForRenameMoveLink(
-            IrpContext, Vcb, &SingleDir, &AcquiredDir1, &AcquiredFcb1, Ccb1, File1, Dir1, Dir2,
-            TRUE); // it is HLink operation
+        RC = UDFPrepareForRenameMoveLink(IrpContext,
+                                         Vcb,
+                                         &SingleDir,
+                                         &AcquiredDir1,
+                                         &AcquiredFcb1,
+                                         Ccb1,
+                                         File1,
+                                         Dir1,
+                                         Dir2,
+                                         TRUE); // it is HLink operation
         if (!NT_SUCCESS(RC))
             try_return(RC);
 
@@ -3103,10 +3202,13 @@ UDFHardLink(
             }
         }
         // report changes
-        UDFNotifyReportChange(
-            IrpContext, Vcb, File1->Fcb,
-            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_LAST_ACCESS, FILE_ACTION_MODIFIED,
-            Ccb1->Lcb, FileObject1);
+        UDFNotifyReportChange(IrpContext,
+                              Vcb,
+                              File1->Fcb,
+                              FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_LAST_ACCESS,
+                              FILE_ACTION_MODIFIED,
+                              Ccb1->Lcb,
+                              FileObject1);
 
         // Build full path for hardlink target
         if (Dir2->Fcb->FcbState & UDF_FCB_ROOT_DIRECTORY)
@@ -3159,11 +3261,16 @@ UDFHardLink(
                                        UDFIsADirectory(File1) ? FILE_NOTIFY_CHANGE_DIR_NAME :
                                                                 FILE_NOTIFY_CHANGE_FILE_NAME,
                                        FILE_ACTION_ADDED );*/
-            FsRtlNotifyFullReportChange(
-                Vcb->NotifySync, &(Vcb->NextNotifyIRP), (PSTRING)&LocalPath,
-                HardLinkTargetNameOffset, NULL, NULL,
-                UDFIsADirectory(File1) ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
-                FILE_ACTION_ADDED, NULL);
+            FsRtlNotifyFullReportChange(Vcb->NotifySync,
+                                        &(Vcb->NextNotifyIRP),
+                                        (PSTRING)&LocalPath,
+                                        HardLinkTargetNameOffset,
+                                        NULL,
+                                        NULL,
+                                        UDFIsADirectory(File1) ? FILE_NOTIFY_CHANGE_DIR_NAME
+                                                               : FILE_NOTIFY_CHANGE_FILE_NAME,
+                                        FILE_ACTION_ADDED,
+                                        NULL);
         }
         else
         {
@@ -3176,8 +3283,12 @@ UDFHardLink(
                                        FILE_NOTIFY_CHANGE_EA,
                                        FILE_ACTION_MODIFIED );*/
             FsRtlNotifyFullReportChange(
-                Vcb->NotifySync, &(Vcb->NextNotifyIRP), (PSTRING)&LocalPath,
-                HardLinkTargetNameOffset, NULL, NULL,
+                Vcb->NotifySync,
+                &(Vcb->NextNotifyIRP),
+                (PSTRING)&LocalPath,
+                HardLinkTargetNameOffset,
+                NULL,
+                NULL,
                 UDFIsADirectory(File1) ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
                 FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE |
                     FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_LAST_ACCESS |

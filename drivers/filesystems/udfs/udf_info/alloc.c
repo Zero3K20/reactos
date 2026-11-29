@@ -37,10 +37,9 @@ static const int8 bit_count_tab[] = {
     Finds the next run of set (1) bits starting at or after FromIndex.
  */
 static ULONG
-UDFBitmapFindNextRunSet(
-    IN PRTL_BITMAP BitMapHeader,
-    IN ULONG FromIndex,
-    OUT PULONG StartingRunIndex)
+UDFBitmapFindNextRunSet(IN PRTL_BITMAP BitMapHeader,
+                        IN ULONG FromIndex,
+                        OUT PULONG StartingRunIndex)
 {
     ULONG Size = BitMapHeader->SizeOfBitMap;
     PULONG Buf = BitMapHeader->Buffer;
@@ -342,14 +341,14 @@ uint32 __fastcall UDFPartLbaToPhys(IN PVCB Vcb, IN lb_addr *Addr)
     uint32 i, a;
     if (Addr->partitionReferenceNum >= Vcb->PartitionMaps)
     {
-        AdPrint(
-            ("UDFPartLbaToPhys: part %x, lbn %x (err)\n", Addr->partitionReferenceNum,
-             Addr->logicalBlockNum));
+        AdPrint(("UDFPartLbaToPhys: part %x, lbn %x (err)\n",
+                 Addr->partitionReferenceNum,
+                 Addr->logicalBlockNum));
         if (Vcb->PartitionMaps && (Vcb->CompatFlags & UDF_VCB_IC_INSTANT_COMPAT_ALLOC_DESCS))
         {
-            AdPrint(
-                ("UDFPartLbaToPhys: try to recover: part %x -> %x\n", Addr->partitionReferenceNum,
-                 Vcb->PartitionMaps - 1));
+            AdPrint(("UDFPartLbaToPhys: try to recover: part %x -> %x\n",
+                     Addr->partitionReferenceNum,
+                     Vcb->PartitionMaps - 1));
             Addr->partitionReferenceNum = (USHORT)(Vcb->PartitionMaps - 1);
         }
         else
@@ -360,10 +359,11 @@ uint32 __fastcall UDFPartLbaToPhys(IN PVCB Vcb, IN lb_addr *Addr)
     i = Addr->partitionReferenceNum;
     if (Addr->logicalBlockNum >= Vcb->Partitions[i].PartitionLen)
     {
-        AdPrint(
-            ("UDFPartLbaToPhys: partition %x, paritionRoot %x, LBN %x, partionLength %x\n", i,
-             Vcb->Partitions[i].PartitionRoot, Addr->logicalBlockNum,
-             Vcb->Partitions[i].PartitionLen));
+        AdPrint(("UDFPartLbaToPhys: partition %x, paritionRoot %x, LBN %x, partionLength %x\n",
+                 i,
+                 Vcb->Partitions[i].PartitionRoot,
+                 Addr->logicalBlockNum,
+                 Vcb->Partitions[i].PartitionLen));
         BrutePoint();
         return LBA_OUT_OF_EXTENT;
     }
@@ -380,9 +380,13 @@ uint32 __fastcall UDFMetadataLbaToPhys(IN PVCB Vcb, IN uint32 Lbn, OUT PSIZE_T A
     if (!Vcb->MetadataFileInfo || !Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping)
         return LBA_OUT_OF_EXTENT;
 
-    lba = UDFExtentOffsetToLba(
-        Vcb, Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping, ((int64)Lbn) << Vcb->SectorShift, NULL,
-        &avail, &flags, NULL);
+    lba = UDFExtentOffsetToLba(Vcb,
+                               Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping,
+                               ((int64)Lbn) << Vcb->SectorShift,
+                               NULL,
+                               &avail,
+                               &flags,
+                               NULL);
 
     if ((lba == LBA_OUT_OF_EXTENT) || (flags == EXTENT_NOT_RECORDED_NOT_ALLOCATED))
     {
@@ -435,16 +439,15 @@ typedef struct _UDF_METADATA_GROWTH_PROFILE
    bitmap lock across discovery and reservation so the selected run cannot
    be taken by another allocation. */
 static NTSTATUS
-UDFAllocAlignedMetadataRun(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN uint32 Blocks,
-    IN uint32 PhysStart,
-    IN uint32 PhysEnd,
-    IN uint32 Align,
-    OUT PEXTENT_INFO ExtInfo,
-    OUT uint32 *AllocStart,
-    IN OUT UDF_METADATA_GROWTH_PROFILE *Profile)
+UDFAllocAlignedMetadataRun(IN PIRP_CONTEXT IrpContext,
+                           IN PVCB Vcb,
+                           IN uint32 Blocks,
+                           IN uint32 PhysStart,
+                           IN uint32 PhysEnd,
+                           IN uint32 Align,
+                           OUT PEXTENT_INFO ExtInfo,
+                           OUT uint32 *AllocStart,
+                           IN OUT UDF_METADATA_GROWTH_PROFILE *Profile)
 {
     uint32 searchStart, runStart, runLength, candidate, remainder;
     NTSTATUS status = STATUS_DISK_FULL;
@@ -461,8 +464,12 @@ UDFAllocAlignedMetadataRun(
     while (searchStart <= PhysEnd - Blocks)
     {
         phaseStart = KeQueryPerformanceCounter(NULL);
-        runStart = (uint32)UDFFindMinSuitableExtent(
-            Vcb, Blocks, searchStart, PhysEnd, &runLength, EXTENT_FLAG_IGNORE_HINT);
+        runStart = (uint32)UDFFindMinSuitableExtent(Vcb,
+                                                    Blocks,
+                                                    searchStart,
+                                                    PhysEnd,
+                                                    &runLength,
+                                                    EXTENT_FLAG_IGNORE_HINT);
         Profile->ScanTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
         Profile->ScanCalls++;
         if (runLength < Blocks)
@@ -484,9 +491,13 @@ UDFAllocAlignedMetadataRun(
         if (remainder)
             candidate += Align - remainder;
         phaseStart = KeQueryPerformanceCounter(NULL);
-        status = UDFAllocFreeExtent(
-            IrpContext, Vcb, ((int64)Blocks) << Vcb->SectorShift, candidate, candidate + Blocks,
-            ExtInfo, EXTENT_FLAG_VERIFY);
+        status = UDFAllocFreeExtent(IrpContext,
+                                    Vcb,
+                                    ((int64)Blocks) << Vcb->SectorShift,
+                                    candidate,
+                                    candidate + Blocks,
+                                    ExtInfo,
+                                    EXTENT_FLAG_VERIFY);
         Profile->AllocateTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
         Profile->AllocateCalls++;
         if (NT_SUCCESS(status))
@@ -511,13 +522,12 @@ UDFAllocAlignedMetadataRun(
 /* One aligned run of Blocks in the metadata's physical partition, for the
  * second copy-on-write region. Map receives the allocation to free later. */
 NTSTATUS
-UDFAllocAlignedRun(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN uint32 Blocks,
-    IN uint32 Align,
-    OUT uint32 *Lba,
-    OUT PEXTENT_MAP *Map)
+UDFAllocAlignedRun(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN uint32 Blocks,
+                   IN uint32 Align,
+                   OUT uint32 *Lba,
+                   OUT PEXTENT_MAP *Map)
 {
     UDF_METADATA_GROWTH_PROFILE profile;
     EXTENT_INFO run;
@@ -525,9 +535,15 @@ UDFAllocAlignedRun(
 
     RtlZeroMemory(&profile, sizeof(profile));
     *Map = NULL;
-    status = UDFAllocAlignedMetadataRun(
-        IrpContext, Vcb, Blocks, UDFPartStart(Vcb, Vcb->MetadataPhysRef),
-        UDFPartEnd(Vcb, Vcb->MetadataPhysRef), Align, &run, Lba, &profile);
+    status = UDFAllocAlignedMetadataRun(IrpContext,
+                                        Vcb,
+                                        Blocks,
+                                        UDFPartStart(Vcb, Vcb->MetadataPhysRef),
+                                        UDFPartEnd(Vcb, Vcb->MetadataPhysRef),
+                                        Align,
+                                        &run,
+                                        Lba,
+                                        &profile);
     if (NT_SUCCESS(status) && !run.Mapping)
         status = STATUS_DISK_FULL;
     if (NT_SUCCESS(status))
@@ -613,10 +629,12 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     newBitmap = (PCHAR)DbgAllocatePool(NonPagedPool, newBitmapBytes);
     newPendingAlloc = (PCHAR)DbgAllocatePool(NonPagedPool, newBitmapBytes);
     zeroBuffer = (int8 *)DbgAllocatePool(NonPagedPool, Vcb->SectorSize * 8);
-    mainMap = (PEXTENT_MAP)MyAllocatePoolTag__(
-        NonPagedPool, mainMapBytes + sizeof(EXTENT_MAP), MEM_EXTMAP_TAG);
-    mirrorMap = (PEXTENT_MAP)MyAllocatePoolTag__(
-        NonPagedPool, mirrorMapBytes + sizeof(EXTENT_MAP), MEM_EXTMAP_TAG);
+    mainMap = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool,
+                                               mainMapBytes + sizeof(EXTENT_MAP),
+                                               MEM_EXTMAP_TAG);
+    mirrorMap = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool,
+                                                 mirrorMapBytes + sizeof(EXTENT_MAP),
+                                                 MEM_EXTMAP_TAG);
     if (!newBitmap || !newPendingAlloc || !zeroBuffer || !mainMap || !mirrorMap)
     {
         status = STATUS_INSUFFICIENT_RESOURCES;
@@ -639,8 +657,15 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     physEnd = UDFPartEnd(Vcb, Vcb->MetadataPhysRef);
     for (;;)
     {
-        status = UDFAllocAlignedMetadataRun(
-            IrpContext, Vcb, grow, physStart, physEnd, align, &physical, &candidate, &profile);
+        status = UDFAllocAlignedMetadataRun(IrpContext,
+                                            Vcb,
+                                            grow,
+                                            physStart,
+                                            physEnd,
+                                            align,
+                                            &physical,
+                                            &candidate,
+                                            &profile);
         if (!NT_SUCCESS(status))
         {
             if (physical.Mapping)
@@ -668,9 +693,15 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
         mirrorCandidate = candidate;
         if (duplicate)
         {
-            status = UDFAllocAlignedMetadataRun(
-                IrpContext, Vcb, grow, physStart, physEnd, align, &physicalMirror, &mirrorCandidate,
-                &profile);
+            status = UDFAllocAlignedMetadataRun(IrpContext,
+                                                Vcb,
+                                                grow,
+                                                physStart,
+                                                physEnd,
+                                                align,
+                                                &physicalMirror,
+                                                &mirrorCandidate,
+                                                &profile);
             if (!NT_SUCCESS(status))
             {
                 if (status == STATUS_DISK_FULL)
@@ -722,8 +753,14 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     for (i = 0; i < grow; i += 8)
     {
         uint32 chunk = min((uint32)8, grow - i);
-        status = UDFWriteSectors(
-            IrpContext, Vcb, TRUE, candidate + i, chunk, FALSE, zeroBuffer, &written);
+        status = UDFWriteSectors(IrpContext,
+                                 Vcb,
+                                 TRUE,
+                                 candidate + i,
+                                 chunk,
+                                 FALSE,
+                                 zeroBuffer,
+                                 &written);
         if (!NT_SUCCESS(status) || written != ((SIZE_T)chunk << Vcb->SectorShift))
         {
             if (NT_SUCCESS(status))
@@ -733,8 +770,14 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
         }
         if (duplicate)
         {
-            status = UDFWriteSectors(
-                IrpContext, Vcb, TRUE, mirrorCandidate + i, chunk, FALSE, zeroBuffer, &written);
+            status = UDFWriteSectors(IrpContext,
+                                     Vcb,
+                                     TRUE,
+                                     mirrorCandidate + i,
+                                     chunk,
+                                     FALSE,
+                                     zeroBuffer,
+                                     &written);
             if (!NT_SUCCESS(status) || written != ((SIZE_T)chunk << Vcb->SectorShift))
             {
                 if (NT_SUCCESS(status))
@@ -785,8 +828,10 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     status = UDFFlushFile__(IrpContext, Vcb, Vcb->MetadataMirrorFileInfo, 0);
     if (!NT_SUCCESS(status))
         goto failed_after_commit;
-    status = UDFResizeFile__(
-        IrpContext, Vcb, Vcb->MetadataBitmapFileInfo, sizeof(SPACE_BITMAP_DESC) + newBitmapBytes);
+    status = UDFResizeFile__(IrpContext,
+                             Vcb,
+                             Vcb->MetadataBitmapFileInfo,
+                             sizeof(SPACE_BITMAP_DESC) + newBitmapBytes);
     if (!NT_SUCCESS(status))
         goto failed_after_commit;
 
@@ -846,14 +891,25 @@ cleanup:
             profile.CommitTicks = end.QuadPart - phaseStart.QuadPart;
         /* One bounded line per metadata growth. Ticks and frequency avoid
          * discarding sub-millisecond scan and allocation times. */
-        UDFPrint(
-            ("UDF metadata growth req=%x preferred=%x grow=%x fallback=%x status=%x main=%x "
-             "mirror=%x scans=%x allocs=%x align_reject=%x "
-             "ticks(scan/alloc/zero/commit/total)=%I64x/%I64x/%I64x/%I64x/%I64x freq=%I64x\n",
-             RequestedBlocks, preferredGrow, grow, fallbacks, status, candidate, mirrorCandidate,
-             profile.ScanCalls, profile.AllocateCalls, profile.AlignmentRejects, profile.ScanTicks,
-             profile.AllocateTicks, profile.ZeroTicks, profile.CommitTicks,
-             end.QuadPart - growthStart.QuadPart, frequency.QuadPart));
+        UDFPrint(("UDF metadata growth req=%x preferred=%x grow=%x fallback=%x status=%x main=%x "
+                  "mirror=%x scans=%x allocs=%x align_reject=%x "
+                  "ticks(scan/alloc/zero/commit/total)=%I64x/%I64x/%I64x/%I64x/%I64x freq=%I64x\n",
+                  RequestedBlocks,
+                  preferredGrow,
+                  grow,
+                  fallbacks,
+                  status,
+                  candidate,
+                  mirrorCandidate,
+                  profile.ScanCalls,
+                  profile.AllocateCalls,
+                  profile.AlignmentRejects,
+                  profile.ScanTicks,
+                  profile.AllocateTicks,
+                  profile.ZeroTicks,
+                  profile.CommitTicks,
+                  end.QuadPart - growthStart.QuadPart,
+                  frequency.QuadPart));
     }
     if (newBitmap)
         DbgFreePool(newBitmap);
@@ -869,11 +925,10 @@ cleanup:
 }
 
 NTSTATUS
-UDFAllocMetadataExtent(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN int64 Length,
-    OUT PEXTENT_INFO ExtInfo)
+UDFAllocMetadataExtent(IN PIRP_CONTEXT IrpContext,
+                       IN PVCB Vcb,
+                       IN int64 Length,
+                       OUT PEXTENT_INFO ExtInfo)
 {
     uint32 blocks, bit, i, phys, pass, first, seenBlocks, limit;
     BOOLEAN growthAttempted = FALSE, widenAttempted = FALSE, limited;
@@ -1142,10 +1197,9 @@ uint32 __fastcall UDFGetLastPhysPartRef(PVCB Vcb)
     array Bitmap. Bitmap scan is limited with Lim.
  */
 SIZE_T
-UDFGetBitmapLen(
-    uint32 *Bitmap,
-    SIZE_T Offs,
-    SIZE_T Lim // NOT included
+UDFGetBitmapLen(uint32 *Bitmap,
+                SIZE_T Offs,
+                SIZE_T Lim // NOT included
 )
 {
     ASSERT(Offs <= Lim);
@@ -1201,13 +1255,12 @@ UDFGetBitmapLen(
 /*
  */
 SIZE_T
-UDFFindMinSuitableExtent(
-    IN PVCB Vcb,
-    IN uint32 LengthInBlocks,
-    IN uint32 SearchStartPSN,
-    IN uint32 ExclusiveSearchLimPSN,
-    OUT uint32 *MaxExtLen,
-    IN uint8 AllocFlags)
+UDFFindMinSuitableExtent(IN PVCB Vcb,
+                         IN uint32 LengthInBlocks,
+                         IN uint32 SearchStartPSN,
+                         IN uint32 ExclusiveSearchLimPSN,
+                         OUT uint32 *MaxExtLen,
+                         IN uint8 AllocFlags)
 {
     SIZE_T i, len;
     ULONG pass;
@@ -1393,7 +1446,10 @@ UDFFindMinSuitableExtent(
         UDFPrint(
             ("UDFFindMinSuitableExtent: Couldn't find free space lbnStart=%x lbnLim=%x Length=%x "
              "BitCount=%x\n",
-             (ULONG)lbnStart, (ULONG)lbnLim, LengthInBlocks, Vcb->FSBM_BitCount));
+             (ULONG)lbnStart,
+             (ULONG)lbnLim,
+             LengthInBlocks,
+             Vcb->FSBM_BitCount));
     }
 
     if (best_len)
@@ -1412,15 +1468,14 @@ UDFFindMinSuitableExtent(
     This routine checks space described by Mapping as Used/Freed (optionaly)
  */
 void
-UDFCheckSpaceAllocation_(
-    IN PVCB Vcb,
-    IN PEXTENT_MAP Map,
-    IN uint32 asXXX
+UDFCheckSpaceAllocation_(IN PVCB Vcb,
+                         IN PEXTENT_MAP Map,
+                         IN uint32 asXXX
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
-    ,
-    IN uint32 FE_lba,
-    IN uint32 BugCheckId,
-    IN uint32 Line
+                         ,
+                         IN uint32 FE_lba,
+                         IN uint32 BugCheckId,
+                         IN uint32 Line
 #endif //UDF_TRACK_ONDISK_ALLOCATION
 )
 {
@@ -1443,10 +1498,14 @@ UDFCheckSpaceAllocation_(
     {
 
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
-        AdPrint(
-            ("ChkAlloc:%x:%s:%x:@:%x:(%x):File:%x:Line:%d\n", FE_lba, asUsed ? "U" : "F",
-             (Map[i].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh, Map[i].extLocation,
-             (Map[i].extLength >> 30), BugCheckId, Line));
+        AdPrint(("ChkAlloc:%x:%s:%x:@:%x:(%x):File:%x:Line:%d\n",
+                 FE_lba,
+                 asUsed ? "U" : "F",
+                 (Map[i].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh,
+                 Map[i].extLocation,
+                 (Map[i].extLength >> 30),
+                 BugCheckId,
+                 Line));
 #endif //UDF_TRACK_ONDISK_ALLOCATION
         if (asUsed)
         {
@@ -1585,15 +1644,14 @@ UDFMarkBadSpaceAsUsed(IN PVCB Vcb, IN lba_t lba, IN ULONG len)
     This routine marks space described by Mapping as Used/Freed (optionaly)
  */
 void
-UDFMarkSpaceAsXXXNoProtect_(
-    IN PVCB Vcb,
-    IN PEXTENT_MAP Map,
-    IN uint32 asXXX
+UDFMarkSpaceAsXXXNoProtect_(IN PVCB Vcb,
+                            IN PEXTENT_MAP Map,
+                            IN uint32 asXXX
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
-    ,
-    IN uint32 FE_lba,
-    IN uint32 BugCheckId,
-    IN uint32 Line
+                            ,
+                            IN uint32 FE_lba,
+                            IN uint32 BugCheckId,
+                            IN uint32 Line
 #endif //UDF_TRACK_ONDISK_ALLOCATION
 )
 {
@@ -1634,11 +1692,13 @@ UDFMarkSpaceAsXXXNoProtect_(
         ASSERT(Map[i].extLocation);
 
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
-        AdPrint(
-            ("Alloc:%x:%s:%x:@:%x:File:%x:Line:%d\n", FE_lba,
-             asUsed ? ((asXXX & AS_BAD) ? "B" : "U") : "F",
-             (Map[i].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->BlockSizeBits, Map[i].extLocation,
-             BugCheckId, Line));
+        AdPrint(("Alloc:%x:%s:%x:@:%x:File:%x:Line:%d\n",
+                 FE_lba,
+                 asUsed ? ((asXXX & AS_BAD) ? "B" : "U") : "F",
+                 (Map[i].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->BlockSizeBits,
+                 Map[i].extLocation,
+                 BugCheckId,
+                 Line));
 #endif //UDF_TRACK_ONDISK_ALLOCATION
 
 #ifdef UDF_DBG
@@ -1878,15 +1938,14 @@ UDFMarkSpaceAsXXXNoProtect_(
     It protects data with sync Resource
  */
 void
-UDFMarkSpaceAsXXX_(
-    IN PVCB Vcb,
-    IN PEXTENT_MAP Map,
-    IN uint32 asXXX
+UDFMarkSpaceAsXXX_(IN PVCB Vcb,
+                   IN PEXTENT_MAP Map,
+                   IN uint32 asXXX
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
-    ,
-    IN uint32 FE_lba,
-    IN uint32 BugCheckId,
-    IN uint32 Line
+                   ,
+                   IN uint32 FE_lba,
+                   IN uint32 BugCheckId,
+                   IN uint32 Line
 #endif //UDF_TRACK_ONDISK_ALLOCATION
 )
 {
@@ -1915,18 +1974,17 @@ UDFMarkSpaceAsXXX_(
     It should be used when IN_ICB method is unavailable.
  */
 NTSTATUS
-UDFAllocFreeExtent_(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN int64 Length,
-    IN uint32 SearchStart,
-    IN uint32 SearchLim, // NOT included
-    OUT PEXTENT_INFO ExtInfo,
-    IN uint8 AllocFlags
+UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
+                    IN PVCB Vcb,
+                    IN int64 Length,
+                    IN uint32 SearchStart,
+                    IN uint32 SearchLim, // NOT included
+                    OUT PEXTENT_INFO ExtInfo,
+                    IN uint8 AllocFlags
 #ifdef UDF_TRACK_ALLOC_FREE_EXTENT
-    ,
-    IN uint32 src,
-    IN uint32 line
+                    ,
+                    IN uint32 src,
+                    IN uint32 line
 #endif //UDF_TRACK_ALLOC_FREE_EXTENT
 )
 {
@@ -1989,10 +2047,13 @@ UDFAllocFreeExtent_(
             if (feLocality)
                 Vcb->FeSectorHint = MAXULONG;
             if (!feLocality)
-                UDFPrint(
-                    ("UDF BM: DISK_FULL blen=%x SearchStart=%x SearchLim=%x BitmapFcb=%p "
-                     "BitCount=%x\n",
-                     blen, SearchStart, SearchLim, Vcb->BitmapFcb, Vcb->FSBM_BitCount));
+                UDFPrint(("UDF BM: DISK_FULL blen=%x SearchStart=%x SearchLim=%x BitmapFcb=%p "
+                          "BitCount=%x\n",
+                          blen,
+                          SearchStart,
+                          SearchLim,
+                          Vcb->BitmapFcb,
+                          Vcb->FSBM_BitCount));
             if (ExtInfo->Mapping)
             {
                 UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_DISCARDED); // free
@@ -2016,8 +2077,9 @@ UDFAllocFreeExtent_(
             {
                 AdPrint(("newly allocated extent contains BB\n"));
                 UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_DISCARDED); // free
-                UDFMarkBadSpaceAsUsed(
-                    Vcb, Ext.extLocation, Ext.extLength >> BSh); // bad -> bad+used
+                UDFMarkBadSpaceAsUsed(Vcb,
+                                      Ext.extLocation,
+                                      Ext.extLength >> BSh); // bad -> bad+used
                 // roll back
                 blen += Ext.extLength >> BSh;
                 continue;
@@ -2103,9 +2165,12 @@ uint32 __fastcall UDFGetPartFreeSpace(IN PVCB Vcb, IN uint32 partNum)
             // ULONG dataBytes = (Vcb->BitmapRtl.SizeOfBitMap + 7) / 8;
             if (bufWords * 4 > Vcb->BitmapPinnedLength)
             {
-                UDFPrint(
-                    ("UDF BM: FreeSpace OVERFLOW pos=%x bits=%x need=%x pinLen=%x pinOff=%x\n", pos,
-                     bits, bufWords * 4, Vcb->BitmapPinnedLength, Vcb->BitmapPinnedOffset));
+                UDFPrint(("UDF BM: FreeSpace OVERFLOW pos=%x bits=%x need=%x pinLen=%x pinOff=%x\n",
+                          pos,
+                          bits,
+                          bufWords * 4,
+                          Vcb->BitmapPinnedLength,
+                          Vcb->BitmapPinnedOffset));
                 break;
             }
             s += RtlNumberOfSetBits(&Vcb->BitmapRtl);

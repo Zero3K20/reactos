@@ -317,9 +317,8 @@ UDFIllegalFcbAccess(IN PVCB Vcb, IN ACCESS_MASK DesiredAccess)
     NT_ASSERT((SafeNodeType(F) == UDF_NODE_TYPE_INDEX) || (SafeNodeType(F) == UDF_NODE_TYPE_DATA))
 
 #define ASSERT_OPTIONAL_FCB(F)                                                                     \
-    NT_ASSERT(                                                                                     \
-        ((F) == NULL) || (SafeNodeType(F) == UDF_NODE_TYPE_INDEX) ||                               \
-        (SafeNodeType(F) == UDF_NODE_TYPE_DATA))
+    NT_ASSERT(((F) == NULL) || (SafeNodeType(F) == UDF_NODE_TYPE_INDEX) ||                         \
+              (SafeNodeType(F) == UDF_NODE_TYPE_DATA))
 
 #define ASSERT_FCB_NONPAGED(FN) ASSERT_STRUCT((FN), CDFS_NTC_FCB_NONPAGED)
 #define ASSERT_OPTIONAL_FCB_NONPAGED(FN) ASSERT_OPTIONAL_STRUCT((FN), CDFS_NTC_FCB_NONPAGED)
@@ -359,9 +358,8 @@ UDFIllegalFcbAccess(IN PVCB Vcb, IN ACCESS_MASK DesiredAccess)
 #define ASSERT_NOT_LOCKED_VCB(V) NT_ASSERT((V)->VcbLockThread != PsGetCurrentThread())
 
 #define ASSERT_LOCKED_FCB(F)                                                                       \
-    NT_ASSERT(                                                                                     \
-        !FlagOn((F)->FcbState, FCB_STATE_IN_FCB_TABLE) ||                                          \
-        ((F)->FcbLockThread == PsGetCurrentThread()))
+    NT_ASSERT(!FlagOn((F)->FcbState, FCB_STATE_IN_FCB_TABLE) ||                                    \
+              ((F)->FcbLockThread == PsGetCurrentThread()))
 #define ASSERT_NOT_LOCKED_FCB(F) NT_ASSERT((F)->FcbLockThread != PsGetCurrentThread())
 
 #else

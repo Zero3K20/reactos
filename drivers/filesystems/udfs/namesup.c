@@ -14,11 +14,10 @@
 #include "udffs.h"
 
 VOID
-UDFDissectName(
-    _In_ PIRP_CONTEXT IrpContext,
-    IN OUT PUNICODE_STRING RemainingName,
-    OUT PUNICODE_STRING FinalName,
-    OUT PBOOLEAN IsStream)
+UDFDissectName(_In_ PIRP_CONTEXT IrpContext,
+               IN OUT PUNICODE_STRING RemainingName,
+               OUT PUNICODE_STRING FinalName,
+               OUT PBOOLEAN IsStream)
 {
     ULONG NameLength;
     PWCHAR NextWchar;
@@ -159,16 +158,15 @@ Return Value:
 
 */
 BOOLEAN
-UDFIsNameInExpression(
-    IN PVCB Vcb,
-    IN PUNICODE_STRING FileName,
-    IN PUNICODE_STRING PtrSearchPattern,
-    OUT PBOOLEAN DosOpen,
-    IN BOOLEAN IgnoreCase,
-    IN BOOLEAN ContainsWC,
-    IN BOOLEAN CanBe8dot3,
-    IN BOOLEAN KeepIntact,             // passed to UDFGetDirNdxShortName
-    IN PDIR_INDEX_ITEM DirNdx OPTIONAL // supplies a stored 8.3 alias
+UDFIsNameInExpression(IN PVCB Vcb,
+                      IN PUNICODE_STRING FileName,
+                      IN PUNICODE_STRING PtrSearchPattern,
+                      OUT PBOOLEAN DosOpen,
+                      IN BOOLEAN IgnoreCase,
+                      IN BOOLEAN ContainsWC,
+                      IN BOOLEAN CanBe8dot3,
+                      IN BOOLEAN KeepIntact,             // passed to UDFGetDirNdxShortName
+                      IN PDIR_INDEX_ITEM DirNdx OPTIONAL // supplies a stored 8.3 alias
 )
 {
     BOOLEAN Match = TRUE;
@@ -473,11 +471,10 @@ UDFUpcaseString(OUT PUNICODE_STRING DestName, IN PUNICODE_STRING SourceName)
         STATUS_INSUFFICIENT_RESOURCES - Memory allocation failed
 */
 NTSTATUS
-UDFGenerateShortName(
-    IN PVCB Vcb,
-    IN PUNICODE_STRING FileName,
-    IN PDIR_INDEX_ITEM DirNdx OPTIONAL,
-    OUT PUNICODE_STRING ShortName)
+UDFGenerateShortName(IN PVCB Vcb,
+                     IN PUNICODE_STRING FileName,
+                     IN PDIR_INDEX_ITEM DirNdx OPTIONAL,
+                     OUT PUNICODE_STRING ShortName)
 {
     PWCHAR Buffer;
 
@@ -581,11 +578,10 @@ UDFSetDirNdxShortName(IN PDIR_INDEX_ITEM DirNdx, IN PUNICODE_STRING ShortName OP
 /* Returns the entry's 8.3 name in ShortName (12 WCHARs of storage). For a
  * name that needs no alias this is the upcased long name itself. */
 VOID
-UDFGetDirNdxShortName(
-    IN PVCB Vcb,
-    IN PDIR_INDEX_ITEM DirNdx,
-    IN BOOLEAN KeepIntact,
-    IN OUT PUNICODE_STRING ShortName)
+UDFGetDirNdxShortName(IN PVCB Vcb,
+                      IN PDIR_INDEX_ITEM DirNdx,
+                      IN BOOLEAN KeepIntact,
+                      IN OUT PUNICODE_STRING ShortName)
 {
     if ((DirNdx->FI_Flags & UDF_FI_FLAG_SHORT_NAME) && DirNdx->ShortNameLength &&
         DirNdx->ShortNameLength <= ShortName->MaximumLength)
@@ -649,11 +645,10 @@ UDFShortNameInUse(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PUNICODE_STRING Can
  * a name that collides with many others (~1, ~2, ... then checksum names)
  * costs one directory scan instead of one per candidate. */
 NTSTATUS
-UDFGenerateUniqueShortName(
-    IN PVCB Vcb,
-    IN PUDF_FILE_INFO DirInfo,
-    IN PUNICODE_STRING LongName,
-    IN OUT PUNICODE_STRING ShortName)
+UDFGenerateUniqueShortName(IN PVCB Vcb,
+                           IN PUDF_FILE_INFO DirInfo,
+                           IN PUNICODE_STRING LongName,
+                           IN OUT PUNICODE_STRING ShortName)
 {
     GENERATE_NAME_CONTEXT Context;
     WCHAR Names[UDF_SHORT_NAME_BATCH][12];

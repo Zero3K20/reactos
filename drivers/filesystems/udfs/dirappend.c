@@ -28,8 +28,13 @@ UDFDirectoryAppendAllocated(PVCB Vcb, PUDF_DATALOC_INFO Dloc, int64 Offset, SIZE
     uint32 flags, lba;
     while (Length)
     {
-        lba = UDFExtentOffsetToLba(
-            Vcb, Dloc->DataLoc.Mapping, Offset, NULL, &available, &flags, NULL);
+        lba = UDFExtentOffsetToLba(Vcb,
+                                   Dloc->DataLoc.Mapping,
+                                   Offset,
+                                   NULL,
+                                   &available,
+                                   &flags,
+                                   NULL);
         if (lba == LBA_OUT_OF_EXTENT || !available ||
             (flags != EXTENT_RECORDED_ALLOCATED && flags != EXTENT_NOT_RECORDED_ALLOCATED))
             return FALSE;
@@ -189,9 +194,14 @@ UDFFlushDirectoryAppend(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileIn
     UDFAcquireResourceExclusive(&cache->Resource, TRUE);
     if (cache->Length)
     {
-        status = UDFWriteExtent(
-            IrpContext, Vcb, &FileInfo->Dloc->DataLoc, cache->Offset, cache->Length, FALSE,
-            cache->Buffer, &written);
+        status = UDFWriteExtent(IrpContext,
+                                Vcb,
+                                &FileInfo->Dloc->DataLoc,
+                                cache->Offset,
+                                cache->Length,
+                                FALSE,
+                                cache->Buffer,
+                                &written);
         if (NT_SUCCESS(status) && written != cache->Length)
             status = STATUS_IO_DEVICE_ERROR;
         if (NT_SUCCESS(status))
@@ -236,13 +246,12 @@ UDFDirectoryAppendFECommitted(PUDF_FILE_INFO FileInfo)
  * No equality assumption or extra disk read is involved.
  */
 static BOOLEAN
-UDFMayBufferUnpublishedFids(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PUDF_FILE_INFO Directory,
-    int64 Offset,
-    SIZE_T Length,
-    int8 *Buffer)
+UDFMayBufferUnpublishedFids(PIRP_CONTEXT IrpContext,
+                            PVCB Vcb,
+                            PUDF_FILE_INFO Directory,
+                            int64 Offset,
+                            SIZE_T Length,
+                            int8 *Buffer)
 {
     PUDF_DATALOC_INFO dloc = Directory->Dloc;
     SIZE_T at = 0, size;
@@ -279,17 +288,16 @@ UDFMayBufferUnpublishedFids(
 }
 
 static NTSTATUS
-UDFTryDirectoryAppendInternal(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PUDF_FILE_INFO FileInfo,
-    int64 Offset,
-    SIZE_T Length,
-    BOOLEAN Direct,
-    int8 *Buffer,
-    PSIZE_T WrittenBytes,
-    PBOOLEAN Handled,
-    BOOLEAN ReserveTombstone)
+UDFTryDirectoryAppendInternal(PIRP_CONTEXT IrpContext,
+                              PVCB Vcb,
+                              PUDF_FILE_INFO FileInfo,
+                              int64 Offset,
+                              SIZE_T Length,
+                              BOOLEAN Direct,
+                              int8 *Buffer,
+                              PSIZE_T WrittenBytes,
+                              PBOOLEAN Handled,
+                              BOOLEAN ReserveTombstone)
 {
     PUDF_DATALOC_INFO dloc = FileInfo->Dloc;
     UDF_DIR_APPEND_CACHE *cache = dloc->DirectoryAppend;
@@ -338,9 +346,8 @@ UDFTryDirectoryAppendInternal(
 #ifdef UDF_METADATA_BATCH_DIAGNOSTICS
     /* Reasons sampled only for complete directory-FID requests. These are
      * admission diagnostics, not an exclusive classification of all writes. */
-    else if (
-        dloc->DirIndex && Buffer && Length >= sizeof(FILE_IDENT_DESC) &&
-        ((PFILE_IDENT_DESC)Buffer)->descTag.tagIdent == TID_FILE_IDENT_DESC)
+    else if (dloc->DirIndex && Buffer && Length >= sizeof(FILE_IDENT_DESC) &&
+             ((PFILE_IDENT_DESC)Buffer)->descTag.tagIdent == TID_FILE_IDENT_DESC)
     {
         if (dloc->DataLoc.Offset)
             UDF_DIR_STAT(Vcb, 11);
@@ -348,9 +355,8 @@ UDFTryDirectoryAppendInternal(
             UDF_DIR_STAT(Vcb, 10);
         else if (Offset != dloc->DataLoc.Length)
             UDF_DIR_STAT(Vcb, 12);
-        else if (
-            Offset >= 0 && (uint64)Offset <= MAXLONGLONG - (uint64)Length &&
-            (uint64)Offset + Length > (uint64)allocated)
+        else if (Offset >= 0 && (uint64)Offset <= MAXLONGLONG - (uint64)Length &&
+                 (uint64)Offset + Length > (uint64)allocated)
             UDF_DIR_STAT(Vcb, 13);
     }
 #endif
@@ -408,19 +414,26 @@ UDFTryDirectoryAppendInternal(
 }
 
 NTSTATUS
-UDFTryDirectoryAppend(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PUDF_FILE_INFO FileInfo,
-    int64 Offset,
-    SIZE_T Length,
-    BOOLEAN Direct,
-    int8 *Buffer,
-    PSIZE_T WrittenBytes,
-    PBOOLEAN Handled)
+UDFTryDirectoryAppend(PIRP_CONTEXT IrpContext,
+                      PVCB Vcb,
+                      PUDF_FILE_INFO FileInfo,
+                      int64 Offset,
+                      SIZE_T Length,
+                      BOOLEAN Direct,
+                      int8 *Buffer,
+                      PSIZE_T WrittenBytes,
+                      PBOOLEAN Handled)
 {
-    return UDFTryDirectoryAppendInternal(
-        IrpContext, Vcb, FileInfo, Offset, Length, Direct, Buffer, WrittenBytes, Handled, FALSE);
+    return UDFTryDirectoryAppendInternal(IrpContext,
+                                         Vcb,
+                                         FileInfo,
+                                         Offset,
+                                         Length,
+                                         Direct,
+                                         Buffer,
+                                         WrittenBytes,
+                                         Handled,
+                                         FALSE);
 }
 
 /* Extend an ordinary directory reservation by at most one sector. The
@@ -430,15 +443,14 @@ UDFTryDirectoryAppend(
  * The caller holds the same parent FCB as the existing append path.
  */
 static NTSTATUS
-UDFGrowReservedDirectoryFid(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PUDF_FILE_INFO Directory,
-    int64 Offset,
-    SIZE_T Length,
-    int8 *Buffer,
-    PSIZE_T WrittenBytes,
-    PBOOLEAN Handled)
+UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
+                            PVCB Vcb,
+                            PUDF_FILE_INFO Directory,
+                            int64 Offset,
+                            SIZE_T Length,
+                            int8 *Buffer,
+                            PSIZE_T WrittenBytes,
+                            PBOOLEAN Handled)
 {
     PUDF_DATALOC_INFO dloc = Directory->Dloc;
     UDF_DIR_APPEND_CACHE *cache = dloc->DirectoryAppend;
@@ -501,9 +513,13 @@ UDFGrowReservedDirectoryFid(
         RtlZeroMemory(&extra, sizeof(extra));
         status = UDFOpenIntegrityForWrite(IrpContext, Vcb, FALSE);
         if (NT_SUCCESS(status))
-            status = UDFAllocFreeExtent(
-                IrpContext, Vcb, Vcb->SectorSize, UDFPartStart(Vcb, part), UDFPartEnd(Vcb, part),
-                &extra, dloc->DataLoc.Flags);
+            status = UDFAllocFreeExtent(IrpContext,
+                                        Vcb,
+                                        Vcb->SectorSize,
+                                        UDFPartStart(Vcb, part),
+                                        UDFPartEnd(Vcb, part),
+                                        &extra,
+                                        dloc->DataLoc.Flags);
         if (NT_SUCCESS(status) &&
             (!extra.Mapping || extra.Offset || extra.Length != Vcb->SectorSize ||
              UDFGetExtentLength(extra.Mapping) != Vcb->SectorSize || extra.Mapping[1].extLength ||
@@ -570,15 +586,14 @@ UDFGrowReservedDirectoryFid(
  * barrier as an ordinary append. It never publishes the new file itself.
  */
 NTSTATUS
-UDFReserveDirectoryFid(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PUDF_FILE_INFO Directory,
-    int64 Offset,
-    SIZE_T Length,
-    int8 *Buffer,
-    PSIZE_T WrittenBytes,
-    PBOOLEAN Handled)
+UDFReserveDirectoryFid(PIRP_CONTEXT IrpContext,
+                       PVCB Vcb,
+                       PUDF_FILE_INFO Directory,
+                       int64 Offset,
+                       SIZE_T Length,
+                       int8 *Buffer,
+                       PSIZE_T WrittenBytes,
+                       PBOOLEAN Handled)
 {
     PFILE_IDENT_DESC fid = (PFILE_IDENT_DESC)Buffer;
     LONG_AD empty;
@@ -624,8 +639,9 @@ UDFReserveDirectoryFid(
                 UDFReleaseResource(&cache->Resource);
                 return STATUS_FILE_CORRUPT_ERROR;
             }
-            RtlCopyMemory(
-                (int8 *)dloc->FileEntry + dloc->DataLoc.Offset + (SIZE_T)Offset, Buffer, Length);
+            RtlCopyMemory((int8 *)dloc->FileEntry + dloc->DataLoc.Offset + (SIZE_T)Offset,
+                          Buffer,
+                          Length);
             dloc->DataLoc.Length = Offset + Length;
             UDFSetFileSize(Directory, dloc->DataLoc.Length);
             dloc->DataLoc.Modified = TRUE;
@@ -663,24 +679,37 @@ UDFReserveDirectoryFid(
         return status;
     }
     {
-        NTSTATUS status = UDFTryDirectoryAppendInternal(
-            IrpContext, Vcb, Directory, Offset, Length, FALSE, Buffer, WrittenBytes, Handled, TRUE);
+        NTSTATUS status = UDFTryDirectoryAppendInternal(IrpContext,
+                                                        Vcb,
+                                                        Directory,
+                                                        Offset,
+                                                        Length,
+                                                        FALSE,
+                                                        Buffer,
+                                                        WrittenBytes,
+                                                        Handled,
+                                                        TRUE);
         if (!NT_SUCCESS(status) || *Handled)
             return status;
-        return UDFGrowReservedDirectoryFid(
-            IrpContext, Vcb, Directory, Offset, Length, Buffer, WrittenBytes, Handled);
+        return UDFGrowReservedDirectoryFid(IrpContext,
+                                           Vcb,
+                                           Directory,
+                                           Offset,
+                                           Length,
+                                           Buffer,
+                                           WrittenBytes,
+                                           Handled);
     }
 }
 
 NTSTATUS
-UDFReadDirectoryAppend(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PUDF_FILE_INFO FileInfo,
-    int64 Offset,
-    SIZE_T Length,
-    BOOLEAN Direct,
-    int8 *Buffer)
+UDFReadDirectoryAppend(PIRP_CONTEXT IrpContext,
+                       PVCB Vcb,
+                       PUDF_FILE_INFO FileInfo,
+                       int64 Offset,
+                       SIZE_T Length,
+                       BOOLEAN Direct,
+                       int8 *Buffer)
 {
     UDF_DIR_APPEND_CACHE *cache = FileInfo->Dloc->DirectoryAppend;
     NTSTATUS status = STATUS_SUCCESS;
@@ -704,8 +733,9 @@ UDFReadDirectoryAppend(
         }
         else if (Length)
         {
-            RtlCopyMemory(
-                Buffer, (int8 *)dloc->FileEntry + dloc->FileEntryLen + (SIZE_T)Offset, Length);
+            RtlCopyMemory(Buffer,
+                          (int8 *)dloc->FileEntry + dloc->FileEntryLen + (SIZE_T)Offset,
+                          Length);
         }
         UDFReleaseResource(&cache->Resource);
         return status;
@@ -714,23 +744,37 @@ UDFReadDirectoryAppend(
     last = min(end, cache->Offset + cache->Length);
     if (!cache->Length || first >= last)
     {
-        status = UDFReadExtent(
-            IrpContext, Vcb, &FileInfo->Dloc->DataLoc, Offset, Length, Direct, Buffer);
+        status = UDFReadExtent(IrpContext,
+                               Vcb,
+                               &FileInfo->Dloc->DataLoc,
+                               Offset,
+                               Length,
+                               Direct,
+                               Buffer);
     }
     else
     {
         prefix = (SIZE_T)(first - Offset);
         middle = (SIZE_T)(last - first);
         if (prefix)
-            status = UDFReadExtent(
-                IrpContext, Vcb, &FileInfo->Dloc->DataLoc, Offset, prefix, Direct, Buffer);
+            status = UDFReadExtent(IrpContext,
+                                   Vcb,
+                                   &FileInfo->Dloc->DataLoc,
+                                   Offset,
+                                   prefix,
+                                   Direct,
+                                   Buffer);
         if (NT_SUCCESS(status))
         {
             RtlCopyMemory(Buffer + prefix, cache->Buffer + first - cache->Offset, middle);
             if (last < end)
-                status = UDFReadExtent(
-                    IrpContext, Vcb, &FileInfo->Dloc->DataLoc, last, (SIZE_T)(end - last), Direct,
-                    Buffer + prefix + middle);
+                status = UDFReadExtent(IrpContext,
+                                       Vcb,
+                                       &FileInfo->Dloc->DataLoc,
+                                       last,
+                                       (SIZE_T)(end - last),
+                                       Direct,
+                                       Buffer + prefix + middle);
         }
     }
     UDFReleaseResource(&cache->Resource);
@@ -779,9 +823,8 @@ UDFDirectoryFECheckpointVolume(PVCB Vcb)
     return Vcb->VcbCondition == VcbMounted && !Vcb->CDR_Mode && Vcb->SectorSize == 512 &&
            (Vcb->UdfRevision == 0x201 || Vcb->UdfRevision == 0x250) && Vcb->TargetDeviceObject &&
            Vcb->TargetDeviceObject->DeviceType == FILE_DEVICE_DISK && !Vcb->SparingTable &&
-           !FlagOn(
-               Vcb->VcbState,
-               VCB_STATE_REMOVABLE_MEDIA | VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD) &&
+           !FlagOn(Vcb->VcbState,
+                   VCB_STATE_REMOVABLE_MEDIA | VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD) &&
            !InterlockedCompareExchange(&Vcb->DirectoryFECheckpointDisabled, 0, 0);
 }
 
@@ -796,8 +839,8 @@ UDFDirectoryFECheckpointOwner(PUDF_FILE_INFO FileInfo)
            fcb->FileInfo == FileInfo && dloc->CommonFcb == fcb && fcb->FcbReference > 0 &&
            FlagOn(fcb->FcbState, FCB_STATE_IN_FCB_TABLE) &&
            FlagOn(fcb->FcbState, UDF_FCB_DIRECTORY) &&
-           !FlagOn(
-               fcb->FcbState, UDF_FCB_ROOT_DIRECTORY | UDF_FCB_DELETE_ON_CLOSE | UDF_FCB_DELETED) &&
+           !FlagOn(fcb->FcbState,
+                   UDF_FCB_ROOT_DIRECTORY | UDF_FCB_DELETE_ON_CLOSE | UDF_FCB_DELETED) &&
            fcb->Header.Resource && ExIsResourceAcquiredExclusiveLite(fcb->Header.Resource) &&
            !UDFIsAStream(FileInfo) && !UDFIsAStreamDir(FileInfo);
 }
@@ -818,9 +861,8 @@ UDFDirectoryFEAttributesOnly(const int8 *Old, const int8 *Current, uint32 Header
         timeStart = FIELD_OFFSET(FILE_ENTRY, accessTime);
         timeLength = 3 * sizeof(timestamp);
     }
-    else if (
-        newFe->descTag.tagIdent == TID_EXTENDED_FILE_ENTRY &&
-        HeaderLength == sizeof(EXTENDED_FILE_ENTRY))
+    else if (newFe->descTag.tagIdent == TID_EXTENDED_FILE_ENTRY &&
+             HeaderLength == sizeof(EXTENDED_FILE_ENTRY))
     {
         timeStart = FIELD_OFFSET(EXTENDED_FILE_ENTRY, accessTime);
         timeLength = 4 * sizeof(timestamp);
@@ -872,8 +914,9 @@ UDFDirectoryFEWriteCompleted(PVCB Vcb, PUDF_FILE_INFO FileInfo, uint32 WriteLeng
          (dloc->DataLoc.Offset != dloc->FileEntryLen || dloc->DataLoc.Offset > 512 ||
           (uint64)dloc->DataLoc.Length > 512 - dloc->DataLoc.Offset)))
         return;
-    if (!UDFDirectoryFEAttributesOnly(
-            (int8 *)dloc->FileEntry, (int8 *)dloc->FileEntry, dloc->FileEntryLen))
+    if (!UDFDirectoryFEAttributesOnly((int8 *)dloc->FileEntry,
+                                      (int8 *)dloc->FileEntry,
+                                      dloc->FileEntryLen))
         return;
     checkpoint = dloc->DirectoryFECheckpoint;
     if (!checkpoint)
@@ -883,8 +926,9 @@ UDFDirectoryFEWriteCompleted(PVCB Vcb, PUDF_FILE_INFO FileInfo, uint32 WriteLeng
             used = InterlockedCompareExchange(&Vcb->DirectoryFECheckpointBytes, 0, 0);
             if (used < 0 || used > UDF_DIRECTORY_FE_CHECKPOINT_BUDGET - (LONG)sizeof(*checkpoint))
                 return;
-        } while (InterlockedCompareExchange(
-                     &Vcb->DirectoryFECheckpointBytes, used + sizeof(*checkpoint), used) != used);
+        } while (InterlockedCompareExchange(&Vcb->DirectoryFECheckpointBytes,
+                                            used + sizeof(*checkpoint),
+                                            used) != used);
         checkpoint = MyAllocatePool__(NonPagedPool, sizeof(*checkpoint));
         if (!checkpoint)
         {
@@ -917,11 +961,10 @@ UDFReleaseDirectoryFECheckpoint(PVCB Vcb, PUDF_DATALOC_INFO Dloc)
 }
 
 BOOLEAN
-UDFCanDeferDirectoryAttributesCleanup(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PUDF_FILE_INFO FileInfo,
-    PFILE_OBJECT FileObject)
+UDFCanDeferDirectoryAttributesCleanup(PIRP_CONTEXT IrpContext,
+                                      PVCB Vcb,
+                                      PUDF_FILE_INFO FileInfo,
+                                      PFILE_OBJECT FileObject)
 {
     PUDF_DATALOC_INFO dloc;
     UDF_DIRECTORY_FE_CHECKPOINT *checkpoint;
@@ -945,17 +988,18 @@ UDFCanDeferDirectoryAttributesCleanup(
         (uint64)dloc->AllocLoc.Offset + (uint64)dloc->AllocLoc.Length > 512 ||
         (!!FlagOn(dloc->DirIndex->DIFlags, UDF_DI_FLAG_INIT_IN_ICB) != !!dloc->DataLoc.Offset) ||
         UDFDirectoryAppendPending(FileInfo) || !FlagOn(dloc->FE_Flags, UDF_FE_FLAG_FE_MODIFIED) ||
-        FlagOn(
-            dloc->FE_Flags, UDF_FE_FLAG_NEW_UNPUBLISHED | UDF_FE_FLAG_FREE_DEFERRED |
-                                UDF_FE_FLAG_CACHED_DATA_PENDING))
+        FlagOn(dloc->FE_Flags,
+               UDF_FE_FLAG_NEW_UNPUBLISHED | UDF_FE_FLAG_FREE_DEFERRED |
+                   UDF_FE_FLAG_CACHED_DATA_PENDING))
         return FALSE;
     /* Do not reorder an FE before a pending FID. R196 prevents a new dirty
      * FID for FE-only attributes; every real name/ICB/hidden update stays eager. */
     index = UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo), FileInfo->Index);
     if (!index || index->FileInfo != FileInfo || FlagOn(index->FI_Flags, UDF_FI_FLAG_FI_MODIFIED))
         return FALSE;
-    return UDFDirectoryFEAttributesOnly(
-        checkpoint->Bytes, (int8 *)dloc->FileEntry, dloc->FileEntryLen);
+    return UDFDirectoryFEAttributesOnly(checkpoint->Bytes,
+                                        (int8 *)dloc->FileEntry,
+                                        dloc->FileEntryLen);
 }
 
 BOOLEAN

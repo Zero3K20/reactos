@@ -26,11 +26,10 @@
 UDFData UdfData;
 
 NTSTATUS
-UDFCreateFsDeviceObject(
-    PCWSTR FsDeviceName,
-    PDRIVER_OBJECT DriverObject,
-    DEVICE_TYPE DeviceType,
-    PDEVICE_OBJECT *DeviceObject);
+UDFCreateFsDeviceObject(PCWSTR FsDeviceName,
+                        PDRIVER_OBJECT DriverObject,
+                        DEVICE_TYPE DeviceType,
+                        PDEVICE_OBJECT *DeviceObject);
 
 /*************************************************************************
 *
@@ -51,9 +50,8 @@ UDFCreateFsDeviceObject(
 *************************************************************************/
 NTSTATUS
 NTAPI
-DriverEntry(
-    PDRIVER_OBJECT DriverObject, // created by the I/O sub-system
-    PUNICODE_STRING RegistryPath // path to the registry key
+DriverEntry(PDRIVER_OBJECT DriverObject, // created by the I/O sub-system
+            PUNICODE_STRING RegistryPath // path to the registry key
 )
 {
     NTSTATUS RC = STATUS_SUCCESS;
@@ -104,8 +102,9 @@ DriverEntry(
                 (PWSTR)MyAllocatePool__(NonPagedPool, RegistryPath->Length + 2);
             if (!UdfData.SavedRegPath.Buffer)
                 try_return(RC = STATUS_INSUFFICIENT_RESOURCES);
-            RtlCopyMemory(
-                UdfData.SavedRegPath.Buffer, RegistryPath->Buffer, RegistryPath->Length + 2);
+            RtlCopyMemory(UdfData.SavedRegPath.Buffer,
+                          RegistryPath->Buffer,
+                          RegistryPath->Length + 2);
 
             RegTGetKeyHandle(NULL, UdfData.SavedRegPath.Buffer, &hUdfRootKey);
 
@@ -139,48 +138,70 @@ DriverEntry(
                     UdfData.MinDelayedCloseCount = 2;
             }
 
-            ExInitializeNPagedLookasideList(
-                &UdfData.IrpContextLookasideList, NULL, NULL,
-                POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE, sizeof(struct IRP_CONTEXT),
-                TAG_IRP_CONTEXT, 0);
+            ExInitializeNPagedLookasideList(&UdfData.IrpContextLookasideList,
+                                            NULL,
+                                            NULL,
+                                            POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
+                                            sizeof(struct IRP_CONTEXT),
+                                            TAG_IRP_CONTEXT,
+                                            0);
 
             // TODO: move to Paged?
-            ExInitializeNPagedLookasideList(
-                &UdfData.ObjectNameLookasideList, NULL, NULL,
-                POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE, sizeof(struct UDFObjectName),
-                TAG_OBJECT_NAME, 0);
+            ExInitializeNPagedLookasideList(&UdfData.ObjectNameLookasideList,
+                                            NULL,
+                                            NULL,
+                                            POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
+                                            sizeof(struct UDFObjectName),
+                                            TAG_OBJECT_NAME,
+                                            0);
 
-            ExInitializeNPagedLookasideList(
-                &UdfData.NonPagedFcbLookasideList, NULL, NULL,
-                POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE, sizeof(struct FCB),
-                TAG_FCB_NONPAGED, 0);
+            ExInitializeNPagedLookasideList(&UdfData.NonPagedFcbLookasideList,
+                                            NULL,
+                                            NULL,
+                                            POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
+                                            sizeof(struct FCB),
+                                            TAG_FCB_NONPAGED,
+                                            0);
 
-            ExInitializeNPagedLookasideList(
-                &UdfData.UDFNonPagedFcbLookasideList, NULL, NULL,
-                POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE, sizeof(struct FCB_NONPAGED),
-                TAG_FCB_NONPAGED, 0);
+            ExInitializeNPagedLookasideList(&UdfData.UDFNonPagedFcbLookasideList,
+                                            NULL,
+                                            NULL,
+                                            POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
+                                            sizeof(struct FCB_NONPAGED),
+                                            TAG_FCB_NONPAGED,
+                                            0);
 
-            ExInitializePagedLookasideList(
-                &UdfData.UDFFcbIndexLookasideList, NULL, NULL,
-                POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
-                sizeof(struct FCB), //TODO:
-                TAG_FCB_NONPAGED, 0);
+            ExInitializePagedLookasideList(&UdfData.UDFFcbIndexLookasideList,
+                                           NULL,
+                                           NULL,
+                                           POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
+                                           sizeof(struct FCB), //TODO:
+                                           TAG_FCB_NONPAGED,
+                                           0);
 
-            ExInitializePagedLookasideList(
-                &UdfData.UDFFcbDataLookasideList, NULL, NULL,
-                POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
-                sizeof(struct FCB), //TODO:
-                TAG_FCB_NONPAGED, 0);
+            ExInitializePagedLookasideList(&UdfData.UDFFcbDataLookasideList,
+                                           NULL,
+                                           NULL,
+                                           POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
+                                           sizeof(struct FCB), //TODO:
+                                           TAG_FCB_NONPAGED,
+                                           0);
 
-            ExInitializePagedLookasideList(
-                &UdfData.CcbLookasideList, NULL, NULL,
-                POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE, sizeof(struct CCB), TAG_CCB,
-                0);
+            ExInitializePagedLookasideList(&UdfData.CcbLookasideList,
+                                           NULL,
+                                           NULL,
+                                           POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
+                                           sizeof(struct CCB),
+                                           TAG_CCB,
+                                           0);
 
-            ExInitializePagedLookasideList(
-                &UdfData.LcbLookasideList, NULL, NULL,
-                POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE, SIZEOF_LOOKASIDE_LCB,
-                TAG_LCB, 0);
+            ExInitializePagedLookasideList(&UdfData.LcbLookasideList,
+                                           NULL,
+                                           NULL,
+                                           POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
+                                           SIZEOF_LOOKASIDE_LCB,
+                                           TAG_LCB,
+                                           0);
 
             // initialize the IRP major function table, and the fast I/O table
             UDFInitializeFunctionPointers(DriverObject);
@@ -199,20 +220,20 @@ DriverEntry(
                 try_return(RC);
 
             UDFPrint(("UDF: Create CD dev obj\n"));
-            if (!NT_SUCCESS(
-                    RC = UDFCreateFsDeviceObject(
-                        UDF_FS_NAME_CD, DriverObject, FILE_DEVICE_CD_ROM_FILE_SYSTEM,
-                        &(UdfData.UDFDeviceObject_CD))))
+            if (!NT_SUCCESS(RC = UDFCreateFsDeviceObject(UDF_FS_NAME_CD,
+                                                         DriverObject,
+                                                         FILE_DEVICE_CD_ROM_FILE_SYSTEM,
+                                                         &(UdfData.UDFDeviceObject_CD))))
             {
                 // failed to create a device object, leave ...
                 try_return(RC);
             }
 
             UDFPrint(("UDF: Create HDD dev obj\n"));
-            if (!NT_SUCCESS(
-                    RC = UDFCreateFsDeviceObject(
-                        UDF_FS_NAME_HDD, DriverObject, FILE_DEVICE_DISK_FILE_SYSTEM,
-                        &(UdfData.UDFDeviceObject_HDD))))
+            if (!NT_SUCCESS(RC = UDFCreateFsDeviceObject(UDF_FS_NAME_HDD,
+                                                         DriverObject,
+                                                         FILE_DEVICE_DISK_FILE_SYSTEM,
+                                                         &(UdfData.UDFDeviceObject_HDD))))
             {
                 // failed to create a device object, leave ...
                 try_return(RC);
@@ -297,12 +318,12 @@ UDFInitializeFunctionPointers(PDRIVER_OBJECT DriverObject // created by the I/O 
     PFAST_IO_DISPATCH PtrFastIoDispatch = NULL;
 
 #pragma prefast(push)
-#pragma prefast(                                                                                   \
-    disable : 28155, "the dispatch routine has the correct type, prefast is just being paranoid.")
-#pragma prefast(                                                                                   \
-    disable : 28168, "the dispatch routine has the correct type, prefast is just being paranoid.")
-#pragma prefast(                                                                                   \
-    disable : 28169, "the dispatch routine has the correct type, prefast is just being paranoid.")
+#pragma prefast(disable : 28155,                                                                   \
+                "the dispatch routine has the correct type, prefast is just being paranoid.")
+#pragma prefast(disable : 28168,                                                                   \
+                "the dispatch routine has the correct type, prefast is just being paranoid.")
+#pragma prefast(disable : 28169,                                                                   \
+                "the dispatch routine has the correct type, prefast is just being paranoid.")
 #pragma prefast(disable : 28175, "we're allowed to change these.")
 
     // Note that because of the way data caching is done, we set neither
@@ -396,11 +417,10 @@ UDFInitializeFunctionPointers(PDRIVER_OBJECT DriverObject // created by the I/O 
 } // end UDFInitializeFunctionPointers()
 
 NTSTATUS
-UDFCreateFsDeviceObject(
-    PCWSTR FsDeviceName,
-    PDRIVER_OBJECT DriverObject,
-    DEVICE_TYPE DeviceType,
-    PDEVICE_OBJECT *DeviceObject)
+UDFCreateFsDeviceObject(PCWSTR FsDeviceName,
+                        PDRIVER_OBJECT DriverObject,
+                        DEVICE_TYPE DeviceType,
+                        PDEVICE_OBJECT *DeviceObject)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     UNICODE_STRING DriverDeviceName;
@@ -409,16 +429,16 @@ UDFCreateFsDeviceObject(
 
     UDFPrint(("UDFCreateFsDeviceObject: create dev\n"));
 
-    if (!NT_SUCCESS(
-            RC = IoCreateDevice(
-                DriverObject, // our driver object
-                0,
-                &DriverDeviceName, // name - can be used to "open" the driver
-                                   // see the book for alternate choices
-                DeviceType,
-                0, // no special characteristics
-                   // do not want this as an exclusive device, though you might
-                FALSE, DeviceObject)))
+    if (!NT_SUCCESS(RC =
+                        IoCreateDevice(DriverObject, // our driver object
+                                       0,
+                                       &DriverDeviceName, // name - can be used to "open" the driver
+                                                          // see the book for alternate choices
+                                       DeviceType,
+                                       0, // no special characteristics
+                                       // do not want this as an exclusive device, though you might
+                                       FALSE,
+                                       DeviceObject)))
     {
         // failed to create a device object, leave ...
         return (RC);

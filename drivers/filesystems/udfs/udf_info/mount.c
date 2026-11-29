@@ -44,14 +44,13 @@ __fastcall UDFSetDstring(IN PUNICODE_STRING UName, IN dstring *Dest, IN uint32 L
     It is also allocate space if the bitmap is not allocated.
  */
 NTSTATUS
-UDFPrepareXSpaceBitmap(
-    PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN uint32 RefPartNum,
-    IN OUT PSHORT_AD XSpaceBitmap,
-    IN OUT PEXTENT_INFO XSBMExtInfo,
-    IN OUT int8 **XSBM,
-    IN OUT uint32 *XSl)
+UDFPrepareXSpaceBitmap(PIRP_CONTEXT IrpContext,
+                       IN PVCB Vcb,
+                       IN uint32 RefPartNum,
+                       IN OUT PSHORT_AD XSpaceBitmap,
+                       IN OUT PEXTENT_INFO XSBMExtInfo,
+                       IN OUT int8 **XSBM,
+                       IN OUT uint32 *XSl)
 {
     uint32 BS, j, LBS;
     uint32 plen;
@@ -118,10 +117,13 @@ UDFPrepareXSpaceBitmap(
         {
 
             // allocate space for bitmap
-            if (!NT_SUCCESS(
-                    status = UDFAllocFreeExtent(
-                        IrpContext, Vcb, *XSl, UDFPartStart(Vcb, RefPartNum),
-                        UDFPartEnd(Vcb, RefPartNum), XSBMExtInfo, EXTENT_FLAG_ALLOC_SEQUENTIAL)))
+            if (!NT_SUCCESS(status = UDFAllocFreeExtent(IrpContext,
+                                                        Vcb,
+                                                        *XSl,
+                                                        UDFPartStart(Vcb, RefPartNum),
+                                                        UDFPartEnd(Vcb, RefPartNum),
+                                                        XSBMExtInfo,
+                                                        EXTENT_FLAG_ALLOC_SEQUENTIAL)))
             {
                 DbgFreePool(_XSBM);
                 *XSBM = NULL;
@@ -173,10 +175,12 @@ UDFPrepareXSpaceBitmap(
         {
 
             // read descriptor & bitmap
-            if ((!NT_SUCCESS(
-                    status = UDFReadTagged(
-                        IrpContext, Vcb, *XSBM, (j = TmpExt.extLocation), locAddr.logicalBlockNum,
-                        &Ident))) ||
+            if ((!NT_SUCCESS(status = UDFReadTagged(IrpContext,
+                                                    Vcb,
+                                                    *XSBM,
+                                                    (j = TmpExt.extLocation),
+                                                    locAddr.logicalBlockNum,
+                                                    &Ident))) ||
                 (Ident != TID_SPACE_BITMAP_DESC) ||
                 (!NT_SUCCESS(
                     status = UDFReadExtent(IrpContext, Vcb, XSBMExtInfo, 0, *XSl, FALSE, *XSBM))))
@@ -229,11 +233,10 @@ UDFPrepareXSpaceBitmap(
     This routine updates Freed & Unallocated space bitmaps
  */
 NTSTATUS
-UDFUpdateXSpaceBitmaps(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN uint32 RefPartNum,
-    IN PPARTITION_HEADER_DESC phd // partition header pointing to Bitmaps
+UDFUpdateXSpaceBitmaps(IN PIRP_CONTEXT IrpContext,
+                       IN PVCB Vcb,
+                       IN uint32 RefPartNum,
+                       IN PPARTITION_HEADER_DESC phd // partition header pointing to Bitmaps
 )
 {
     uint32 i, j, d;
@@ -255,10 +258,20 @@ UDFUpdateXSpaceBitmaps(
     plen = UDFPartLen(Vcb, RefPartNum);
     // prepare bitmaps for updating
 
-    status = UDFPrepareXSpaceBitmap(
-        IrpContext, Vcb, RefPartNum, &phd->unallocatedSpaceBitmap, &USBMExtInfo, &USBM, &USl);
-    status2 = UDFPrepareXSpaceBitmap(
-        IrpContext, Vcb, RefPartNum, &phd->freedSpaceBitmap, &FSBMExtInfo, &FSBM, &FSl);
+    status = UDFPrepareXSpaceBitmap(IrpContext,
+                                    Vcb,
+                                    RefPartNum,
+                                    &phd->unallocatedSpaceBitmap,
+                                    &USBMExtInfo,
+                                    &USBM,
+                                    &USl);
+    status2 = UDFPrepareXSpaceBitmap(IrpContext,
+                                     Vcb,
+                                     RefPartNum,
+                                     &phd->freedSpaceBitmap,
+                                     &FSBMExtInfo,
+                                     &FSBM,
+                                     &FSl);
     if (!NT_SUCCESS(status) || !NT_SUCCESS(status2))
     {
         BrutePoint();
@@ -290,9 +303,14 @@ UDFUpdateXSpaceBitmaps(
         {
             USl -= sizeof(SPACE_BITMAP_DESC);
             WrittenBytes = 0;
-            status = UDFWriteExtent(
-                IrpContext, Vcb, &USBMExtInfo, sizeof(SPACE_BITMAP_DESC), USl, FALSE, new_bm,
-                &WrittenBytes);
+            status = UDFWriteExtent(IrpContext,
+                                    Vcb,
+                                    &USBMExtInfo,
+                                    sizeof(SPACE_BITMAP_DESC),
+                                    USl,
+                                    FALSE,
+                                    new_bm,
+                                    &WrittenBytes);
             if (NT_SUCCESS(status) && WrittenBytes != USl)
                 status = STATUS_IO_DEVICE_ERROR;
 #ifdef UDF_DBG
@@ -309,9 +327,14 @@ UDFUpdateXSpaceBitmaps(
         {
             FSl -= sizeof(SPACE_BITMAP_DESC);
             WrittenBytes = 0;
-            status2 = UDFWriteExtent(
-                IrpContext, Vcb, &FSBMExtInfo, sizeof(SPACE_BITMAP_DESC), FSl, FALSE, new_bm,
-                &WrittenBytes);
+            status2 = UDFWriteExtent(IrpContext,
+                                     Vcb,
+                                     &FSBMExtInfo,
+                                     sizeof(SPACE_BITMAP_DESC),
+                                     FSl,
+                                     FALSE,
+                                     new_bm,
+                                     &WrittenBytes);
             if (NT_SUCCESS(status2) && WrittenBytes != FSl)
                 status2 = STATUS_IO_DEVICE_ERROR;
         }
@@ -469,8 +492,14 @@ UDFUpdatePartDesc(PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
             }
             PTag = (tag *)Buf;
             UDFSetUpTag(Vcb, PTag, PTag->descCRCLength + sizeof(tag), PTag->tagLocation, 0);
-            status = UDFWriteSectors(
-                IrpContext, Vcb, TRUE, PTag->tagLocation, 1, FALSE, Buf, &WrittenBytes);
+            status = UDFWriteSectors(IrpContext,
+                                     Vcb,
+                                     TRUE,
+                                     PTag->tagLocation,
+                                     1,
+                                     FALSE,
+                                     Buf,
+                                     &WrittenBytes);
             if (!NT_SUCCESS(status) || WrittenBytes != Vcb->SectorSize)
                 return NT_SUCCESS(status) ? STATUS_IO_DEVICE_ERROR : status;
         }
@@ -520,11 +549,10 @@ UDFJournalDiscoveryUnavailable(IN PVCB Vcb, IN BOOLEAN Required)
 }
 
 static BOOLEAN
-UDFJournalSlotValid(
-    IN uint8 *Sector,
-    IN uint32 SlotLba,
-    IN uint32 TargetLba,
-    OUT PULONGLONG Generation)
+UDFJournalSlotValid(IN uint8 *Sector,
+                    IN uint32 SlotLba,
+                    IN uint32 TargetLba,
+                    OUT PULONGLONG Generation)
 {
     tag *Tag = (tag *)Sector;
     struct LogicalVolIntegrityDesc *Lvid = (struct LogicalVolIntegrityDesc *)Sector;
@@ -621,9 +649,10 @@ UDFDiscoverLvidJournal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
     if (!Latest)
         Vcb->LvidJournalLatestSlot = 1; /* first write uses slot 0 */
     Vcb->LvidJournalState = 1;
-    UDFPrint(
-        ("UDF: LVID journal slots %x/%x generation %I64u\n", Vcb->LvidJournalSlot[0],
-         Vcb->LvidJournalSlot[1], Latest));
+    UDFPrint(("UDF: LVID journal slots %x/%x generation %I64u\n",
+              Vcb->LvidJournalSlot[0],
+              Vcb->LvidJournalSlot[1],
+              Latest));
     return STATUS_SUCCESS;
 }
 
@@ -773,12 +802,13 @@ UDFUpdateLogicalVolInt(PIRP_CONTEXT IrpContext, PVCB Vcb, BOOLEAN Close)
     else
     {
         lvid->lengthOfImpUse = sizeof(struct LogicalVolIntegrityDescImpUse);
-        UDFSetUpTag(
-            Vcb, PTag,
-            (uint16)(sizeof(struct LogicalVolIntegrityDesc) +
-                     sizeof(uint32) * 2 * lvid->numOfPartitions +
-                     sizeof(struct LogicalVolIntegrityDescImpUse)),
-            PTag->tagLocation, 0);
+        UDFSetUpTag(Vcb,
+                    PTag,
+                    (uint16)(sizeof(struct LogicalVolIntegrityDesc) +
+                             sizeof(uint32) * 2 * lvid->numOfPartitions +
+                             sizeof(struct LogicalVolIntegrityDescImpUse)),
+                    PTag->tagLocation,
+                    0);
     }
 
     OldIntegrityType = Vcb->IntegrityType;
@@ -788,8 +818,14 @@ UDFUpdateLogicalVolInt(PIRP_CONTEXT IrpContext, PVCB Vcb, BOOLEAN Close)
         /* A durable OPEN slot always precedes the potentially torn final
          * sector write. Rotate slots so a failed slot update cannot erase
          * the preceding valid checkpoint. */
-        RC = UDFWriteSectors(
-            IrpContext, Vcb, TRUE, JournalSlot, 1, FALSE, JournalSector, &BackupWrittenBytes);
+        RC = UDFWriteSectors(IrpContext,
+                             Vcb,
+                             TRUE,
+                             JournalSlot,
+                             1,
+                             FALSE,
+                             JournalSector,
+                             &BackupWrittenBytes);
         if (NT_SUCCESS(RC) && BackupWrittenBytes != sizeof(JournalSector))
             RC = STATUS_IO_DEVICE_ERROR;
         if (NT_SUCCESS(RC))
@@ -811,9 +847,14 @@ UDFUpdateLogicalVolInt(PIRP_CONTEXT IrpContext, PVCB Vcb, BOOLEAN Close)
         Vcb->LvidJournalGeneration = JournalGeneration;
         Vcb->LvidJournalLatestSlot = JournalIndex;
     }
-    RC = UDFWriteSectors(
-        IrpContext, Vcb, TRUE, PTag->tagLocation, len >> Vcb->SectorShift, FALSE, (int8 *)(lvid),
-        &WrittenBytes);
+    RC = UDFWriteSectors(IrpContext,
+                         Vcb,
+                         TRUE,
+                         PTag->tagLocation,
+                         len >> Vcb->SectorShift,
+                         FALSE,
+                         (int8 *)(lvid),
+                         &WrittenBytes);
     // update it here to prevent recursion
     Vcb->IntegrityType =
         NT_SUCCESS(RC) && WrittenBytes == len ? lvid->integrityType : OldIntegrityType;
@@ -871,10 +912,9 @@ UDFUpdateSparingTable(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
                 //merged = TRUE;
                 sorted = TRUE;
             }
-            else if (
-                RelocMap[i - 1].origLocation == SPARING_LOC_AVAILABLE &&
-                RelocMap[i].origLocation == SPARING_LOC_AVAILABLE &&
-                RelocMap[i - 1].mappedLocation > RelocMap[i].mappedLocation)
+            else if (RelocMap[i - 1].origLocation == SPARING_LOC_AVAILABLE &&
+                     RelocMap[i].origLocation == SPARING_LOC_AVAILABLE &&
+                     RelocMap[i - 1].mappedLocation > RelocMap[i].mappedLocation)
             {
                 goto swp_loc;
             }
@@ -898,24 +938,35 @@ UDFUpdateSparingTable(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
     {
         // read (next) table
         UDFPrint(("  sparing table @%x\n", Vcb->SparingTableLoc[i]));
-        status = UDFReadSectors(
-            IrpContext, Vcb, FALSE, Vcb->SparingTableLoc[i], 1, FALSE, (int8 *)SparTable);
+        status = UDFReadSectors(IrpContext,
+                                Vcb,
+                                FALSE,
+                                Vcb->SparingTableLoc[i],
+                                1,
+                                FALSE,
+                                (int8 *)SparTable);
         // tag should be set to TID_UNUSED_DESC
         if (NT_SUCCESS(status) && (SparTable->descTag.tagIdent == TID_UNUSED_DESC))
         {
 
-            BC2 =
-                ((sizeof(SPARING_TABLE) + SparTable->reallocationTableLen * sizeof(SparingEntry) +
-                  Vcb->SectorSize - 1) >>
-                 Vcb->SectorShift);
+            BC2 = ((sizeof(SPARING_TABLE) + SparTable->reallocationTableLen * sizeof(SparingEntry) +
+                    Vcb->SectorSize - 1) >>
+                   Vcb->SectorShift);
             if (BC2 > BC)
             {
-                UDFPrint((
-                    " sizeSparingTable @%x too long: %x > %x\n", Vcb->SparingTableLoc[i], BC2, BC));
+                UDFPrint((" sizeSparingTable @%x too long: %x > %x\n",
+                          Vcb->SparingTableLoc[i],
+                          BC2,
+                          BC));
                 continue;
             }
-            status = UDFReadSectors(
-                IrpContext, Vcb, FALSE, Vcb->SparingTableLoc[i], BC2, FALSE, (int8 *)SparTable);
+            status = UDFReadSectors(IrpContext,
+                                    Vcb,
+                                    FALSE,
+                                    Vcb->SparingTableLoc[i],
+                                    BC2,
+                                    FALSE,
+                                    (int8 *)SparTable);
 
             if (!NT_SUCCESS(status))
             {
@@ -924,15 +975,15 @@ UDFUpdateSparingTable(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
                 continue;
             }
 
-            BC2 =
-                ((sizeof(SPARING_TABLE) + Vcb->SparingCount * sizeof(SparingEntry) +
-                  Vcb->SectorSize - 1) >>
-                 Vcb->SectorShift);
+            BC2 = ((sizeof(SPARING_TABLE) + Vcb->SparingCount * sizeof(SparingEntry) +
+                    Vcb->SectorSize - 1) >>
+                   Vcb->SectorShift);
             if (BC2 > BC)
             {
-                UDFPrint(
-                    (" new sizeSparingTable @%x too long: %x > %x\n", Vcb->SparingTableLoc[i], BC2,
-                     BC));
+                UDFPrint((" new sizeSparingTable @%x too long: %x > %x\n",
+                          Vcb->SparingTableLoc[i],
+                          BC2,
+                          BC));
                 continue;
             }
 
@@ -981,9 +1032,14 @@ UDFUpdateSparingTable(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
             //            if (merged) {
             UDFPrint(("UDF: record updated\n"));
             SIZE_T WrittenBytes;
-            status = UDFWriteSectors(
-                IrpContext, Vcb, FALSE, Vcb->SparingTableLoc[i], BC2, FALSE, (int8 *)SparTable,
-                &WrittenBytes);
+            status = UDFWriteSectors(IrpContext,
+                                     Vcb,
+                                     FALSE,
+                                     Vcb->SparingTableLoc[i],
+                                     BC2,
+                                     FALSE,
+                                     (int8 *)SparTable,
+                                     &WrittenBytes);
             if (!NT_SUCCESS(status))
             {
                 if (!NT_SUCCESS(status2))
@@ -1006,11 +1062,10 @@ UDFUpdateSparingTable(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
     update Logical volume descriptor
  */
 NTSTATUS
-UDFUpdateLogicalVol(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN UDF_VDS_RECORD Lba,
-    IN PUNICODE_STRING VolIdent)
+UDFUpdateLogicalVol(IN PIRP_CONTEXT IrpContext,
+                    IN PVCB Vcb,
+                    IN UDF_VDS_RECORD Lba,
+                    IN PUNICODE_STRING VolIdent)
 {
     struct LogicalVolDesc *lvd = NULL;
 #define CUR_IDENT_SZ (sizeof(lvd->logicalVolIdent))
@@ -1025,7 +1080,8 @@ UDFUpdateLogicalVol(
         return status;
 
     lvd = (struct LogicalVolDesc *)MyAllocatePool__(
-        NonPagedPool, max(Vcb->SectorSize, sizeof(struct LogicalVolDesc)));
+        NonPagedPool,
+        max(Vcb->SectorSize, sizeof(struct LogicalVolDesc)));
 
     if (!lvd)
     {
@@ -1088,12 +1144,11 @@ Err_SetVI:
     This routine updates volume descriptor sequence
  */
 NTSTATUS
-UDFUpdateVDS(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN uint32 block,
-    IN uint32 lastblock,
-    IN uint32 flags)
+UDFUpdateVDS(IN PIRP_CONTEXT IrpContext,
+             IN PVCB Vcb,
+             IN uint32 block,
+             IN uint32 lastblock,
+             IN uint32 flags)
 {
     NTSTATUS status;
     int8 *Buf = (int8 *)DbgAllocatePool(NonPagedPool, Vcb->SectorSize);
@@ -1104,8 +1159,8 @@ UDFUpdateVDS(
     if (!Buf)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(vds, sizeof(UDF_VDS_RECORD) * VDS_POS_LENGTH);
-    if (!NT_SUCCESS(
-            status = UDFReadVDS(IrpContext, Vcb, block, lastblock, (PUDF_VDS_RECORD)&vds, Buf)))
+    if (!NT_SUCCESS(status =
+                        UDFReadVDS(IrpContext, Vcb, block, lastblock, (PUDF_VDS_RECORD)&vds, Buf)))
     {
         DbgFreePool(Buf);
         return status;
@@ -1181,8 +1236,10 @@ UDFUpdateVDS(
                 // update Vol Ident Desc when volume label was changed
                 if (Vcb->VolIdentChanged && (i == VDS_POS_LOGICAL_VOL_DESC))
                 {
-                    status = UDFUpdateLogicalVol(
-                        IrpContext, Vcb, vds[VDS_POS_LOGICAL_VOL_DESC], &Vcb->VolIdent);
+                    status = UDFUpdateLogicalVol(IrpContext,
+                                                 Vcb,
+                                                 vds[VDS_POS_LOGICAL_VOL_DESC],
+                                                 &Vcb->VolIdent);
                     if (!NT_SUCCESS(status))
                         break;
                 }
@@ -1235,15 +1292,15 @@ void __fastcall UDFGetDstring(IN OUT PUNICODE_STRING UName, IN dstring *Dest, IN
     VolIdentDesc
  */
 NTSTATUS
-UDFUpdateVolIdent(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN UDF_VDS_RECORD Lba,
-    IN PUNICODE_STRING VolIdent)
+UDFUpdateVolIdent(IN PIRP_CONTEXT IrpContext,
+                  IN PVCB Vcb,
+                  IN UDF_VDS_RECORD Lba,
+                  IN PUNICODE_STRING VolIdent)
 {
 #define CUR_IDENT_SZ (sizeof(pvoldesc->volIdent))
     struct PrimaryVolDesc *pvoldesc = (struct PrimaryVolDesc *)MyAllocatePool__(
-        NonPagedPool, max(Vcb->SectorSize, sizeof(struct PrimaryVolDesc)));
+        NonPagedPool,
+        max(Vcb->SectorSize, sizeof(struct PrimaryVolDesc)));
     NTSTATUS status;
     dstring CS0[CUR_IDENT_SZ];
     uint16 ident;
@@ -1289,8 +1346,14 @@ UDFUpdateVolIdent(
     pvoldesc->descTag.tagSerialNum--;
     UDFSetUpTag(Vcb, (tag *)pvoldesc, pvoldesc->descTag.descCRCLength + sizeof(tag), Lba.block, 0);
 
-    status = UDFWriteSectors(
-        IrpContext, Vcb, TRUE, Lba.block, 1, FALSE, (int8 *)pvoldesc, &WrittenBytes);
+    status = UDFWriteSectors(IrpContext,
+                             Vcb,
+                             TRUE,
+                             Lba.block,
+                             1,
+                             FALSE,
+                             (int8 *)pvoldesc,
+                             &WrittenBytes);
 Err_SetVI:
     MyFreePool__(pvoldesc);
     return status;
@@ -1555,8 +1618,9 @@ UDFFindAnchorVolumeDescriptor(IN PIRP_CONTEXT IrpContext, PVCB Vcb)
     uint32 LastBlock;
     NTSTATUS status;
 
-    int8 *Buf = (int8 *)MyAllocatePool__(
-        NonPagedPool, ROUND_TO_PAGES(SectorAlign(Vcb, sizeof(struct AnchorVolDescPtr))));
+    int8 *Buf =
+        (int8 *)MyAllocatePool__(NonPagedPool,
+                                 ROUND_TO_PAGES(SectorAlign(Vcb, sizeof(struct AnchorVolDescPtr))));
 
     if (!Buf)
         return 0;
@@ -1586,9 +1650,12 @@ UDFFindAnchorVolumeDescriptor(IN PIRP_CONTEXT IrpContext, PVCB Vcb)
         if (Vcb->Anchor[i])
         {
             UDFPrint(("check Anchor %x\n", Vcb->Anchor[i]));
-            if (!NT_SUCCESS(
-                    status = UDFReadTagged(
-                        IrpContext, Vcb, Buf, Vcb->Anchor[i], Vcb->Anchor[i], &ident)))
+            if (!NT_SUCCESS(status = UDFReadTagged(IrpContext,
+                                                   Vcb,
+                                                   Buf,
+                                                   Vcb->Anchor[i],
+                                                   Vcb->Anchor[i],
+                                                   &ident)))
             {
 
                 Vcb->Anchor[i] = 0;
@@ -1742,9 +1809,8 @@ UDFHasOtherFsBootSector(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
     process Primary volume descriptor
  */
 void
-UDFLoadPVolDesc(
-    PVCB Vcb,
-    int8 *Buf // pointer to buffer containing PVD
+UDFLoadPVolDesc(PVCB Vcb,
+                int8 *Buf // pointer to buffer containing PVD
 )
 {
     struct PrimaryVolDesc *pvoldesc;
@@ -1789,11 +1855,10 @@ UDFLoadPVolDesc(
    load Logical volume integrity descriptor
  */
 NTSTATUS
-UDFLoadLogicalVolInt(
-    IN PIRP_CONTEXT IrpContext,
-    PDEVICE_OBJECT DeviceObject,
-    PVCB Vcb,
-    extent_ad loc)
+UDFLoadLogicalVolInt(IN PIRP_CONTEXT IrpContext,
+                     PDEVICE_OBJECT DeviceObject,
+                     PVCB Vcb,
+                     extent_ad loc)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     uint32 Len;
@@ -2084,12 +2149,11 @@ UDFLoadLogicalVolInt(
     load Logical volume descriptor
  */
 NTSTATUS
-UDFLoadLogicalVol(
-    IN PIRP_CONTEXT IrpContext,
-    PDEVICE_OBJECT DeviceObject,
-    PVCB Vcb,
-    int8 *Buf,
-    lb_addr *fileset)
+UDFLoadLogicalVol(IN PIRP_CONTEXT IrpContext,
+                  PDEVICE_OBJECT DeviceObject,
+                  PVCB Vcb,
+                  int8 *Buf,
+                  lb_addr *fileset)
 {
     struct LogicalVolDesc *lvd = (struct LogicalVolDesc *)Buf;
     uint16 i, offset;
@@ -2129,8 +2193,9 @@ UDFLoadLogicalVol(
     UDFPrint(("UDF: numPartitionMaps = %x\n", lvd->numPartitionMaps));
     // walk through all available part maps
     for (i = 0, offset = 0; i < Vcb->PartitionMaps && offset < lvd->mapTableLength;
-         i++, offset +=
-              ((struct GenericPartitionMap *)(((uint8 *)(lvd + 1)) + offset))->partitionMapLength)
+         i++,
+        offset +=
+         ((struct GenericPartitionMap *)(((uint8 *)(lvd + 1)) + offset))->partitionMapLength)
     {
         struct GenericPartitionMap *gpm =
             (struct GenericPartitionMap *)(((uint8 *)(lvd + 1)) + offset);
@@ -2171,9 +2236,9 @@ UDFLoadLogicalVol(
                 }
                 status = STATUS_SUCCESS;
             }
-            else if (!strncmp(
-                         (int8 *)&(upm2->partIdent.ident), UDF_ID_SPARABLE,
-                         strlen(UDF_ID_SPARABLE)))
+            else if (!strncmp((int8 *)&(upm2->partIdent.ident),
+                              UDF_ID_SPARABLE,
+                              strlen(UDF_ID_SPARABLE)))
             {
                 UDFPrint(("Load sparing table\n"));
                 PSPARABLE_PARTITION_MAP spm =
@@ -2181,9 +2246,9 @@ UDFLoadLogicalVol(
                 Vcb->Partitions[i].PartitionType = UDF_SPARABLE_MAP15;
                 status = UDFLoadSparingTable(IrpContext, Vcb, spm);
             }
-            else if (!strncmp(
-                         (int8 *)&(upm2->partIdent.ident), UDF_ID_METADATA,
-                         strlen(UDF_ID_METADATA)))
+            else if (!strncmp((int8 *)&(upm2->partIdent.ident),
+                              UDF_ID_METADATA,
+                              strlen(UDF_ID_METADATA)))
             {
                 UDFPrint(("Found metadata partition\n"));
                 PMETADATA_PARTITION_MAP mpm =
@@ -2201,8 +2266,11 @@ UDFLoadLogicalVol(
                 UDFPrint(
                     ("Metadata FE %x, mirror FE %x, bitmap FE %x, alloc unit %x, align %x, flags "
                      "%x\n",
-                     mpm->metadataFELocation, mpm->metadataMirrorFELocation,
-                     mpm->metadataBitmapFELocation, mpm->allocationUnit, mpm->alignmentUnit,
+                     mpm->metadataFELocation,
+                     mpm->metadataMirrorFELocation,
+                     mpm->metadataBitmapFELocation,
+                     mpm->allocationUnit,
+                     mpm->alignmentUnit,
                      mpm->flags));
             }
             else
@@ -2220,9 +2288,9 @@ UDFLoadLogicalVol(
         // remember FileSet location
         long_ad *la = (long_ad *)&(lvd->logicalVolContentsUse[0]);
         *fileset = (la->extLocation);
-        UDFPrint(
-            ("FileSet found in LogicalVolDesc at block=%x, partition=%d\n",
-             fileset->logicalBlockNum, fileset->partitionReferenceNum));
+        UDFPrint(("FileSet found in LogicalVolDesc at block=%x, partition=%d\n",
+                  fileset->logicalBlockNum,
+                  fileset->partitionReferenceNum));
     }
     if (NT_SUCCESS(status))
     {
@@ -2284,9 +2352,9 @@ UDFLoadBogusLogicalVol(PDEVICE_OBJECT DeviceObject, PVCB Vcb, int8 *Buf, lb_addr
         //        long_ad *la = (long_ad *)&(lvd->logicalVolContentsUse[0]);
         fileset->logicalBlockNum = 0;
         fileset->partitionReferenceNum = 0;
-        UDFPrint(
-            ("FileSet found in LogicalVolDesc at block=%x, partition=%d\n",
-             fileset->logicalBlockNum, fileset->partitionReferenceNum));
+        UDFPrint(("FileSet found in LogicalVolDesc at block=%x, partition=%d\n",
+                  fileset->logicalBlockNum,
+                  fileset->partitionReferenceNum));
     }
     return STATUS_SUCCESS;
 } // end UDFLoadBogusLogicalVol()
@@ -2323,10 +2391,12 @@ UDFAddXSpaceBitmap(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 RefPartNum
         locAddr.partitionReferenceNum = (uint16)RefPartNum;
         locAddr.logicalBlockNum = bm->extPosition;
         // read header of the Bitmap
-        if (!NT_SUCCESS(
-                status = UDFReadTagged(
-                    IrpContext, Vcb, tmp, lba = UDFPartLbaToPhys(Vcb, &locAddr),
-                    locAddr.logicalBlockNum, &Ident)))
+        if (!NT_SUCCESS(status = UDFReadTagged(IrpContext,
+                                               Vcb,
+                                               tmp,
+                                               lba = UDFPartLbaToPhys(Vcb, &locAddr),
+                                               locAddr.logicalBlockNum,
+                                               &Ident)))
         {
         err_addxsbm_1:
             DbgFreePool(tmp);
@@ -2339,9 +2409,13 @@ UDFAddXSpaceBitmap(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 RefPartNum
         }
 
         // read the whole Bitmap
-        if (!NT_SUCCESS(
-                status = UDFReadData(
-                    IrpContext, Vcb, FALSE, ((uint64)lba) << Vcb->SectorShift, Length, FALSE, tmp)))
+        if (!NT_SUCCESS(status = UDFReadData(IrpContext,
+                                             Vcb,
+                                             FALSE,
+                                             ((uint64)lba) << Vcb->SectorShift,
+                                             Length,
+                                             FALSE,
+                                             tmp)))
             goto err_addxsbm_1;
 
         lim = min(i + (lim2 = ((PSPACE_BITMAP_DESC)tmp)->numOfBits), Vcb->FSBM_BitCount);
@@ -2380,11 +2454,10 @@ UDFAddXSpaceBitmap(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 RefPartNum
     This routine adds given Bitmap to existing one
  */
 NTSTATUS
-UDFVerifyXSpaceBitmap(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN uint32 RefPartNum,
-    IN PSHORT_AD bm)
+UDFVerifyXSpaceBitmap(IN PIRP_CONTEXT IrpContext,
+                      IN PVCB Vcb,
+                      IN uint32 RefPartNum,
+                      IN PSHORT_AD bm)
 {
     int8 *tmp;
     //    int8* tmp_bm;
@@ -2413,10 +2486,12 @@ UDFVerifyXSpaceBitmap(
         locAddr.partitionReferenceNum = (uint16)RefPartNum;
         locAddr.logicalBlockNum = bm->extPosition;
         // read header of the Bitmap
-        if (!NT_SUCCESS(
-                status = UDFReadTagged(
-                    IrpContext, Vcb, tmp, lba = UDFPartLbaToPhys(Vcb, &locAddr),
-                    locAddr.logicalBlockNum, &Ident)))
+        if (!NT_SUCCESS(status = UDFReadTagged(IrpContext,
+                                               Vcb,
+                                               tmp,
+                                               lba = UDFPartLbaToPhys(Vcb, &locAddr),
+                                               locAddr.logicalBlockNum,
+                                               &Ident)))
         {
         err_vfyxsbm_1:
             DbgFreePool(tmp);
@@ -2429,9 +2504,13 @@ UDFVerifyXSpaceBitmap(
             goto err_vfyxsbm_1;
         }
         // read the whole Bitmap
-        if (!NT_SUCCESS(
-                status = UDFReadData(
-                    IrpContext, Vcb, FALSE, ((uint64)lba) << Vcb->SectorShift, Length, FALSE, tmp)))
+        if (!NT_SUCCESS(status = UDFReadData(IrpContext,
+                                             Vcb,
+                                             FALSE,
+                                             ((uint64)lba) << Vcb->SectorShift,
+                                             Length,
+                                             FALSE,
+                                             tmp)))
             goto err_vfyxsbm_1;
 
         // lim = min(i + ((lim2 = ((PSPACE_BITMAP_DESC)tmp)->numOfBits) <<
@@ -2543,12 +2622,11 @@ UDFDelXSpaceBitmap(
     parameters & input data
  */
 NTSTATUS
-UDFVerifyFreeSpaceBitmap(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN uint32 RefPartNum,
-    IN PPARTITION_HEADER_DESC phd, // partition header pointing to Bitmaps
-    IN uint32 Lba                  // UnallocSpaceDesc
+UDFVerifyFreeSpaceBitmap(IN PIRP_CONTEXT IrpContext,
+                         IN PVCB Vcb,
+                         IN uint32 RefPartNum,
+                         IN PPARTITION_HEADER_DESC phd, // partition header pointing to Bitmaps
+                         IN uint32 Lba                  // UnallocSpaceDesc
 )
 {
     NTSTATUS status;
@@ -2564,9 +2642,10 @@ UDFVerifyFreeSpaceBitmap(
     if (phd)
     {
         // read unallocated Bitmap
-        if (!NT_SUCCESS(
-                status = UDFVerifyXSpaceBitmap(
-                    IrpContext, Vcb, RefPartNum, &(phd->unallocatedSpaceBitmap))))
+        if (!NT_SUCCESS(status = UDFVerifyXSpaceBitmap(IrpContext,
+                                                       Vcb,
+                                                       RefPartNum,
+                                                       &(phd->unallocatedSpaceBitmap))))
             return status;
 
         if (phd->unallocatedSpaceTable.extPosition || phd->freedSpaceTable.extPosition ||
@@ -2593,9 +2672,9 @@ UDFVerifyFreeSpaceBitmap(
             return NT_SUCCESS(status) ? STATUS_INSUFFICIENT_RESOURCES : status;
         }
 
-        RtlCopyMemory(
-            (int8 *)Extent, AllocDesc + sizeof(UNALLOC_SPACE_DESC),
-            (((PUNALLOC_SPACE_DESC)AllocDesc)->numAllocDescs + 1) * sizeof(EXTENT_AD));
+        RtlCopyMemory((int8 *)Extent,
+                      AllocDesc + sizeof(UNALLOC_SPACE_DESC),
+                      (((PUNALLOC_SPACE_DESC)AllocDesc)->numAllocDescs + 1) * sizeof(EXTENT_AD));
         locAddr.partitionReferenceNum = (uint16)RefPartNum;
         // read extent is recorded with relative addresses
         // so, we should convert it to suitable form
@@ -2621,8 +2700,8 @@ UDFVerifyFreeSpaceBitmap(
                 Lba = Extent[i].extLocation & UDF_EXTENT_LENGTH_MASK;
                 /* The continuation is merged into Extent below; allocating a
                  * new Extent here lost the one being built. */
-                if (!NT_SUCCESS(
-                        status = UDFReadTagged(IrpContext, Vcb, AllocDesc, Lba, Lba, &Ident)))
+                if (!NT_SUCCESS(status =
+                                    UDFReadTagged(IrpContext, Vcb, AllocDesc, Lba, Lba, &Ident)))
                 {
                     MyFreePool__(Extent);
                     MyFreePool__(AllocDesc);
@@ -2631,16 +2710,19 @@ UDFVerifyFreeSpaceBitmap(
                 if (Ident == TID_UNALLOC_SPACE_DESC)
                 {
 
-                    if (!(l = MyReallocPool__(
-                              (int8 *)Extent, l, (int8 **)&Extent, i * sizeof(EXTENT_MAP))))
+                    if (!(l = MyReallocPool__((int8 *)Extent,
+                                              l,
+                                              (int8 **)&Extent,
+                                              i * sizeof(EXTENT_MAP))))
                     {
                         MyFreePool__(Extent);
                         MyFreePool__(AllocDesc);
                         return STATUS_INSUFFICIENT_RESOURCES;
                     }
                     Extent[i].extLength = Extent[i].extLocation = 0;
-                    Extent = UDFMergeMappings(
-                        Extent, (PEXTENT_MAP)(AllocDesc + sizeof(UNALLOC_SPACE_DESC)));
+                    Extent =
+                        UDFMergeMappings(Extent,
+                                         (PEXTENT_MAP)(AllocDesc + sizeof(UNALLOC_SPACE_DESC)));
 #ifdef UDF_DBG
                 }
                 else
@@ -2663,12 +2745,11 @@ UDFVerifyFreeSpaceBitmap(
     parameters & input data
  */
 NTSTATUS
-UDFBuildFreeSpaceBitmap(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN uint32 RefPartNum,
-    IN PPARTITION_HEADER_DESC phd, // partition header pointing to Bitmaps
-    IN uint32 Lba                  // UnallocSpaceDesc
+UDFBuildFreeSpaceBitmap(IN PIRP_CONTEXT IrpContext,
+                        IN PVCB Vcb,
+                        IN uint32 RefPartNum,
+                        IN PPARTITION_HEADER_DESC phd, // partition header pointing to Bitmaps
+                        IN uint32 Lba                  // UnallocSpaceDesc
 )
 {
     NTSTATUS status = STATUS_SUCCESS;
@@ -2712,9 +2793,10 @@ UDFBuildFreeSpaceBitmap(
         if (!Vcb->BitmapFcb)
         {
             // Legacy path: read bitmap from disk into NonPagedPool buffer
-            if (!NT_SUCCESS(
-                    status = UDFAddXSpaceBitmap(
-                        IrpContext, Vcb, RefPartNum, &phd->unallocatedSpaceBitmap)))
+            if (!NT_SUCCESS(status = UDFAddXSpaceBitmap(IrpContext,
+                                                        Vcb,
+                                                        RefPartNum,
+                                                        &phd->unallocatedSpaceBitmap)))
                 return status;
         }
         // else: bitmap data already loaded from cache stream
@@ -2742,9 +2824,9 @@ UDFBuildFreeSpaceBitmap(
             return NT_SUCCESS(status) ? STATUS_INSUFFICIENT_RESOURCES : status;
         }
 
-        RtlCopyMemory(
-            (int8 *)Extent, AllocDesc + sizeof(UNALLOC_SPACE_DESC),
-            (((PUNALLOC_SPACE_DESC)AllocDesc)->numAllocDescs + 1) * sizeof(EXTENT_AD));
+        RtlCopyMemory((int8 *)Extent,
+                      AllocDesc + sizeof(UNALLOC_SPACE_DESC),
+                      (((PUNALLOC_SPACE_DESC)AllocDesc)->numAllocDescs + 1) * sizeof(EXTENT_AD));
         locAddr.partitionReferenceNum = (uint16)RefPartNum;
         // read extent is recorded with relative addresses
         // so, we should convert it to suitable form
@@ -2770,8 +2852,8 @@ UDFBuildFreeSpaceBitmap(
                 Lba = Extent[i].extLocation & UDF_EXTENT_LENGTH_MASK;
                 /* The continuation is merged into Extent below; allocating a
                  * new Extent here lost the one being built. */
-                if (!NT_SUCCESS(
-                        status = UDFReadTagged(IrpContext, Vcb, AllocDesc, Lba, Lba, &Ident)))
+                if (!NT_SUCCESS(status =
+                                    UDFReadTagged(IrpContext, Vcb, AllocDesc, Lba, Lba, &Ident)))
                 {
                     MyFreePool__(Extent);
                     MyFreePool__(AllocDesc);
@@ -2780,16 +2862,19 @@ UDFBuildFreeSpaceBitmap(
                 if (Ident == TID_UNALLOC_SPACE_DESC)
                 {
 
-                    if (!(l = MyReallocPool__(
-                              (int8 *)Extent, l, (int8 **)&Extent, i * sizeof(EXTENT_MAP))))
+                    if (!(l = MyReallocPool__((int8 *)Extent,
+                                              l,
+                                              (int8 **)&Extent,
+                                              i * sizeof(EXTENT_MAP))))
                     {
                         MyFreePool__(Extent);
                         MyFreePool__(AllocDesc);
                         return STATUS_INSUFFICIENT_RESOURCES;
                     }
                     Extent[i].extLength = Extent[i].extLocation = 0;
-                    Extent = UDFMergeMappings(
-                        Extent, (PEXTENT_MAP)(AllocDesc + sizeof(UNALLOC_SPACE_DESC)));
+                    Extent =
+                        UDFMergeMappings(Extent,
+                                         (PEXTENT_MAP)(AllocDesc + sizeof(UNALLOC_SPACE_DESC)));
 
                     // If the descriptor was not found, Extent will contain gibberish
                     UnallocSpaceExtent = TRUE;
@@ -2900,9 +2985,9 @@ UDFLoadPartDesc(PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
                 if (phd->unallocatedSpaceBitmap.extLength)
                 {
                     Vcb->Partitions[i].UspaceBitmap = phd->unallocatedSpaceBitmap.extPosition;
-                    UDFPrint(
-                        ("unallocatedSpaceBitmap (part %d) @ %x\n", i,
-                         Vcb->Partitions[i].UspaceBitmap));
+                    UDFPrint(("unallocatedSpaceBitmap (part %d) @ %x\n",
+                              i,
+                              Vcb->Partitions[i].UspaceBitmap));
                 }
 #ifdef UDF_DBG
                 if (phd->partitionIntegrityTable.extLength)
@@ -2930,9 +3015,8 @@ UDFLoadPartDesc(PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
                     Vcb->Partitions[Vcb->MetadataRef].PartitionType == UDF_METADATA_MAP25 &&
                     p->partitionLength <= 128U * 1024U * 1024U;
                 if (deferPhysicalBitmap)
-                    UDFPrint(
-                        ("UDFS physical bitmap: volume-checkpoint writer, %lu blocks\n",
-                         (ULONG)p->partitionLength));
+                    UDFPrint(("UDFS physical bitmap: volume-checkpoint writer, %lu blocks\n",
+                              (ULONG)p->partitionLength));
                 if (phd->unallocatedSpaceBitmap.extLength &&
                     !(phd->unallocatedSpaceBitmap.extLength >> 30) && !Vcb->BitmapFcb &&
                     !deferPhysicalBitmap)
@@ -2963,9 +3047,12 @@ UDFLoadPartDesc(PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
                                 ULONG pinLen =
                                     min((ULONG)BITMAP_PIN_GRANULARITY,
                                         (ULONG)Vcb->BitmapFcb->Header.AllocationSize.QuadPart);
-                                CcPinRead(
-                                    Vcb->BitmapStreamFileObject, &pinOfs, pinLen, TRUE,
-                                    &Vcb->BitmapBcb, &pinBuf);
+                                CcPinRead(Vcb->BitmapStreamFileObject,
+                                          &pinOfs,
+                                          pinLen,
+                                          TRUE,
+                                          &Vcb->BitmapBcb,
+                                          &pinBuf);
                             }
                             _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
                             {
@@ -2988,14 +3075,15 @@ UDFLoadPartDesc(PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
                                     min((ULONG)BITMAP_PIN_GRANULARITY,
                                         (ULONG)Vcb->BitmapFcb->Header.AllocationSize.QuadPart);
 
-                                UDFPrint(
-                                    ("UDF BM: SBD numOfBits=%x numOfBytes=%x bmLength=%x\n",
-                                     Sbd->numOfBits, Sbd->numOfBytes, bmLength));
-                                UDFPrint(
-                                    ("UDF BM: FSBM_BitCount=%x FSBM_ByteCount=%x "
-                                     "BitmapDataOffset=%x\n",
-                                     Vcb->FSBM_BitCount, Vcb->FSBM_ByteCount,
-                                     Vcb->BitmapDataOffset));
+                                UDFPrint(("UDF BM: SBD numOfBits=%x numOfBytes=%x bmLength=%x\n",
+                                          Sbd->numOfBits,
+                                          Sbd->numOfBytes,
+                                          bmLength));
+                                UDFPrint(("UDF BM: FSBM_BitCount=%x FSBM_ByteCount=%x "
+                                          "BitmapDataOffset=%x\n",
+                                          Vcb->FSBM_BitCount,
+                                          Vcb->FSBM_ByteCount,
+                                          Vcb->BitmapDataOffset));
 
                                 // Unpin — data will be pinned on demand
                                 UDFUnpinBitmapPage(Vcb);
@@ -3052,10 +3140,12 @@ UDFLoadPartDesc(PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
     }
     else
     {
-        UDFPrint(
-            ("Partition (%d:%d type %x) starts at physical %x, length %x\n", p->partitionNumber,
-             i - 1, Vcb->Partitions[i - 1].PartitionType, Vcb->Partitions[i - 1].PartitionRoot,
-             Vcb->Partitions[i - 1].PartitionLen));
+        UDFPrint(("Partition (%d:%d type %x) starts at physical %x, length %x\n",
+                  p->partitionNumber,
+                  i - 1,
+                  Vcb->Partitions[i - 1].PartitionType,
+                  Vcb->Partitions[i - 1].PartitionRoot,
+                  Vcb->Partitions[i - 1].PartitionLen));
     }
 #endif // UDF_DBG
     return STATUS_SUCCESS;
@@ -3133,9 +3223,9 @@ UDFVerifyPartDesc(IN PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
                     {
                         UDFPrint(("Warning: both USpaceBitmaps have same location\n"));
                     }
-                    UDFPrint(
-                        ("unallocatedSpaceBitmap (part %d) @ %x\n", i,
-                         Vcb->Partitions[i].UspaceBitmap));
+                    UDFPrint(("unallocatedSpaceBitmap (part %d) @ %x\n",
+                              i,
+                              Vcb->Partitions[i].UspaceBitmap));
                 }
 #ifdef UDF_DBG
                 if (phd->partitionIntegrityTable.extLength)
@@ -3178,10 +3268,12 @@ UDFVerifyPartDesc(IN PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
     }
     else
     {
-        UDFPrint(
-            ("Partition (%d:%d type %x) starts at physical %x, length %x\n", p->partitionNumber,
-             i - 1, Vcb->Partitions[i - 1].PartitionType, Vcb->Partitions[i - 1].PartitionRoot,
-             Vcb->Partitions[i - 1].PartitionLen));
+        UDFPrint(("Partition (%d:%d type %x) starts at physical %x, length %x\n",
+                  p->partitionNumber,
+                  i - 1,
+                  Vcb->Partitions[i - 1].PartitionType,
+                  Vcb->Partitions[i - 1].PartitionRoot,
+                  Vcb->Partitions[i - 1].PartitionLen));
     }
 #endif // UDF_DBG
     return STATUS_SUCCESS;
@@ -3191,13 +3283,12 @@ UDFVerifyPartDesc(IN PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
     This routine scans VDS & fills special array with Desc locations
  */
 NTSTATUS
-UDFReadVDS(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN uint32 block,
-    IN uint32 lastblock,
-    IN PUDF_VDS_RECORD vds,
-    IN int8 *Buf)
+UDFReadVDS(IN PIRP_CONTEXT IrpContext,
+           IN PVCB Vcb,
+           IN uint32 block,
+           IN uint32 lastblock,
+           IN PUDF_VDS_RECORD vds,
+           IN int8 *Buf)
 {
     NTSTATUS status;
     struct GenericDesc *gd;
@@ -3241,11 +3332,13 @@ UDFReadVDS(
                     }
                     pVDP = (struct VolDescPtr *)Buf;
                     UDFPrint(("multipart VDS...\n"));
-                    return UDFReadVDS(
-                        IrpContext, Vcb, pVDP->nextVolDescSeqExt.extLocation,
-                        pVDP->nextVolDescSeqExt.extLocation +
-                            (pVDP->nextVolDescSeqExt.extLength >> Vcb->SectorShift),
-                        vds, Buf);
+                    return UDFReadVDS(IrpContext,
+                                      Vcb,
+                                      pVDP->nextVolDescSeqExt.extLocation,
+                                      pVDP->nextVolDescSeqExt.extLocation +
+                                          (pVDP->nextVolDescSeqExt.extLength >> Vcb->SectorShift),
+                                      vds,
+                                      Buf);
                 }
             }
             break;
@@ -3310,14 +3403,13 @@ UDFLoadUnallocatedSpaceDesc(IN PVCB Vcb, int8 *Buf)
     Process a main/reserve volume descriptor sequence.
 */
 NTSTATUS
-UDFProcessSequence(
-    IN PIRP_CONTEXT IrpContext,
-    IN PDEVICE_OBJECT DeviceObject,
-    IN PVCB Vcb,
-    IN uint32 block,
-    IN uint32 lastblock,
-    OUT lb_addr *fileset,
-    OUT UDF_VDS_RECORD *volDesc)
+UDFProcessSequence(IN PIRP_CONTEXT IrpContext,
+                   IN PDEVICE_OBJECT DeviceObject,
+                   IN PVCB Vcb,
+                   IN uint32 block,
+                   IN uint32 lastblock,
+                   OUT lb_addr *fileset,
+                   OUT UDF_VDS_RECORD *volDesc)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     int8 *Buf = (int8 *)MyAllocatePool__(NonPagedPool, Vcb->SectorSize);
@@ -3342,9 +3434,12 @@ UDFProcessSequence(
         {
             if (vds[i].block)
             {
-                if (!NT_SUCCESS(
-                        RC = UDFReadTagged(
-                            IrpContext, Vcb, Buf, vds[i].block, vds[i].block, &ident)))
+                if (!NT_SUCCESS(RC = UDFReadTagged(IrpContext,
+                                                   Vcb,
+                                                   Buf,
+                                                   vds[i].block,
+                                                   vds[i].block,
+                                                   &ident)))
                     try_return(RC);
 
                 if (i == VDS_POS_PRIMARY_VOL_DESC)
@@ -3427,14 +3522,13 @@ UDFProcessSequence(
     Verifies a main/reserve volume descriptor sequence.
 */
 NTSTATUS
-UDFVerifySequence(
-    IN PIRP_CONTEXT IrpContext,
-    IN PDEVICE_OBJECT DeviceObject,
-    IN PVCB Vcb,
-    IN uint32 block,
-    IN uint32 lastblock,
-    OUT lb_addr *fileset,
-    OUT UDF_VDS_RECORD *volDesc)
+UDFVerifySequence(IN PIRP_CONTEXT IrpContext,
+                  IN PDEVICE_OBJECT DeviceObject,
+                  IN PVCB Vcb,
+                  IN uint32 block,
+                  IN uint32 lastblock,
+                  OUT lb_addr *fileset,
+                  OUT UDF_VDS_RECORD *volDesc)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     int8 *Buf = (int8 *)MyAllocatePool__(NonPagedPool, Vcb->SectorSize);
@@ -3459,9 +3553,12 @@ UDFVerifySequence(
         {
             if (vds[i].block)
             {
-                if (!NT_SUCCESS(
-                        RC = UDFReadTagged(
-                            IrpContext, Vcb, Buf, vds[i].block, vds[i].block, &ident)))
+                if (!NT_SUCCESS(RC = UDFReadTagged(IrpContext,
+                                                   Vcb,
+                                                   Buf,
+                                                   vds[i].block,
+                                                   vds[i].block,
+                                                   &ident)))
                     try_return(RC);
 
                 if (i == VDS_POS_PRIMARY_VOL_DESC)
@@ -3539,14 +3636,15 @@ UDFLoadFileset(IN PVCB Vcb, IN PFILE_SET_DESC fset, OUT lb_addr *root, OUT lb_ad
     *root = fset->rootDirectoryICB.extLocation;
     Vcb->SerialNumber = fset->descTag.tagSerialNum;
     Vcb->PhSerialNumber = GetPhSerialNum(fset);
-    UDFPrint((
-        "Rootdir at block=%x, partition=%d\n", root->logicalBlockNum, root->partitionReferenceNum));
+    UDFPrint(("Rootdir at block=%x, partition=%d\n",
+              root->logicalBlockNum,
+              root->partitionReferenceNum));
     if (sysstream)
     {
         *sysstream = fset->streamDirectoryICB.extLocation;
-        UDFPrint(
-            ("SysStream at block=%x, partition=%d\n", sysstream->logicalBlockNum,
-             sysstream->partitionReferenceNum));
+        UDFPrint(("SysStream at block=%x, partition=%d\n",
+                  sysstream->logicalBlockNum,
+                  sysstream->partitionReferenceNum));
     }
 #define CUR_IDENT_SZ (sizeof(fset->logicalVolIdent))
     if (Vcb->VolIdent.Buffer)
@@ -3566,11 +3664,10 @@ UDFLoadFileset(IN PVCB Vcb, IN PFILE_SET_DESC fset, OUT lb_addr *root, OUT lb_ad
     load partition info
  */
 NTSTATUS
-UDFLoadPartition(
-    IN PIRP_CONTEXT IrpContext,
-    IN PDEVICE_OBJECT DeviceObject,
-    IN PVCB Vcb,
-    OUT lb_addr *fileset)
+UDFLoadPartition(IN PIRP_CONTEXT IrpContext,
+                 IN PDEVICE_OBJECT DeviceObject,
+                 IN PVCB Vcb,
+                 OUT lb_addr *fileset)
 {
     NTSTATUS RC = STATUS_UNRECOGNIZED_VOLUME;
     struct AnchorVolDescPtr *anchor;
@@ -3587,9 +3684,12 @@ UDFLoadPartition(
     // Find first valid anchor
     for (i = 0; i < MAX_ANCHOR_LOCATIONS; i++)
     {
-        if (Vcb->Anchor[i] && (NT_SUCCESS(UDFReadTagged(
-                                  IrpContext, Vcb, Buf, Vcb->Anchor[i],
-                                  Vcb->Anchor[i] - Vcb->SessionStartLba, &ident))))
+        if (Vcb->Anchor[i] && (NT_SUCCESS(UDFReadTagged(IrpContext,
+                                                        Vcb,
+                                                        Buf,
+                                                        Vcb->Anchor[i],
+                                                        Vcb->Anchor[i] - Vcb->SessionStartLba,
+                                                        &ident))))
         {
             break;
         }
@@ -3633,8 +3733,13 @@ UDFLoadPartition(
             MyFreePool__(Vcb->LVid);
         Vcb->LVid = NULL;
 
-        RC = UDFProcessSequence(
-            IrpContext, DeviceObject, Vcb, reserve_s, reserve_e, fileset, &reserveVolDesc);
+        RC = UDFProcessSequence(IrpContext,
+                                DeviceObject,
+                                Vcb,
+                                reserve_s,
+                                reserve_e,
+                                fileset,
+                                &reserveVolDesc);
 
         if (NT_SUCCESS(RC))
         {
@@ -3650,8 +3755,13 @@ UDFLoadPartition(
         Vcb->VDS1 = main_s;
         Vcb->PVolDescAddr = mainVolDesc;
 
-        if (NT_SUCCESS(UDFVerifySequence(
-                IrpContext, DeviceObject, Vcb, reserve_s, reserve_e, fileset, &reserveVolDesc)))
+        if (NT_SUCCESS(UDFVerifySequence(IrpContext,
+                                         DeviceObject,
+                                         Vcb,
+                                         reserve_s,
+                                         reserve_e,
+                                         fileset,
+                                         &reserveVolDesc)))
         {
             UDFPrint(("-----------------------------------\n"));
             Vcb->VDS2_Len = reserve_e - reserve_s;
@@ -3678,11 +3788,10 @@ UDFLoadPartition(
     FileSet
  */
 NTSTATUS
-UDFFindLastFileSet(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN lb_addr *Addr, // Addr for the 1st FileSet
-    IN OUT PFILE_SET_DESC FileSetDesc)
+UDFFindLastFileSet(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN lb_addr *Addr, // Addr for the 1st FileSet
+                   IN OUT PFILE_SET_DESC FileSetDesc)
 {
     NTSTATUS status;
     uint32 relLocExt = Addr->logicalBlockNum;
@@ -3789,10 +3898,9 @@ UDFLoadSparingTable(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PSPARABLE_PARTIT
         if (NT_SUCCESS(status) && (SparTable->descTag.tagIdent == TID_UNUSED_DESC))
         {
 
-            BC2 =
-                ((sizeof(SPARING_TABLE) + SparTable->reallocationTableLen * sizeof(SparingEntry) +
-                  Vcb->SectorSize - 1) >>
-                 Vcb->SectorShift);
+            BC2 = ((sizeof(SPARING_TABLE) + SparTable->reallocationTableLen * sizeof(SparingEntry) +
+                    Vcb->SectorSize - 1) >>
+                   Vcb->SectorShift);
             if (BC2 > BC)
             {
                 UDFPrint((" sizeSparingTable @%x too long: %x > %x\n", SparTableLoc, BC2, BC));
@@ -3827,10 +3935,11 @@ UDFLoadSparingTable(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PSPARABLE_PARTIT
                 {
                     if (RelocMap[m].mappedLocation == NewRelocMap[n].mappedLocation)
                     {
-                        UDFPrint(
-                            ("  dup @%x (%x) vs @%x (%x)\n", RelocMap[m].origLocation,
-                             RelocMap[m].mappedLocation, NewRelocMap[m].origLocation,
-                             NewRelocMap[m].mappedLocation));
+                        UDFPrint(("  dup @%x (%x) vs @%x (%x)\n",
+                                  RelocMap[m].origLocation,
+                                  RelocMap[m].mappedLocation,
+                                  NewRelocMap[m].origLocation,
+                                  NewRelocMap[m].mappedLocation));
                         merged = FALSE;
                     }
                     if ((RelocMap[m].origLocation == NewRelocMap[n].origLocation) &&
@@ -3838,19 +3947,20 @@ UDFLoadSparingTable(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PSPARABLE_PARTIT
                         (RelocMap[m].origLocation != SPARING_LOC_AVAILABLE) &&
                         (RelocMap[m].origLocation != SPARING_LOC_CORRUPTED))
                     {
-                        UDFPrint(
-                            ("  conflict @%x (%x) vs @%x (%x)\n", RelocMap[m].origLocation,
-                             RelocMap[m].mappedLocation, NewRelocMap[n].origLocation,
-                             NewRelocMap[n].mappedLocation));
+                        UDFPrint(("  conflict @%x (%x) vs @%x (%x)\n",
+                                  RelocMap[m].origLocation,
+                                  RelocMap[m].mappedLocation,
+                                  NewRelocMap[n].origLocation,
+                                  NewRelocMap[n].mappedLocation));
                         merged = FALSE;
                     }
                 }
                 if (merged)
                 {
                     RelocMap[Vcb->SparingCount] = NewRelocMap[n];
-                    UDFPrint(
-                        ("  reloc %x -> %x\n", RelocMap[Vcb->SparingCount].origLocation,
-                         RelocMap[Vcb->SparingCount].mappedLocation));
+                    UDFPrint(("  reloc %x -> %x\n",
+                              RelocMap[Vcb->SparingCount].origLocation,
+                              RelocMap[Vcb->SparingCount].mappedLocation));
                     Vcb->SparingCount++;
                     if (RelocMap[Vcb->SparingCount].origLocation == SPARING_LOC_AVAILABLE)
                     {
@@ -3897,10 +4007,9 @@ UDFCheckZeroBuf(IN int8 *Buf, IN uint32 Length)
     check if this is an UDF-formatted disk
 */
 NTSTATUS
-UDFGetDiskInfoAndVerify(
-    IN PIRP_CONTEXT IrpContext,
-    IN PDEVICE_OBJECT DeviceObject, // the target device object
-    IN PVCB Vcb                     // Volume control block from this DevObj
+UDFGetDiskInfoAndVerify(IN PIRP_CONTEXT IrpContext,
+                        IN PDEVICE_OBJECT DeviceObject, // the target device object
+                        IN PVCB Vcb                     // Volume control block from this DevObj
 )
 {
     NTSTATUS RC = STATUS_UNRECOGNIZED_VOLUME;

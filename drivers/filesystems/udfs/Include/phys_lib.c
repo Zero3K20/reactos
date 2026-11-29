@@ -57,9 +57,8 @@
 // Local functions:
 
 uint32
-UDFFixFPAddress(
-    IN PVCB Vcb, // Volume control block from this DevObj
-    IN uint32 Lba);
+UDFFixFPAddress(IN PVCB Vcb, // Volume control block from this DevObj
+                IN uint32 Lba);
 
 NTSTATUS
 UDFReallocTrackMap(IN PVCB Vcb, IN uint32 TrackNum)
@@ -90,13 +89,12 @@ UDFReallocTrackMap(IN PVCB Vcb, IN uint32 TrackNum)
 *************************************************************************/
 
 static NTSTATUS
-UDFSendSectorIoChunk(
-    IN PIRP_CONTEXT IrpContext,
-    IN PDEVICE_OBJECT TargetDeviceObject,
-    IN PVOID Buffer,
-    IN ULONG ByteCount,
-    IN LONGLONG Offset,
-    IN BOOLEAN IsWrite)
+UDFSendSectorIoChunk(IN PIRP_CONTEXT IrpContext,
+                     IN PDEVICE_OBJECT TargetDeviceObject,
+                     IN PVOID Buffer,
+                     IN ULONG ByteCount,
+                     IN LONGLONG Offset,
+                     IN BOOLEAN IsWrite)
 {
     KEVENT Event;
     LARGE_INTEGER ROffset;
@@ -110,9 +108,12 @@ UDFSendSectorIoChunk(
 
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
 
-    Irp = IoBuildAsynchronousFsdRequest(
-        IsWrite ? IRP_MJ_WRITE : IRP_MJ_READ, TargetDeviceObject, Buffer, ByteCount, &ROffset,
-        NULL);
+    Irp = IoBuildAsynchronousFsdRequest(IsWrite ? IRP_MJ_WRITE : IRP_MJ_READ,
+                                        TargetDeviceObject,
+                                        Buffer,
+                                        ByteCount,
+                                        &ROffset,
+                                        NULL);
 
     if (!Irp)
     {
@@ -176,13 +177,12 @@ UDFSendSectorIoChunk(
 *************************************************************************/
 
 static NTSTATUS
-UDFSendSectorIo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PDEVICE_OBJECT TargetDeviceObject,
-    IN PVOID Buffer,
-    IN ULONG ByteCount,
-    IN LONGLONG Offset,
-    IN BOOLEAN IsWrite)
+UDFSendSectorIo(IN PIRP_CONTEXT IrpContext,
+                IN PDEVICE_OBJECT TargetDeviceObject,
+                IN PVOID Buffer,
+                IN ULONG ByteCount,
+                IN LONGLONG Offset,
+                IN BOOLEAN IsWrite)
 {
     PCHAR BufPtr = Buffer;
     ULONG ChunkLen = 0;
@@ -222,14 +222,13 @@ UDFSendSectorIo(
 *************************************************************************/
 
 static NTSTATUS
-UDFReadWriteSectorsRaw(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN LONGLONG StartingOffset,
-    IN ULONG ByteCount,
-    IN BOOLEAN ReturnError,
-    IN PVOID Buffer,
-    IN BOOLEAN IsWrite)
+UDFReadWriteSectorsRaw(IN PIRP_CONTEXT IrpContext,
+                       IN PVCB Vcb,
+                       IN LONGLONG StartingOffset,
+                       IN ULONG ByteCount,
+                       IN BOOLEAN ReturnError,
+                       IN PVOID Buffer,
+                       IN BOOLEAN IsWrite)
 {
     NTSTATUS RC = STATUS_SUCCESS;
     PEXTENT_MAP RelocExtent;
@@ -291,9 +290,12 @@ UDFReadWriteSectorsRaw(
 
                 rLba = UDFFixFPAddress(Vcb, rLba);
 
-                RC = UDFSendSectorIo(
-                    IrpContext, Vcb->TargetDeviceObject, Buffer, ByteCount,
-                    ((uint64)rLba) << Vcb->SectorShift, FALSE);
+                RC = UDFSendSectorIo(IrpContext,
+                                     Vcb->TargetDeviceObject,
+                                     Buffer,
+                                     ByteCount,
+                                     ((uint64)rLba) << Vcb->SectorShift,
+                                     FALSE);
 
                 Vcb->VcbState &= ~UDF_VCB_LAST_WRITE;
             }
@@ -304,9 +306,12 @@ UDFReadWriteSectorsRaw(
                 if (!NT_SUCCESS(RC))
                     try_return(RC);
 
-                RC = UDFSendSectorIo(
-                    IrpContext, Vcb->TargetDeviceObject, Buffer, ByteCount,
-                    ((uint64)rLba) << Vcb->SectorShift, TRUE);
+                RC = UDFSendSectorIo(IrpContext,
+                                     Vcb->TargetDeviceObject,
+                                     Buffer,
+                                     ByteCount,
+                                     ((uint64)rLba) << Vcb->SectorShift,
+                                     TRUE);
             }
 
             try_return(RC);
@@ -341,9 +346,12 @@ UDFReadWriteSectorsRaw(
 
                 rLba = UDFFixFPAddress(Vcb, rLba);
 
-                RC = UDFSendSectorIo(
-                    IrpContext, Vcb->TargetDeviceObject, Buffer, FragLength,
-                    ((uint64)rLba) << Vcb->SectorShift, FALSE);
+                RC = UDFSendSectorIo(IrpContext,
+                                     Vcb->TargetDeviceObject,
+                                     Buffer,
+                                     FragLength,
+                                     ((uint64)rLba) << Vcb->SectorShift,
+                                     FALSE);
 
                 Vcb->VcbState &= ~UDF_VCB_LAST_WRITE;
             }
@@ -354,9 +362,12 @@ UDFReadWriteSectorsRaw(
                 if (!NT_SUCCESS(RC))
                     break;
 
-                RC = UDFSendSectorIo(
-                    IrpContext, Vcb->TargetDeviceObject, Buffer, FragLength,
-                    ((uint64)rLba) << Vcb->SectorShift, TRUE);
+                RC = UDFSendSectorIo(IrpContext,
+                                     Vcb->TargetDeviceObject,
+                                     Buffer,
+                                     FragLength,
+                                     ((uint64)rLba) << Vcb->SectorShift,
+                                     TRUE);
             }
 
             if (!NT_SUCCESS(RC))
@@ -387,27 +398,30 @@ UDFReadWriteSectorsRaw(
 /* Sector I/O at the given physical address, with no metadata mirror or
  * copy-on-write handling. For cow.c, which manages both itself. */
 NTSTATUS
-UDFReadWriteSectorsDirect(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN LONGLONG StartingOffset,
-    IN ULONG ByteCount,
-    IN PVOID Buffer,
-    IN BOOLEAN IsWrite)
+UDFReadWriteSectorsDirect(IN PIRP_CONTEXT IrpContext,
+                          IN PVCB Vcb,
+                          IN LONGLONG StartingOffset,
+                          IN ULONG ByteCount,
+                          IN PVOID Buffer,
+                          IN BOOLEAN IsWrite)
 {
-    return UDFReadWriteSectorsRaw(
-        IrpContext, Vcb, StartingOffset, ByteCount, TRUE, Buffer, IsWrite);
+    return UDFReadWriteSectorsRaw(IrpContext,
+                                  Vcb,
+                                  StartingOffset,
+                                  ByteCount,
+                                  TRUE,
+                                  Buffer,
+                                  IsWrite);
 }
 
 NTSTATUS
-UDFReadWriteSectors(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN LONGLONG StartingOffset,
-    IN ULONG ByteCount,
-    IN BOOLEAN ReturnError,
-    IN PVOID Buffer,
-    IN BOOLEAN IsWrite)
+UDFReadWriteSectors(IN PIRP_CONTEXT IrpContext,
+                    IN PVCB Vcb,
+                    IN LONGLONG StartingOffset,
+                    IN ULONG ByteCount,
+                    IN BOOLEAN ReturnError,
+                    IN PVOID Buffer,
+                    IN BOOLEAN IsWrite)
 {
     NTSTATUS status;
     uint32 firstLba, count, i, metadataLbn, mirrorLba, mirrorFlags;
@@ -425,8 +439,13 @@ UDFReadWriteSectors(
     // Write the primary copy before its mirror, including sector updates
     // made by the file-entry and directory paths.  The mirror has its own
     // physical allocation only when the duplicate flag is set.
-    status = UDFReadWriteSectorsRaw(
-        IrpContext, Vcb, StartingOffset, ByteCount, ReturnError, Buffer, IsWrite);
+    status = UDFReadWriteSectorsRaw(IrpContext,
+                                    Vcb,
+                                    StartingOffset,
+                                    ByteCount,
+                                    ReturnError,
+                                    Buffer,
+                                    IsWrite);
     if (!NT_SUCCESS(status) || !IsWrite || !(Vcb->MetadataFlags & UDF_METADATA_DUPLICATED) ||
         !Vcb->MetadataFileInfo || !Vcb->MetadataMirrorFileInfo)
         return status;
@@ -444,18 +463,26 @@ UDFReadWriteSectors(
         if (metadataLbn == LBA_OUT_OF_EXTENT)
             continue;
 
-        mirrorLba = UDFExtentOffsetToLba(
-            Vcb, mirrorMap, ((int64)metadataLbn) << Vcb->SectorShift, NULL, NULL, &mirrorFlags,
-            NULL);
+        mirrorLba = UDFExtentOffsetToLba(Vcb,
+                                         mirrorMap,
+                                         ((int64)metadataLbn) << Vcb->SectorShift,
+                                         NULL,
+                                         NULL,
+                                         &mirrorFlags,
+                                         NULL);
         if (mirrorLba == LBA_OUT_OF_EXTENT || mirrorFlags != EXTENT_RECORDED_ALLOCATED)
         {
             status = STATUS_FILE_CORRUPT_ERROR;
             break;
         }
 
-        status = UDFReadWriteSectorsRaw(
-            IrpContext, Vcb, ((LONGLONG)mirrorLba) << Vcb->SectorShift, Vcb->SectorSize,
-            ReturnError, (PUCHAR)Buffer + (((SIZE_T)i) << Vcb->SectorShift), TRUE);
+        status = UDFReadWriteSectorsRaw(IrpContext,
+                                        Vcb,
+                                        ((LONGLONG)mirrorLba) << Vcb->SectorShift,
+                                        Vcb->SectorSize,
+                                        ReturnError,
+                                        (PUCHAR)Buffer + (((SIZE_T)i) << Vcb->SectorShift),
+                                        TRUE);
         if (!NT_SUCCESS(status))
             break;
     }
@@ -509,12 +536,11 @@ UDFPrepareForWriteOperation(IN PVCB Vcb, IN uint32 Lba, IN uint32 BCount)
     use standard way to determine disk layout (ReadTOC cmd)
  */
 NTSTATUS
-UDFDetermineVolumeLayout(
-    PIRP_CONTEXT IrpContext,
-    PDEVICE_OBJECT DeviceObject,
-    PVCB Vcb,
-    PULONG SessionStartLba,
-    PULONG SessionEndLba)
+UDFDetermineVolumeLayout(PIRP_CONTEXT IrpContext,
+                         PDEVICE_OBJECT DeviceObject,
+                         PVCB Vcb,
+                         PULONG SessionStartLba,
+                         PULONG SessionEndLba)
 {
     NTSTATUS Status;
     CDROM_TOC_LARGE *toc = NULL;
@@ -554,9 +580,14 @@ UDFDetermineVolumeLayout(
 
         RtlZeroMemory(&Command, sizeof(Command));
 
-        Status = UDFPerformDevIoCtrl(
-            IOCTL_CDROM_READ_TOC_EX, DeviceObject, &Command, sizeof(Command), toc,
-            sizeof(CDROM_TOC_LARGE), TRUE, NULL);
+        Status = UDFPerformDevIoCtrl(IOCTL_CDROM_READ_TOC_EX,
+                                     DeviceObject,
+                                     &Command,
+                                     sizeof(Command),
+                                     toc,
+                                     sizeof(CDROM_TOC_LARGE),
+                                     TRUE,
+                                     NULL);
 
         if (!NT_SUCCESS(Status) && (Status != STATUS_INSUFFICIENT_RESOURCES))
         {
@@ -564,9 +595,14 @@ UDFDetermineVolumeLayout(
             // try using the MSF mode
             Command.Msf = 1;
 
-            Status = UDFPerformDevIoCtrl(
-                IOCTL_CDROM_READ_TOC_EX, DeviceObject, &Command, sizeof(Command), toc,
-                sizeof(CDROM_TOC_LARGE), TRUE, NULL);
+            Status = UDFPerformDevIoCtrl(IOCTL_CDROM_READ_TOC_EX,
+                                         DeviceObject,
+                                         &Command,
+                                         sizeof(Command),
+                                         toc,
+                                         sizeof(CDROM_TOC_LARGE),
+                                         TRUE,
+                                         NULL);
         }
 
         if (Status == STATUS_INSUFFICIENT_RESOURCES)
@@ -627,9 +663,14 @@ UDFDetermineVolumeLayout(
             try_return(Status);
         }
         // find 1st and last session
-        Status = UDFPerformDevIoCtrl(
-            IOCTL_CDROM_GET_LAST_SESSION, DeviceObject, NULL, 0, LastSes,
-            sizeof(CDROM_TOC_SESSION_DATA), TRUE, NULL);
+        Status = UDFPerformDevIoCtrl(IOCTL_CDROM_GET_LAST_SESSION,
+                                     DeviceObject,
+                                     NULL,
+                                     0,
+                                     LastSes,
+                                     sizeof(CDROM_TOC_SESSION_DATA),
+                                     TRUE,
+                                     NULL);
 
         if (NT_SUCCESS(Status) && LastSes->FirstCompleteSession != LastSes->LastCompleteSession)
         {
@@ -673,10 +714,11 @@ UDFDetermineVolumeLayout(
                 BrutePoint();
                 try_return(Status = STATUS_SUCCESS);
             }
-            UDFPrint(
-                ("Track N %d (0x%x) first LBA %ld (%lx) \n", TrkNum, TrkNum,
-                 MSF_TO_LBA(TempMSF[1], TempMSF[2], TempMSF[3]),
-                 MSF_TO_LBA(TempMSF[1], TempMSF[2], TempMSF[3])));
+            UDFPrint(("Track N %d (0x%x) first LBA %ld (%lx) \n",
+                      TrkNum,
+                      TrkNum,
+                      MSF_TO_LBA(TempMSF[1], TempMSF[2], TempMSF[3]),
+                      MSF_TO_LBA(TempMSF[1], TempMSF[2], TempMSF[3])));
 #endif // UDF_DBG
             if (TOC_LastTrack_ID == TrkNum)
             {
@@ -768,10 +810,14 @@ UDFDetermineVolumeLayout(
 
         while (!NT_SUCCESS(Status) && (i < 8))
         {
-            Status = UDFReadWriteSectors(
-                IrpContext, Vcb,
-                ((LONGLONG)(Vcb->TrackMap[TrkNum].LastLba - i)) << Vcb->SectorShift,
-                Vcb->SectorSize, TRUE, TempBuffer, FALSE);
+            Status = UDFReadWriteSectors(IrpContext,
+                                         Vcb,
+                                         ((LONGLONG)(Vcb->TrackMap[TrkNum].LastLba - i))
+                                             << Vcb->SectorShift,
+                                         Vcb->SectorSize,
+                                         TRUE,
+                                         TempBuffer,
+                                         FALSE);
             i++;
         }
         if (NT_SUCCESS(Status))
@@ -795,10 +841,14 @@ UDFDetermineVolumeLayout(
 
             while (!NT_SUCCESS(Status) && (i < 9))
             {
-                Status = UDFReadWriteSectors(
-                    IrpContext, Vcb,
-                    ((LONGLONG)(Vcb->TrackMap[TrkNum].FirstLba - i + len)) << Vcb->SectorShift,
-                    Vcb->SectorSize, TRUE, TempBuffer, FALSE);
+                Status = UDFReadWriteSectors(IrpContext,
+                                             Vcb,
+                                             ((LONGLONG)(Vcb->TrackMap[TrkNum].FirstLba - i + len))
+                                                 << Vcb->SectorShift,
+                                             Vcb->SectorSize,
+                                             TRUE,
+                                             TempBuffer,
+                                             FALSE);
                 i++;
             }
             if (NT_SUCCESS(Status))
@@ -842,9 +892,8 @@ UDFDetermineVolumeLayout(
     Get block size (for read operation)
  */
 static NTSTATUS
-UDFGetBlockSize(
-    IN PDEVICE_OBJECT DeviceObject, // the target device object
-    IN PVCB Vcb                     // Volume control block from this DevObj
+UDFGetBlockSize(IN PDEVICE_OBJECT DeviceObject, // the target device object
+                IN PVCB Vcb                     // Volume control block from this DevObj
 )
 {
     NTSTATUS RC = STATUS_SUCCESS;
@@ -855,18 +904,28 @@ UDFGetBlockSize(
     {
 
         UDFPrint(("UDFGetBlockSize: HDD\n"));
-        RC = UDFPerformDevIoCtrl(
-            IOCTL_DISK_GET_LENGTH_INFO, DeviceObject, NULL, 0, &LengthInfo,
-            sizeof(GET_LENGTH_INFORMATION), TRUE, NULL);
+        RC = UDFPerformDevIoCtrl(IOCTL_DISK_GET_LENGTH_INFO,
+                                 DeviceObject,
+                                 NULL,
+                                 0,
+                                 &LengthInfo,
+                                 sizeof(GET_LENGTH_INFORMATION),
+                                 TRUE,
+                                 NULL);
 
         if (!NT_SUCCESS(RC))
             try_return(RC);
     }
     else
     {
-        RC = UDFPerformDevIoCtrl(
-            IOCTL_CDROM_GET_DRIVE_GEOMETRY_EX, DeviceObject, &DiskGeometryEx,
-            sizeof(DISK_GEOMETRY_EX), &DiskGeometryEx, sizeof(DISK_GEOMETRY_EX), TRUE, NULL);
+        RC = UDFPerformDevIoCtrl(IOCTL_CDROM_GET_DRIVE_GEOMETRY_EX,
+                                 DeviceObject,
+                                 &DiskGeometryEx,
+                                 sizeof(DISK_GEOMETRY_EX),
+                                 &DiskGeometryEx,
+                                 sizeof(DISK_GEOMETRY_EX),
+                                 TRUE,
+                                 NULL);
 
         if (RC == STATUS_DEVICE_NOT_READY)
         {
@@ -905,18 +964,18 @@ UDFGetBlockSize(
 try_exit:
     NOTHING;
 
-    UDFPrint(
-        ("UDFGetBlockSize:\nBlock size is %x, Block size bits %x, SessionEndLba is %x\n",
-         Vcb->SectorSize, Vcb->SectorShift, Vcb->SessionEndLba));
+    UDFPrint(("UDFGetBlockSize:\nBlock size is %x, Block size bits %x, SessionEndLba is %x\n",
+              Vcb->SectorSize,
+              Vcb->SectorShift,
+              Vcb->SessionEndLba));
 
     return RC;
 
 } // end UDFGetBlockSize()
 
 uint32
-UDFFixFPAddress(
-    IN PVCB Vcb, // Volume control block from this DevObj
-    IN uint32 Lba)
+UDFFixFPAddress(IN PVCB Vcb, // Volume control block from this DevObj
+                IN uint32 Lba)
 {
     uint32 i = Vcb->LastReadTrack;
     uint32 pk;
@@ -938,10 +997,9 @@ UDFFixFPAddress(
     detect device driver & try to read disk layout (use all methods)
  */
 NTSTATUS
-UDFGetDiskInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PDEVICE_OBJECT DeviceObject, // the target device object
-    IN PVCB Vcb                     // Volume control block from this DevObj
+UDFGetDiskInfo(IN PIRP_CONTEXT IrpContext,
+               IN PDEVICE_OBJECT DeviceObject, // the target device object
+               IN PVCB Vcb                     // Volume control block from this DevObj
 )
 {
     NTSTATUS RC = STATUS_UNRECOGNIZED_VOLUME;
@@ -1025,9 +1083,9 @@ UDFGetDiskInfo(
         UDFPrint(("UDF: Session start LBA: %x\n", Vcb->SessionStartLba));
         UDFPrint(("UDF: Session end LBA: %x\n", Vcb->SessionEndLba));
         UDFPrint(("UDF: NWA: %x\n", Vcb->NWA));
-        UDFPrint(
-            ("UDF: Flags: %s%s\n", Vcb->VcbState & UDF_VCB_FLAGS_RAW_DISK ? "RAW " : "",
-             Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY ? "R/O " : "WR "));
+        UDFPrint(("UDF: Flags: %s%s\n",
+                  Vcb->VcbState & UDF_VCB_FLAGS_RAW_DISK ? "RAW " : "",
+                  Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY ? "R/O " : "WR "));
         UDFPrint(("UDF: ------------------------------------------\n"));
     }
     _SEH2_END;
@@ -1070,31 +1128,33 @@ UDFPrepareForReadOperation(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Lb
     This routine reads physical sectors.
  */
 NTSTATUS
-UDFReadSectors(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN BOOLEAN Translate,
-    IN uint32 Lba,
-    IN uint32 BCount,
-    IN BOOLEAN Direct,
-    OUT int8 *Buffer)
+UDFReadSectors(IN PIRP_CONTEXT IrpContext,
+               IN PVCB Vcb,
+               IN BOOLEAN Translate,
+               IN uint32 Lba,
+               IN uint32 BCount,
+               IN BOOLEAN Direct,
+               OUT int8 *Buffer)
 {
-    return UDFReadWriteSectors(
-        IrpContext, Vcb, ((LONGLONG)Lba) << Vcb->SectorShift, BCount * Vcb->SectorSize, TRUE,
-        Buffer, FALSE);
+    return UDFReadWriteSectors(IrpContext,
+                               Vcb,
+                               ((LONGLONG)Lba) << Vcb->SectorShift,
+                               BCount * Vcb->SectorSize,
+                               TRUE,
+                               Buffer,
+                               FALSE);
 } // end UDFReadSectors()
 
 /*
     This routine reads data inside a single physical sector (sub-sector read).
  */
 static NTSTATUS
-UDFReadInSector(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN uint32 Lba,
-    IN uint32 Offset,
-    IN uint32 Length,
-    OUT int8 *Buffer)
+UDFReadInSector(IN PIRP_CONTEXT IrpContext,
+                IN PVCB Vcb,
+                IN uint32 Lba,
+                IN uint32 Offset,
+                IN uint32 Length,
+                OUT int8 *Buffer)
 {
     int8 *tmp_buff;
     NTSTATUS status;
@@ -1103,9 +1163,13 @@ UDFReadInSector(
     if (!tmp_buff)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    status = UDFReadWriteSectors(
-        IrpContext, Vcb, ((LONGLONG)Lba) << Vcb->SectorShift, Vcb->SectorSize, TRUE, tmp_buff,
-        FALSE);
+    status = UDFReadWriteSectors(IrpContext,
+                                 Vcb,
+                                 ((LONGLONG)Lba) << Vcb->SectorShift,
+                                 Vcb->SectorSize,
+                                 TRUE,
+                                 tmp_buff,
+                                 FALSE);
     if (NT_SUCCESS(status))
     {
         RtlCopyMemory(Buffer, tmp_buff + Offset, Length);
@@ -1119,14 +1183,13 @@ UDFReadInSector(
     This routine reads data at unaligned offset & length.
  */
 NTSTATUS
-UDFReadData(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN BOOLEAN Translate,
-    IN int64 Offset,
-    IN uint32 Length,
-    IN BOOLEAN Direct,
-    OUT int8 *Buffer)
+UDFReadData(IN PIRP_CONTEXT IrpContext,
+            IN PVCB Vcb,
+            IN BOOLEAN Translate,
+            IN int64 Offset,
+            IN uint32 Length,
+            IN BOOLEAN Direct,
+            OUT int8 *Buffer)
 {
     uint32 i, l, Lba, BS = Vcb->SectorSize;
     uint32 BSh = Vcb->SectorShift;
@@ -1156,8 +1219,13 @@ UDFReadData(
     if (Length >= BS)
     {
         uint32 AlignedBytes = (Length >> BSh) << BSh;
-        status = UDFReadWriteSectors(
-            IrpContext, Vcb, ((LONGLONG)Lba) << BSh, AlignedBytes, TRUE, Buffer, FALSE);
+        status = UDFReadWriteSectors(IrpContext,
+                                     Vcb,
+                                     ((LONGLONG)Lba) << BSh,
+                                     AlignedBytes,
+                                     TRUE,
+                                     Buffer,
+                                     FALSE);
         if (!NT_SUCCESS(status))
             return status;
         Buffer += AlignedBytes;
@@ -1182,8 +1250,13 @@ UDFBarrierFlushDevice(IN PDEVICE_OBJECT TargetDeviceObject)
     iosb.Status = STATUS_UNSUCCESSFUL;
     iosb.Information = 0;
     KeInitializeEvent(&event, NotificationEvent, FALSE);
-    irp = IoBuildSynchronousFsdRequest(
-        IRP_MJ_FLUSH_BUFFERS, TargetDeviceObject, NULL, 0, NULL, &event, &iosb);
+    irp = IoBuildSynchronousFsdRequest(IRP_MJ_FLUSH_BUFFERS,
+                                       TargetDeviceObject,
+                                       NULL,
+                                       0,
+                                       NULL,
+                                       &event,
+                                       &iosb);
     if (!irp)
         return STATUS_INSUFFICIENT_RESOURCES;
     status = IoCallDriver(TargetDeviceObject, irp);
@@ -1252,15 +1325,14 @@ UDFOpenIntegrityForWrite(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN Dir
     Marks volume as modified and updates LVID if needed.
  */
 NTSTATUS
-UDFWriteSectors(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN BOOLEAN Translate,
-    IN uint32 Lba,
-    IN uint32 BCount,
-    IN BOOLEAN Direct,
-    IN int8 *Buffer,
-    OUT PSIZE_T WrittenBytes)
+UDFWriteSectors(IN PIRP_CONTEXT IrpContext,
+                IN PVCB Vcb,
+                IN BOOLEAN Translate,
+                IN uint32 Lba,
+                IN uint32 BCount,
+                IN BOOLEAN Direct,
+                IN int8 *Buffer,
+                OUT PSIZE_T WrittenBytes)
 {
     NTSTATUS status;
 
@@ -1278,8 +1350,13 @@ UDFWriteSectors(
     }
 
     ULONG ByteCount = BCount << Vcb->SectorShift;
-    status = UDFReadWriteSectors(
-        IrpContext, Vcb, ((LONGLONG)Lba) << Vcb->SectorShift, ByteCount, TRUE, Buffer, TRUE);
+    status = UDFReadWriteSectors(IrpContext,
+                                 Vcb,
+                                 ((LONGLONG)Lba) << Vcb->SectorShift,
+                                 ByteCount,
+                                 TRUE,
+                                 Buffer,
+                                 TRUE);
 
     *WrittenBytes = NT_SUCCESS(status) ? ByteCount : 0;
 
@@ -1290,14 +1367,13 @@ UDFWriteSectors(
     This routine writes data inside a single physical sector (read-modify-write).
  */
 static NTSTATUS
-UDFWriteInSector(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN uint32 Lba,
-    IN uint32 Offset,
-    IN uint32 Length,
-    IN int8 *Buffer,
-    OUT PSIZE_T WrittenBytes)
+UDFWriteInSector(IN PIRP_CONTEXT IrpContext,
+                 IN PVCB Vcb,
+                 IN uint32 Lba,
+                 IN uint32 Offset,
+                 IN uint32 Length,
+                 IN int8 *Buffer,
+                 OUT PSIZE_T WrittenBytes)
 {
     int8 *tmp_buff;
     NTSTATUS status;
@@ -1325,9 +1401,13 @@ UDFWriteInSector(
     }
 
     // Read-modify-write cycle.
-    status = UDFReadWriteSectors(
-        IrpContext, Vcb, ((LONGLONG)Lba) << Vcb->SectorShift, Vcb->SectorSize, TRUE, tmp_buff,
-        FALSE);
+    status = UDFReadWriteSectors(IrpContext,
+                                 Vcb,
+                                 ((LONGLONG)Lba) << Vcb->SectorShift,
+                                 Vcb->SectorSize,
+                                 TRUE,
+                                 tmp_buff,
+                                 FALSE);
     if (!NT_SUCCESS(status))
         goto done;
 
@@ -1347,9 +1427,13 @@ UDFWriteInSector(
 
     RtlCopyMemory(tmp_buff + Offset, Buffer, Length);
 
-    status = UDFReadWriteSectors(
-        IrpContext, Vcb, ((LONGLONG)Lba) << Vcb->SectorShift, Vcb->SectorSize, TRUE, tmp_buff,
-        TRUE);
+    status = UDFReadWriteSectors(IrpContext,
+                                 Vcb,
+                                 ((LONGLONG)Lba) << Vcb->SectorShift,
+                                 Vcb->SectorSize,
+                                 TRUE,
+                                 tmp_buff,
+                                 TRUE);
     if (NT_SUCCESS(status))
         *WrittenBytes = Length;
 
@@ -1369,15 +1453,14 @@ done:
     This routine writes data at unaligned offset & length.
  */
 NTSTATUS
-UDFWriteData(
-    PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN BOOLEAN Translate,
-    IN int64 Offset,
-    IN SIZE_T Length,
-    IN BOOLEAN Direct,
-    IN int8 *Buffer,
-    OUT PSIZE_T WrittenBytes)
+UDFWriteData(PIRP_CONTEXT IrpContext,
+             IN PVCB Vcb,
+             IN BOOLEAN Translate,
+             IN int64 Offset,
+             IN SIZE_T Length,
+             IN BOOLEAN Direct,
+             IN int8 *Buffer,
+             OUT PSIZE_T WrittenBytes)
 {
     uint32 i, l, Lba, BS = Vcb->SectorSize;
     uint32 BSh = Vcb->SectorShift;
@@ -1421,8 +1504,13 @@ UDFWriteData(
     if (Length >= BS)
     {
         uint32 AlignedBytes = ((uint32)(Length >> BSh)) << BSh;
-        status = UDFReadWriteSectors(
-            IrpContext, Vcb, ((LONGLONG)Lba) << BSh, AlignedBytes, TRUE, Buffer, TRUE);
+        status = UDFReadWriteSectors(IrpContext,
+                                     Vcb,
+                                     ((LONGLONG)Lba) << BSh,
+                                     AlignedBytes,
+                                     TRUE,
+                                     Buffer,
+                                     TRUE);
 
         _WrittenBytes = NT_SUCCESS(status) ? AlignedBytes : 0;
         *WrittenBytes += _WrittenBytes;

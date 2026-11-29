@@ -24,46 +24,40 @@ Abstract:
 
 //  Local support routines
 NTSTATUS
-UDFQueryFsVolumeInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PFILE_FS_VOLUME_INFORMATION Buffer,
-    IN OUT PULONG Length);
+UDFQueryFsVolumeInfo(IN PIRP_CONTEXT IrpContext,
+                     IN PVCB Vcb,
+                     IN PFILE_FS_VOLUME_INFORMATION Buffer,
+                     IN OUT PULONG Length);
 
 NTSTATUS
-UDFQueryFsSizeInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PFILE_FS_SIZE_INFORMATION Buffer,
-    IN OUT PULONG Length);
+UDFQueryFsSizeInfo(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN PFILE_FS_SIZE_INFORMATION Buffer,
+                   IN OUT PULONG Length);
 
 NTSTATUS
-UDFQueryFsFullSizeInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PFILE_FS_FULL_SIZE_INFORMATION Buffer,
-    IN OUT PULONG Length);
+UDFQueryFsFullSizeInfo(IN PIRP_CONTEXT IrpContext,
+                       IN PVCB Vcb,
+                       IN PFILE_FS_FULL_SIZE_INFORMATION Buffer,
+                       IN OUT PULONG Length);
 
 NTSTATUS
-UDFQueryFsDeviceInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PFILE_FS_DEVICE_INFORMATION Buffer,
-    IN OUT PULONG Length);
+UDFQueryFsDeviceInfo(IN PIRP_CONTEXT IrpContext,
+                     IN PVCB Vcb,
+                     IN PFILE_FS_DEVICE_INFORMATION Buffer,
+                     IN OUT PULONG Length);
 
 NTSTATUS
-UDFQueryFsAttributeInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PFILE_FS_ATTRIBUTE_INFORMATION Buffer,
-    IN OUT PULONG Length);
+UDFQueryFsAttributeInfo(IN PIRP_CONTEXT IrpContext,
+                        IN PVCB Vcb,
+                        IN PFILE_FS_ATTRIBUTE_INFORMATION Buffer,
+                        IN OUT PULONG Length);
 
 NTSTATUS
-UDFSetLabelInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PFILE_FS_LABEL_INFORMATION Buffer,
-    IN OUT PULONG Length);
+UDFSetLabelInfo(IN PIRP_CONTEXT IrpContext,
+                IN PVCB Vcb,
+                IN PFILE_FS_LABEL_INFORMATION Buffer,
+                IN OUT PULONG Length);
 
 /*
     This is the common routine for querying volume information called by both
@@ -131,36 +125,46 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
             case FileFsVolumeInformation:
 
                 Status = UDFQueryFsVolumeInfo(
-                    IrpContext, Vcb, (PFILE_FS_VOLUME_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
+                    IrpContext,
+                    Vcb,
+                    (PFILE_FS_VOLUME_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
                     &Length);
                 break;
 
             case FileFsSizeInformation:
 
-                Status = UDFQueryFsSizeInfo(
-                    IrpContext, Vcb, (PFILE_FS_SIZE_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
-                    &Length);
+                Status =
+                    UDFQueryFsSizeInfo(IrpContext,
+                                       Vcb,
+                                       (PFILE_FS_SIZE_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
+                                       &Length);
                 break;
 
             case FileFsDeviceInformation:
 
                 Status = UDFQueryFsDeviceInfo(
-                    IrpContext, Vcb, (PFILE_FS_DEVICE_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
+                    IrpContext,
+                    Vcb,
+                    (PFILE_FS_DEVICE_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
                     &Length);
                 break;
 
             case FileFsAttributeInformation:
 
                 Status = UDFQueryFsAttributeInfo(
-                    IrpContext, Vcb,
-                    (PFILE_FS_ATTRIBUTE_INFORMATION)(Irp->AssociatedIrp.SystemBuffer), &Length);
+                    IrpContext,
+                    Vcb,
+                    (PFILE_FS_ATTRIBUTE_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
+                    &Length);
                 break;
 
             case FileFsFullSizeInformation:
 
                 Status = UDFQueryFsFullSizeInfo(
-                    IrpContext, Vcb,
-                    (PFILE_FS_FULL_SIZE_INFORMATION)(Irp->AssociatedIrp.SystemBuffer), &Length);
+                    IrpContext,
+                    Vcb,
+                    (PFILE_FS_FULL_SIZE_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
+                    &Length);
                 break;
 
             default:
@@ -203,11 +207,10 @@ Arguments:
              upon return recieves the remaining bytes free in the buffer
  */
 NTSTATUS
-UDFQueryFsVolumeInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PFILE_FS_VOLUME_INFORMATION Buffer,
-    IN OUT PULONG Length)
+UDFQueryFsVolumeInfo(IN PIRP_CONTEXT IrpContext,
+                     IN PVCB Vcb,
+                     IN PFILE_FS_VOLUME_INFORMATION Buffer,
+                     IN OUT PULONG Length)
 {
     ULONG BytesToCopy;
     NTSTATUS Status;
@@ -265,11 +268,10 @@ Arguments:
              upon return recieves the remaining bytes free in the buffer
  */
 NTSTATUS
-UDFQueryFsSizeInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PFILE_FS_SIZE_INFORMATION Buffer,
-    IN OUT PULONG Length)
+UDFQueryFsSizeInfo(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN PFILE_FS_SIZE_INFORMATION Buffer,
+                   IN OUT PULONG Length)
 {
     PAGED_CODE();
 
@@ -292,9 +294,9 @@ UDFQueryFsSizeInfo(
     Buffer->SectorsPerAllocationUnit = Vcb->SectorSize >> Vcb->SectorShift;
     Buffer->BytesPerSector = Vcb->SectorSize;
 
-    UDFPrint(
-        ("  Space: Total %I64x, Free %I64x\n", Buffer->TotalAllocationUnits.QuadPart,
-         Buffer->AvailableAllocationUnits.QuadPart));
+    UDFPrint(("  Space: Total %I64x, Free %I64x\n",
+              Buffer->TotalAllocationUnits.QuadPart,
+              Buffer->AvailableAllocationUnits.QuadPart));
 
     //  Adjust the length variable
     *Length -= sizeof(FILE_FS_SIZE_INFORMATION);
@@ -313,11 +315,10 @@ Arguments:
              upon return recieves the remaining bytes free in the buffer
  */
 NTSTATUS
-UDFQueryFsFullSizeInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PFILE_FS_FULL_SIZE_INFORMATION Buffer,
-    IN OUT PULONG Length)
+UDFQueryFsFullSizeInfo(IN PIRP_CONTEXT IrpContext,
+                       IN PVCB Vcb,
+                       IN PFILE_FS_FULL_SIZE_INFORMATION Buffer,
+                       IN OUT PULONG Length)
 {
     PAGED_CODE();
 
@@ -341,9 +342,9 @@ UDFQueryFsFullSizeInfo(
     Buffer->SectorsPerAllocationUnit = Vcb->SectorSize >> Vcb->SectorShift;
     Buffer->BytesPerSector = Vcb->SectorSize;
 
-    UDFPrint(
-        ("  Space: Total %I64x, Free %I64x\n", Buffer->TotalAllocationUnits.QuadPart,
-         Buffer->ActualAvailableAllocationUnits.QuadPart));
+    UDFPrint(("  Space: Total %I64x, Free %I64x\n",
+              Buffer->TotalAllocationUnits.QuadPart,
+              Buffer->ActualAvailableAllocationUnits.QuadPart));
 
     //  Adjust the length variable
     *Length -= sizeof(FILE_FS_FULL_SIZE_INFORMATION);
@@ -362,11 +363,10 @@ Arguments:
              upon return recieves the remaining bytes free in the buffer
  */
 NTSTATUS
-UDFQueryFsDeviceInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PFILE_FS_DEVICE_INFORMATION Buffer,
-    IN OUT PULONG Length)
+UDFQueryFsDeviceInfo(IN PIRP_CONTEXT IrpContext,
+                     IN PVCB Vcb,
+                     IN PFILE_FS_DEVICE_INFORMATION Buffer,
+                     IN OUT PULONG Length)
 {
     PAGED_CODE();
 
@@ -375,9 +375,8 @@ UDFQueryFsDeviceInfo(
     if (Vcb->TargetDeviceObject->DeviceType != FILE_DEVICE_CD_ROM &&
         Vcb->TargetDeviceObject->DeviceType != FILE_DEVICE_DVD)
     {
-        ASSERT(
-            !(Vcb->TargetDeviceObject->Characteristics &
-              (FILE_READ_ONLY_DEVICE | FILE_WRITE_ONCE_MEDIA)));
+        ASSERT(!(Vcb->TargetDeviceObject->Characteristics &
+                 (FILE_READ_ONLY_DEVICE | FILE_WRITE_ONCE_MEDIA)));
         Buffer->Characteristics = Vcb->TargetDeviceObject->Characteristics &
                                   ~(FILE_READ_ONLY_DEVICE | FILE_WRITE_ONCE_MEDIA);
     }
@@ -405,11 +404,10 @@ Arguments:
              upon return recieves the remaining bytes free in the buffer
  */
 NTSTATUS
-UDFQueryFsAttributeInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PFILE_FS_ATTRIBUTE_INFORMATION Buffer,
-    IN OUT PULONG Length)
+UDFQueryFsAttributeInfo(IN PIRP_CONTEXT IrpContext,
+                        IN PVCB Vcb,
+                        IN PFILE_FS_ATTRIBUTE_INFORMATION Buffer,
+                        IN OUT PULONG Length)
 {
     ULONG BytesToCopy;
 
@@ -541,9 +539,11 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
 
             case FileFsLabelInformation:
 
-                Status = UDFSetLabelInfo(
-                    IrpContext, Vcb, (PFILE_FS_LABEL_INFORMATION)Irp->AssociatedIrp.SystemBuffer,
-                    &Length);
+                Status =
+                    UDFSetLabelInfo(IrpContext,
+                                    Vcb,
+                                    (PFILE_FS_LABEL_INFORMATION)Irp->AssociatedIrp.SystemBuffer,
+                                    &Length);
                 Irp->IoStatus.Information = 0;
                 break;
 
@@ -575,11 +575,10 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
     This sets Volume Label
  */
 NTSTATUS
-UDFSetLabelInfo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PFILE_FS_LABEL_INFORMATION Buffer,
-    IN OUT PULONG Length)
+UDFSetLabelInfo(IN PIRP_CONTEXT IrpContext,
+                IN PVCB Vcb,
+                IN PFILE_FS_LABEL_INFORMATION Buffer,
+                IN OUT PULONG Length)
 {
     PAGED_CODE();
 

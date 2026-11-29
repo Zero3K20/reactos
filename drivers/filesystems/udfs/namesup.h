@@ -9,23 +9,21 @@
 #define __UDF_NAME_SUP__H__
 
 VOID
-UDFDissectName(
-    _In_ PIRP_CONTEXT IrpContext,
-    _Inout_ PUNICODE_STRING RemainingName,
-    _Out_ PUNICODE_STRING FinalName,
-    _Out_ PBOOLEAN IsStream);
+UDFDissectName(_In_ PIRP_CONTEXT IrpContext,
+               _Inout_ PUNICODE_STRING RemainingName,
+               _Out_ PUNICODE_STRING FinalName,
+               _Out_ PBOOLEAN IsStream);
 
 extern BOOLEAN
-UDFIsNameInExpression(
-    IN PVCB Vcb,
-    IN PUNICODE_STRING FileName,
-    IN PUNICODE_STRING PtrSearchPattern,
-    OUT PBOOLEAN DosOpen,
-    IN BOOLEAN IgnoreCase,
-    IN BOOLEAN ContainsWC,
-    IN BOOLEAN CanBe8dot3,
-    IN BOOLEAN KeepIntact,
-    IN PDIR_INDEX_ITEM DirNdx OPTIONAL);
+UDFIsNameInExpression(IN PVCB Vcb,
+                      IN PUNICODE_STRING FileName,
+                      IN PUNICODE_STRING PtrSearchPattern,
+                      OUT PBOOLEAN DosOpen,
+                      IN BOOLEAN IgnoreCase,
+                      IN BOOLEAN ContainsWC,
+                      IN BOOLEAN CanBe8dot3,
+                      IN BOOLEAN KeepIntact,
+                      IN PDIR_INDEX_ITEM DirNdx OPTIONAL);
 
 extern BOOLEAN
 UDFDoesNameContainWildCards(IN PUNICODE_STRING SearchPattern);
@@ -46,11 +44,10 @@ NTSTATUS
 UDFUpcaseString(OUT PUNICODE_STRING DestName, IN PUNICODE_STRING SourceName);
 
 NTSTATUS
-UDFGenerateShortName(
-    IN PVCB Vcb,
-    IN PUNICODE_STRING FileName,
-    IN PDIR_INDEX_ITEM DirNdx OPTIONAL,
-    OUT PUNICODE_STRING ShortName);
+UDFGenerateShortName(IN PVCB Vcb,
+                     IN PUNICODE_STRING FileName,
+                     IN PDIR_INDEX_ITEM DirNdx OPTIONAL,
+                     OUT PUNICODE_STRING ShortName);
 
 BOOLEAN
 UDFNeedsShortName(IN PUNICODE_STRING Name);
@@ -59,18 +56,16 @@ VOID
 UDFSetDirNdxShortName(IN PDIR_INDEX_ITEM DirNdx, IN PUNICODE_STRING ShortName OPTIONAL);
 
 VOID
-UDFGetDirNdxShortName(
-    IN PVCB Vcb,
-    IN PDIR_INDEX_ITEM DirNdx,
-    IN BOOLEAN KeepIntact,
-    IN OUT PUNICODE_STRING ShortName);
+UDFGetDirNdxShortName(IN PVCB Vcb,
+                      IN PDIR_INDEX_ITEM DirNdx,
+                      IN BOOLEAN KeepIntact,
+                      IN OUT PUNICODE_STRING ShortName);
 
 NTSTATUS
-UDFGenerateUniqueShortName(
-    IN PVCB Vcb,
-    IN PUDF_FILE_INFO DirInfo,
-    IN PUNICODE_STRING LongName,
-    IN OUT PUNICODE_STRING ShortName);
+UDFGenerateUniqueShortName(IN PVCB Vcb,
+                           IN PUDF_FILE_INFO DirInfo,
+                           IN PUNICODE_STRING LongName,
+                           IN OUT PUNICODE_STRING ShortName);
 
 // Size of the alias record in a FID's Implementation Use area: an
 // EntityID (32 bytes), version, length and 12 characters, DWORD-aligned.

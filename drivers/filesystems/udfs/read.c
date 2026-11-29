@@ -132,9 +132,10 @@ UDFCommonRead(PIRP_CONTEXT IrpContext, PIRP Irp)
     if (PagingIo && TypeOfOpen == UserFileOpen && FlagOn(Fcb->FcbState, UDF_FCB_PAGING_FILE))
     {
 
-        Status = UDFPagingFileIo(
-            IrpContext, Fcb, IrpSp->Parameters.Read.ByteOffset.QuadPart,
-            IrpSp->Parameters.Read.Length);
+        Status = UDFPagingFileIo(IrpContext,
+                                 Fcb,
+                                 IrpSp->Parameters.Read.ByteOffset.QuadPart,
+                                 IrpSp->Parameters.Read.Length);
         UDFCompleteRequest(IrpContext, Irp, Status);
         return Status;
     }
@@ -165,27 +166,38 @@ UDFCommonRead(PIRP_CONTEXT IrpContext, PIRP Irp)
                 LONGLONG Psn;
                 LONGLONG SectorCount;
 
-                if (FsRtlLookupLargeMcbEntry(
-                        &Vcb->BitmapMcb, Vbn, &Psn, &SectorCount, NULL, NULL, NULL))
+                if (FsRtlLookupLargeMcbEntry(&Vcb->BitmapMcb,
+                                             Vbn,
+                                             &Psn,
+                                             &SectorCount,
+                                             NULL,
+                                             NULL,
+                                             NULL))
                 {
 
                     ULONG SectorsToRead = (ULONG)min(
                         SectorCount,
                         (LONGLONG)((ByteCount + Vcb->SectorSize - 1) >> Vcb->SectorShift));
 
-                    Status = UDFReadSectors(
-                        IrpContext, Vcb, FALSE, (ULONG)Psn, SectorsToRead, FALSE,
-                        (PCHAR)SystemBuffer);
+                    Status = UDFReadSectors(IrpContext,
+                                            Vcb,
+                                            FALSE,
+                                            (ULONG)Psn,
+                                            SectorsToRead,
+                                            FALSE,
+                                            (PCHAR)SystemBuffer);
                     if (NT_SUCCESS(Status))
                     {
                         NumberBytesRead = ByteCount;
                     }
                     else
                     {
-                        UDFPrint(
-                            ("UDF BM: PagingIo READ FAILED Vbn=%I64x Psn=%I64x Sectors=%x "
-                             "Status=%x\n",
-                             Vbn, Psn, SectorsToRead, Status));
+                        UDFPrint(("UDF BM: PagingIo READ FAILED Vbn=%I64x Psn=%I64x Sectors=%x "
+                                  "Status=%x\n",
+                                  Vbn,
+                                  Psn,
+                                  SectorsToRead,
+                                  Status));
                     }
                 }
                 else
@@ -276,9 +288,10 @@ UDFCommonRead(PIRP_CONTEXT IrpContext, PIRP Irp)
                 UDFAcquireFcbExclusive(IrpContext, Fcb, FALSE);
                 FcbAcquired = TRUE;
 
-                CcFlushCache(
-                    &Fcb->FcbNonpaged->SegmentObject, (PLARGE_INTEGER)&StartingOffset, ReadLength,
-                    &Irp->IoStatus);
+                CcFlushCache(&Fcb->FcbNonpaged->SegmentObject,
+                             (PLARGE_INTEGER)&StartingOffset,
+                             ReadLength,
+                             &Irp->IoStatus);
 
                 // If the flush failed, return error to the caller
 
@@ -408,9 +421,13 @@ UDFCommonRead(PIRP_CONTEXT IrpContext, PIRP Irp)
                     try_return(Status = STATUS_INVALID_USER_BUFFER);
                 }
 
-                Status = UDFReadFile__(
-                    IrpContext, Vcb, Fcb->FileInfo, StartingOffset, ByteCount, FALSE,
-                    (PCHAR)SystemBuffer);
+                Status = UDFReadFile__(IrpContext,
+                                       Vcb,
+                                       Fcb->FileInfo,
+                                       StartingOffset,
+                                       ByteCount,
+                                       FALSE,
+                                       (PCHAR)SystemBuffer);
                 if (NT_SUCCESS(Status))
                 {
                     NumberBytesRead = ByteCount;
@@ -468,8 +485,8 @@ UDFCommonRead(PIRP_CONTEXT IrpContext, PIRP Irp)
                     if (ByteCount > ZeroingOffset)
                     {
 
-                        SafeZeroMemory(
-                            (PUCHAR)SystemBuffer + ZeroingOffset, ByteCount - ZeroingOffset);
+                        SafeZeroMemory((PUCHAR)SystemBuffer + ZeroingOffset,
+                                       ByteCount - ZeroingOffset);
                     }
                 }
                 else
@@ -506,8 +523,10 @@ UDFCommonRead(PIRP_CONTEXT IrpContext, PIRP Irp)
                 else
                 {
 
-                    IrpContext->IoContext = (PUDF_IO_CONTEXT)FsRtlAllocatePoolWithTag(
-                        NonPagedPool, sizeof(struct UDF_IO_CONTEXT), TAG_IO_CONTEXT);
+                    IrpContext->IoContext =
+                        (PUDF_IO_CONTEXT)FsRtlAllocatePoolWithTag(NonPagedPool,
+                                                                  sizeof(struct UDF_IO_CONTEXT),
+                                                                  TAG_IO_CONTEXT);
                     SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_ALLOC_IO);
                 }
             }
@@ -618,9 +637,11 @@ UDFCommonRead(PIRP_CONTEXT IrpContext, PIRP Irp)
 
                 // Now initialize the cache map.
 
-                CcInitializeCacheMap(
-                    IrpSp->FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize, FALSE,
-                    &UdfData.CacheMgrCallBacks, Fcb);
+                CcInitializeCacheMap(IrpSp->FileObject,
+                                     (PCC_FILE_SIZES)&Fcb->Header.AllocationSize,
+                                     FALSE,
+                                     &UdfData.CacheMgrCallBacks,
+                                     Fcb);
 
                 CcSetReadAheadGranularity(IrpSp->FileObject, READ_AHEAD_GRANULARITY);
             }
@@ -638,9 +659,12 @@ UDFCommonRead(PIRP_CONTEXT IrpContext, PIRP Irp)
 
                 // Now try to do the copy.
 
-                if (!CcCopyRead(
-                        IrpSp->FileObject, (PLARGE_INTEGER)&StartingOffset, ByteCount, Wait,
-                        SystemBuffer, &Irp->IoStatus))
+                if (!CcCopyRead(IrpSp->FileObject,
+                                (PLARGE_INTEGER)&StartingOffset,
+                                ByteCount,
+                                Wait,
+                                SystemBuffer,
+                                &Irp->IoStatus))
                 {
 
                     try_return(Status = STATUS_CANT_WAIT);
@@ -661,9 +685,11 @@ UDFCommonRead(PIRP_CONTEXT IrpContext, PIRP Irp)
             else
             {
 
-                CcMdlRead(
-                    IrpSp->FileObject, (PLARGE_INTEGER)&StartingOffset, ByteCount, &Irp->MdlAddress,
-                    &Irp->IoStatus);
+                CcMdlRead(IrpSp->FileObject,
+                          (PLARGE_INTEGER)&StartingOffset,
+                          ByteCount,
+                          &Irp->MdlAddress,
+                          &Irp->IoStatus);
 
                 Status = Irp->IoStatus.Status;
             }
@@ -820,8 +846,11 @@ UDFLockUserBuffer(PIRP_CONTEXT IrpContext, ULONG BufferLength, LOCK_OPERATION Lo
         // `IoAllocateMdl` refuses buffers above about 64 MB on x86 and 32 MB on amd64 on ReactOS
         // and NT 5.x, but `MmCreateMdl` doesn't have a cap like that. It doesn't attach the MDL
         // to the IRP though so gotta do that manually.
-        if (!(Mdl = IoAllocateMdl(
-                  IrpContext->Irp->UserBuffer, BufferLength, FALSE, FALSE, IrpContext->Irp)))
+        if (!(Mdl = IoAllocateMdl(IrpContext->Irp->UserBuffer,
+                                  BufferLength,
+                                  FALSE,
+                                  FALSE,
+                                  IrpContext->Irp)))
         {
 
             if (!(Mdl = MmCreateMdl(NULL, IrpContext->Irp->UserBuffer, BufferLength)))
@@ -886,9 +915,9 @@ UDFUnlockCallersBuffer(PIRP_CONTEXT IrpContext, PIRP Irp, PVOID SystemBuffer)
         if (Irp->MdlAddress)
         {
 
-            KeFlushIoBuffers(
-                Irp->MdlAddress,
-                ((IoGetCurrentIrpStackLocation(Irp))->MajorFunction) == IRP_MJ_READ, FALSE);
+            KeFlushIoBuffers(Irp->MdlAddress,
+                             ((IoGetCurrentIrpStackLocation(Irp))->MajorFunction) == IRP_MJ_READ,
+                             FALSE);
         }
     }
     _SEH2_FINALLY

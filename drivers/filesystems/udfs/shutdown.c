@@ -154,8 +154,13 @@ UDFCommonShutdown(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp)
 
                     Iosb.Status = STATUS_UNSUCCESSFUL;
                     Iosb.Information = 0;
-                    NewIrp = IoBuildSynchronousFsdRequest(
-                        IRP_MJ_SHUTDOWN, Vcb->TargetDeviceObject, NULL, 0, NULL, &Event, &Iosb);
+                    NewIrp = IoBuildSynchronousFsdRequest(IRP_MJ_SHUTDOWN,
+                                                          Vcb->TargetDeviceObject,
+                                                          NULL,
+                                                          0,
+                                                          NULL,
+                                                          &Event,
+                                                          &Iosb);
 
                     if (NewIrp == NULL)
                     {

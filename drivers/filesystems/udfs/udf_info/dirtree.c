@@ -56,9 +56,10 @@ UDFDirIndexAlloc(IN uint_di i)
     j = i >> UDF_DIR_INDEX_FRAME_SH;
     i &= (UDF_DIR_INDEX_FRAME - 1);
 
-    hDirNdx = (PDIR_INDEX_HDR)MyAllocatePoolTag__(
-        UDF_DIR_INDEX_MT, sizeof(DIR_INDEX_HDR) + (j + (i != 0)) * sizeof(PDIR_INDEX_ITEM),
-        MEM_DIR_HDR_TAG);
+    hDirNdx = (PDIR_INDEX_HDR)MyAllocatePoolTag__(UDF_DIR_INDEX_MT,
+                                                  sizeof(DIR_INDEX_HDR) +
+                                                      (j + (i != 0)) * sizeof(PDIR_INDEX_ITEM),
+                                                  MEM_DIR_HDR_TAG);
     if (!hDirNdx)
         return NULL;
     RtlZeroMemory(hDirNdx, sizeof(DIR_INDEX_HDR));
@@ -66,8 +67,10 @@ UDFDirIndexAlloc(IN uint_di i)
     FrameList = (PDIR_INDEX_ITEM *)(hDirNdx + 1);
     for (k = 0; k < j; k++, FrameList++)
     {
-        (*FrameList) = (PDIR_INDEX_ITEM)MyAllocatePoolTag__(
-            UDF_DIR_INDEX_MT, UDF_DIR_INDEX_FRAME * sizeof(DIR_INDEX_ITEM), MEM_DIR_NDX_TAG);
+        (*FrameList) =
+            (PDIR_INDEX_ITEM)MyAllocatePoolTag__(UDF_DIR_INDEX_MT,
+                                                 UDF_DIR_INDEX_FRAME * sizeof(DIR_INDEX_ITEM),
+                                                 MEM_DIR_NDX_TAG);
         if (!(*FrameList))
         {
         free_hdi:
@@ -85,8 +88,10 @@ UDFDirIndexAlloc(IN uint_di i)
     }
     if (i)
     {
-        (*FrameList) = (PDIR_INDEX_ITEM)MyAllocatePoolTag__(
-            UDF_DIR_INDEX_MT, AlignDirIndex(i) * sizeof(DIR_INDEX_ITEM), MEM_DIR_NDX_TAG);
+        (*FrameList) =
+            (PDIR_INDEX_ITEM)MyAllocatePoolTag__(UDF_DIR_INDEX_MT,
+                                                 AlignDirIndex(i) * sizeof(DIR_INDEX_ITEM),
+                                                 MEM_DIR_NDX_TAG);
         if (!(*FrameList))
             goto free_hdi;
         RtlZeroMemory((*FrameList), i * sizeof(DIR_INDEX_ITEM));
@@ -122,9 +127,8 @@ UDFDirIndexFree(PDIR_INDEX_HDR hDirNdx)
     This routine grows DirIndex array
  */
 NTSTATUS
-UDFDirIndexGrow(
-    IN PDIR_INDEX_HDR *_hDirNdx,
-    IN uint_di d // increment
+UDFDirIndexGrow(IN PDIR_INDEX_HDR *_hDirNdx,
+                IN uint_di d // increment
 )
 {
     uint_di j, k;
@@ -140,28 +144,29 @@ UDFDirIndexGrow(
     {
         // Grow header
         k = hDirNdx->FrameCount;
-        if (!MyReallocPool__(
-                (int8 *)hDirNdx, sizeof(DIR_INDEX_HDR) + k * sizeof(PDIR_INDEX_ITEM),
-                (int8 **)(&hDirNdx), sizeof(DIR_INDEX_HDR) + (k + 1) * sizeof(PDIR_INDEX_ITEM)))
+        if (!MyReallocPool__((int8 *)hDirNdx,
+                             sizeof(DIR_INDEX_HDR) + k * sizeof(PDIR_INDEX_ITEM),
+                             (int8 **)(&hDirNdx),
+                             sizeof(DIR_INDEX_HDR) + (k + 1) * sizeof(PDIR_INDEX_ITEM)))
             return STATUS_INSUFFICIENT_RESOURCES;
         /* The header moved: hand it back now, so a failure below does not
          * leave the caller with the freed one. */
         (*_hDirNdx) = hDirNdx;
         FrameList = (PDIR_INDEX_ITEM *)(hDirNdx + 1);
         // Grow last frame
-        if (!MyReallocPool__(
-                (int8 *)(FrameList[k - 1]),
-                AlignDirIndex(hDirNdx->LastFrameCount) * sizeof(DIR_INDEX_ITEM),
-                (int8 **)(&(FrameList[k - 1])), UDF_DIR_INDEX_FRAME * sizeof(DIR_INDEX_ITEM)))
+        if (!MyReallocPool__((int8 *)(FrameList[k - 1]),
+                             AlignDirIndex(hDirNdx->LastFrameCount) * sizeof(DIR_INDEX_ITEM),
+                             (int8 **)(&(FrameList[k - 1])),
+                             UDF_DIR_INDEX_FRAME * sizeof(DIR_INDEX_ITEM)))
             return STATUS_INSUFFICIENT_RESOURCES;
-        RtlZeroMemory(
-            &(FrameList[k - 1][hDirNdx->LastFrameCount]),
-            (UDF_DIR_INDEX_FRAME - hDirNdx->LastFrameCount) * sizeof(DIR_INDEX_ITEM));
+        RtlZeroMemory(&(FrameList[k - 1][hDirNdx->LastFrameCount]),
+                      (UDF_DIR_INDEX_FRAME - hDirNdx->LastFrameCount) * sizeof(DIR_INDEX_ITEM));
         hDirNdx->LastFrameCount = UDF_DIR_INDEX_FRAME;
         // Allocate new frame
-        FrameList[k] = (PDIR_INDEX_ITEM)MyAllocatePoolTag__(
-            UDF_DIR_INDEX_MT, AlignDirIndex(j - UDF_DIR_INDEX_FRAME) * sizeof(DIR_INDEX_ITEM),
-            MEM_DIR_NDX_TAG);
+        FrameList[k] = (PDIR_INDEX_ITEM)MyAllocatePoolTag__(UDF_DIR_INDEX_MT,
+                                                            AlignDirIndex(j - UDF_DIR_INDEX_FRAME) *
+                                                                sizeof(DIR_INDEX_ITEM),
+                                                            MEM_DIR_NDX_TAG);
         if (!FrameList[k])
             return STATUS_INSUFFICIENT_RESOURCES;
         hDirNdx->FrameCount++;
@@ -173,14 +178,13 @@ UDFDirIndexGrow(
     {
         k = hDirNdx->FrameCount;
         FrameList = (PDIR_INDEX_ITEM *)(hDirNdx + 1);
-        if (!MyReallocPool__(
-                (int8 *)(FrameList[k - 1]),
-                AlignDirIndex(hDirNdx->LastFrameCount) * sizeof(DIR_INDEX_ITEM),
-                (int8 **)(&(FrameList[k - 1])), AlignDirIndex(j) * sizeof(DIR_INDEX_ITEM)))
+        if (!MyReallocPool__((int8 *)(FrameList[k - 1]),
+                             AlignDirIndex(hDirNdx->LastFrameCount) * sizeof(DIR_INDEX_ITEM),
+                             (int8 **)(&(FrameList[k - 1])),
+                             AlignDirIndex(j) * sizeof(DIR_INDEX_ITEM)))
             return STATUS_INSUFFICIENT_RESOURCES;
-        RtlZeroMemory(
-            &(FrameList[k - 1][hDirNdx->LastFrameCount]),
-            (j - hDirNdx->LastFrameCount) * sizeof(DIR_INDEX_ITEM));
+        RtlZeroMemory(&(FrameList[k - 1][hDirNdx->LastFrameCount]),
+                      (j - hDirNdx->LastFrameCount) * sizeof(DIR_INDEX_ITEM));
         hDirNdx->LastFrameCount = j;
     }
     return STATUS_SUCCESS;
@@ -190,9 +194,8 @@ UDFDirIndexGrow(
     Thisd routine truncates DirIndex array
  */
 NTSTATUS
-UDFDirIndexTrunc(
-    IN PDIR_INDEX_HDR *_hDirNdx,
-    IN uint_di d // decrement
+UDFDirIndexTrunc(IN PDIR_INDEX_HDR *_hDirNdx,
+                 IN uint_di d // decrement
 )
 {
     uint_di j, k;
@@ -232,15 +235,17 @@ UDFDirIndexTrunc(
         hDirNdx->LastFrameCount = UDF_DIR_INDEX_FRAME;
         hDirNdx->FrameCount--;
         // Truncate new last frame
-        if (!MyReallocPool__(
-                (int8 *)(FrameList[k - 1]), UDF_DIR_INDEX_FRAME * sizeof(DIR_INDEX_ITEM),
-                (int8 **)(&(FrameList[k - 1])), AlignDirIndex(j) * sizeof(DIR_INDEX_ITEM)))
+        if (!MyReallocPool__((int8 *)(FrameList[k - 1]),
+                             UDF_DIR_INDEX_FRAME * sizeof(DIR_INDEX_ITEM),
+                             (int8 **)(&(FrameList[k - 1])),
+                             AlignDirIndex(j) * sizeof(DIR_INDEX_ITEM)))
             return STATUS_INSUFFICIENT_RESOURCES;
         hDirNdx->LastFrameCount = j;
         // Truncate header
-        if (!MyReallocPool__(
-                (int8 *)hDirNdx, sizeof(DIR_INDEX_HDR) + (k + 1) * sizeof(PDIR_INDEX_ITEM),
-                (int8 **)(&hDirNdx), sizeof(DIR_INDEX_HDR) + k * sizeof(PDIR_INDEX_ITEM)))
+        if (!MyReallocPool__((int8 *)hDirNdx,
+                             sizeof(DIR_INDEX_HDR) + (k + 1) * sizeof(PDIR_INDEX_ITEM),
+                             (int8 **)(&hDirNdx),
+                             sizeof(DIR_INDEX_HDR) + k * sizeof(PDIR_INDEX_ITEM)))
             return STATUS_INSUFFICIENT_RESOURCES;
 
         (*_hDirNdx) = hDirNdx;
@@ -255,10 +260,10 @@ UDFDirIndexTrunc(
             return STATUS_INVALID_PARAMETER;
         }
 
-        if (!MyReallocPool__(
-                (int8 *)(FrameList[k]),
-                AlignDirIndex(hDirNdx->LastFrameCount) * sizeof(DIR_INDEX_ITEM),
-                (int8 **)(&(FrameList[k])), AlignDirIndex(j) * sizeof(DIR_INDEX_ITEM)))
+        if (!MyReallocPool__((int8 *)(FrameList[k]),
+                             AlignDirIndex(hDirNdx->LastFrameCount) * sizeof(DIR_INDEX_ITEM),
+                             (int8 **)(&(FrameList[k])),
+                             AlignDirIndex(j) * sizeof(DIR_INDEX_ITEM)))
             return STATUS_INSUFFICIENT_RESOURCES;
         hDirNdx->LastFrameCount = j;
     }
@@ -284,12 +289,11 @@ UDFDirIndex(IN PDIR_INDEX_HDR hDirNdx, IN uint_di i)
     according to start Index parameter. It also initializes scan parameters
  */
 PDIR_INDEX_ITEM
-UDFDirIndexGetFrame(
-    IN PDIR_INDEX_HDR hDirNdx,
-    IN uint32 Frame,
-    OUT uint32 *FrameLen,
-    OUT uint_di *Index,
-    IN uint_di Rel)
+UDFDirIndexGetFrame(IN PDIR_INDEX_HDR hDirNdx,
+                    IN uint32 Frame,
+                    OUT uint32 *FrameLen,
+                    OUT uint_di *Index,
+                    IN uint_di Rel)
 {
     if (Frame >= hDirNdx->FrameCount)
         return NULL;
@@ -309,10 +313,9 @@ UDFDirIndexGetFrame(
  */
 
 BOOLEAN
-UDFDirIndexInitScan(
-    IN PUDF_FILE_INFO DirInfo, //
-    OUT PUDF_DIR_SCAN_CONTEXT Context,
-    IN uint_di Index)
+UDFDirIndexInitScan(IN PUDF_FILE_INFO DirInfo, //
+                    OUT PUDF_DIR_SCAN_CONTEXT Context,
+                    IN uint_di Index)
 {
     Context->DirInfo = DirInfo;
     Context->hDirNdx = DirInfo->Dloc->DirIndex;
@@ -326,8 +329,11 @@ UDFDirIndexInitScan(
     {
         return FALSE;
     }
-    Context->DirNdx = UDFDirIndexGetFrame(
-        Context->hDirNdx, Context->frame, &(Context->d), &(Context->i), Context->j);
+    Context->DirNdx = UDFDirIndexGetFrame(Context->hDirNdx,
+                                          Context->frame,
+                                          &(Context->d),
+                                          &(Context->i),
+                                          Context->j);
     Context->i--;
     Context->j--;
     Context->DirNdx--;
@@ -349,8 +355,11 @@ UDFDirIndexScan(PUDF_DIR_SCAN_CONTEXT Context, PUDF_FILE_INFO *_FileInfo)
     {
         Context->j = 0;
         Context->frame++;
-        Context->DirNdx = UDFDirIndexGetFrame(
-            Context->hDirNdx, Context->frame, &(Context->d), &(Context->i), Context->j);
+        Context->DirNdx = UDFDirIndexGetFrame(Context->hDirNdx,
+                                              Context->frame,
+                                              &(Context->d),
+                                              &(Context->i),
+                                              Context->j);
     }
     if (!Context->DirNdx)
     {
@@ -475,13 +484,12 @@ UDFFindNextFI(IN int8 *buff, IN uint32 prevOffset, IN uint32 Length)
  * see the complete stream or reject it.  Check lengths before reading the
  * variable part so a corrupt record cannot move the scan beyond the extent. */
 static NTSTATUS
-UDFValidateDirectoryFid(
-    IN PVCB Vcb,
-    IN PEXTENT_INFO ExtInfo,
-    IN const int8 *Buffer,
-    IN uint32 Offset,
-    IN uint32 Length,
-    OUT uint32 *RecordLength)
+UDFValidateDirectoryFid(IN PVCB Vcb,
+                        IN PEXTENT_INFO ExtInfo,
+                        IN const int8 *Buffer,
+                        IN uint32 Offset,
+                        IN uint32 Length,
+                        OUT uint32 *RecordLength)
 {
     const FILE_IDENT_DESC *FileId;
     const uint8 *Bytes;
@@ -582,8 +590,12 @@ UDFIndexDirectory(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN OUT PUDF_FILE_INFO
     while (Offset < ExtInfo->Length)
     {
         DirPrint(("  Offset %x\n", Offset));
-        status = UDFValidateDirectoryFid(
-            Vcb, ExtInfo, buff, Offset, (uint32)ExtInfo->Length, &RecordLength);
+        status = UDFValidateDirectoryFid(Vcb,
+                                         ExtInfo,
+                                         buff,
+                                         Offset,
+                                         (uint32)ExtInfo->Length,
+                                         &RecordLength);
         if (!NT_SUCCESS(status))
         {
             DbgFreePool(buff);
@@ -659,8 +671,12 @@ UDFIndexDirectory(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN OUT PUDF_FILE_INFO
     while (Offset < ExtInfo->Length)
     {
         // add new entry to index list
-        status = UDFValidateDirectoryFid(
-            Vcb, ExtInfo, buff, Offset, (uint32)ExtInfo->Length, &RecordLength);
+        status = UDFValidateDirectoryFid(Vcb,
+                                         ExtInfo,
+                                         buff,
+                                         Offset,
+                                         (uint32)ExtInfo->Length,
+                                         &RecordLength);
         if (!NT_SUCCESS(status))
         {
             DbgFreePool(buff);
@@ -674,9 +690,10 @@ UDFIndexDirectory(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN OUT PUDF_FILE_INFO
             DirPrint(("  FILE_DELETED\n"));
             hDirNdx->DelCount++;
         }
-        DirPrint(
-            ("  FileId: offs %x, filen %x, iulen %x\n", Offset, FileId->lengthFileIdent,
-             FileId->lengthOfImpUse));
+        DirPrint(("  FileId: offs %x, filen %x, iulen %x\n",
+                  Offset,
+                  FileId->lengthFileIdent,
+                  FileId->lengthOfImpUse));
         DirNdx->Length = RecordLength;
         DirPrint(
             ("  DirNdx: Length %x, Charact %x\n", DirNdx->Length, FileId->fileCharacteristics));
@@ -689,20 +706,22 @@ UDFIndexDirectory(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN OUT PUDF_FILE_INFO
             RtlInitUnicodeString(&DirNdx->FName, L"..");
             DirNdx->FileInfo = (FileInfo->ParentFile) ? FileInfo->ParentFile : FileInfo;
             DirNdx->FI_Flags |= UDF_FI_FLAG_KEEP_NAME;
-            DirNdx->FI_Flags |= UDFBuildHashEntry(
-                Vcb, &(DirNdx->FName), &(DirNdx->hashes), HASH_ALL | HASH_KEEP_NAME);
+            DirNdx->FI_Flags |= UDFBuildHashEntry(Vcb,
+                                                  &(DirNdx->FName),
+                                                  &(DirNdx->hashes),
+                                                  HASH_ALL | HASH_KEEP_NAME);
         }
         else
         {
 
             // init plain file/dir entry
-            ASSERT(
-                (Offset + sizeof(FILE_IDENT_DESC) + FileId->lengthOfImpUse +
-                 FileId->lengthFileIdent) <= ExtInfo->Length);
+            ASSERT((Offset + sizeof(FILE_IDENT_DESC) + FileId->lengthOfImpUse +
+                    FileId->lengthFileIdent) <= ExtInfo->Length);
 
-            UDFDecompressUnicode(
-                &DirNdx->FName, ((uint8 *)(FileId + 1)) + (FileId->lengthOfImpUse),
-                FileId->lengthFileIdent, &valueCRC);
+            UDFDecompressUnicode(&DirNdx->FName,
+                                 ((uint8 *)(FileId + 1)) + (FileId->lengthOfImpUse),
+                                 FileId->lengthFileIdent,
+                                 &valueCRC);
 
             UDFNormalizeFileName(&(DirNdx->FName), valueCRC);
 
@@ -712,9 +731,9 @@ UDFIndexDirectory(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN OUT PUDF_FILE_INFO
         }
         if ((FileId->fileCharacteristics & FILE_METADATA) || !DirNdx->FName.Buffer ||
             ((DirNdx->FName.Length >= sizeof(UDF_RESERVED_NAME_HDR) - sizeof(WCHAR)) &&
-             (RtlCompareMemory(
-                  DirNdx->FName.Buffer, UDF_RESERVED_NAME_HDR,
-                  sizeof(UDF_RESERVED_NAME_HDR) - sizeof(WCHAR)) ==
+             (RtlCompareMemory(DirNdx->FName.Buffer,
+                               UDF_RESERVED_NAME_HDR,
+                               sizeof(UDF_RESERVED_NAME_HDR) - sizeof(WCHAR)) ==
               sizeof(UDF_RESERVED_NAME_HDR) - sizeof(WCHAR))))
         {
             DirPrint(("  metadata\n"));
@@ -732,13 +751,12 @@ UDFIndexDirectory(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN OUT PUDF_FILE_INFO
 #ifdef UDF_CHECK_DISK_ALLOCATION
         if (!(FileId->fileCharacteristics & FILE_DELETED) &&
             (UDFPartLbaToPhys(Vcb, &(DirNdx->FileEntryLoc)) != LBA_OUT_OF_EXTENT) &&
-            (Vcb->BitmapFcb ? UDFIsBitmapBitFree(
-                                  Vcb, UDFPartLbaToPhys(Vcb, &(DirNdx->FileEntryLoc)) -
-                                           Vcb->Partitions[0].PartitionRoot)
-                            : UDFGetFreeBit(
-                                  ((uint32 *)(Vcb->FSBM_Bitmap)),
-                                  UDFPartLbaToPhys(Vcb, &(DirNdx->FileEntryLoc)) -
-                                      Vcb->Partitions[0].PartitionRoot)))
+            (Vcb->BitmapFcb ? UDFIsBitmapBitFree(Vcb,
+                                                 UDFPartLbaToPhys(Vcb, &(DirNdx->FileEntryLoc)) -
+                                                     Vcb->Partitions[0].PartitionRoot)
+                            : UDFGetFreeBit(((uint32 *)(Vcb->FSBM_Bitmap)),
+                                            UDFPartLbaToPhys(Vcb, &(DirNdx->FileEntryLoc)) -
+                                                Vcb->Partitions[0].PartitionRoot)))
         {
 
             AdPrint(
@@ -864,13 +882,12 @@ UDFReTagOwnsUnwrittenFid(PUDF_FILE_INFO Directory, PDIR_INDEX_ITEM Entry)
 }
 
 static NTSTATUS
-UDFReTagDirectoryWindows(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PUDF_FILE_INFO FileInfo,
-    uint16 RefPartNum,
-    PUDF_DIR_SCAN_CONTEXT ScanContext,
-    UDF_RETAG_WINDOW *Window)
+UDFReTagDirectoryWindows(PIRP_CONTEXT IrpContext,
+                         PVCB Vcb,
+                         PUDF_FILE_INFO FileInfo,
+                         uint16 RefPartNum,
+                         PUDF_DIR_SCAN_CONTEXT ScanContext,
+                         UDF_RETAG_WINDOW *Window)
 {
     PDIR_INDEX_ITEM entry, next;
     UDF_DIR_SCAN_CONTEXT lookahead;
@@ -894,8 +911,11 @@ UDFReTagDirectoryWindows(
         }
         if (length < sizeof(tag) || length > UDF_RETAG_WINDOW_BYTES)
         {
-            UDFReTagFailureReason(
-                Vcb, length ? 2 : 1, offset, length, FileInfo->Dloc->DataLoc.Length);
+            UDFReTagFailureReason(Vcb,
+                                  length ? 2 : 1,
+                                  offset,
+                                  length,
+                                  FileInfo->Dloc->DataLoc.Length);
             return STATUS_FILE_CORRUPT_ERROR;
         }
         if (FileInfo->Dloc->DataLoc.Length < 0 ||
@@ -931,17 +951,27 @@ UDFReTagDirectoryWindows(
         for (i = 0; i < count; i++)
         {
             entry = Window->Entry[i];
-            lba = UDFExtentOffsetToLba(
-                Vcb, FileInfo->Dloc->DataLoc.Mapping, entry->Offset, NULL, NULL, NULL, NULL);
+            lba = UDFExtentOffsetToLba(Vcb,
+                                       FileInfo->Dloc->DataLoc.Mapping,
+                                       entry->Offset,
+                                       NULL,
+                                       NULL,
+                                       NULL,
+                                       NULL);
             if (lba == LBA_OUT_OF_EXTENT)
             {
-                UDFReTagFailureReason(
-                    Vcb, 8, entry->Offset, entry->Length, FileInfo->Dloc->DataLoc.Length);
+                UDFReTagFailureReason(Vcb,
+                                      8,
+                                      entry->Offset,
+                                      entry->Length,
+                                      FileInfo->Dloc->DataLoc.Length);
                 return STATUS_FILE_CORRUPT_ERROR;
             }
-            UDFSetUpTag(
-                Vcb, (tag *)(Window->Bytes + entry->Offset - offset), (uint16)entry->Length,
-                UDFPhysLbaToPart(Vcb, RefPartNum, lba), 0);
+            UDFSetUpTag(Vcb,
+                        (tag *)(Window->Bytes + entry->Offset - offset),
+                        (uint16)entry->Length,
+                        UDFPhysLbaToPart(Vcb, RefPartNum, lba),
+                        0);
             UDF_METADATA_COUNT(Vcb, 23);
             curFileInfo = entry->FileInfo;
             if (curFileInfo && curFileInfo->FileIdent)
@@ -953,8 +983,14 @@ UDFReTagDirectoryWindows(
         /* Same lower mapping/primary/mirror and short-I/O checks as the
          * previous per-FID path. No FID points to a not-yet-flushed new FE. */
         UDF_METADATA_COUNT(Vcb, 24);
-        status = UDFWriteFile__(
-            IrpContext, Vcb, FileInfo, offset, length, FALSE, Window->Bytes, &written);
+        status = UDFWriteFile__(IrpContext,
+                                Vcb,
+                                FileInfo,
+                                offset,
+                                length,
+                                FALSE,
+                                Window->Bytes,
+                                &written);
         if (!NT_SUCCESS(status) || written != length)
         {
             UDFReTagFailureReason(Vcb, 32, offset, length, FileInfo->Dloc->DataLoc.Length);
@@ -974,10 +1010,9 @@ UDFReTagDirectoryWindows(
     This routine rebuilds tags for all entries from Dir.
  */
 NTSTATUS
-UDFReTagDirectory(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN OUT PUDF_FILE_INFO FileInfo // source (opened)
+UDFReTagDirectory(IN PIRP_CONTEXT IrpContext,
+                  IN PVCB Vcb,
+                  IN OUT PUDF_FILE_INFO FileInfo // source (opened)
 )
 {
     uint32 l;
@@ -1043,8 +1078,12 @@ UDFReTagDirectory(
         {
             _SEH2_TRY
             {
-                status = UDFReTagDirectoryWindows(
-                    IrpContext, Vcb, FileInfo, RefPartNum, &ScanContext, window);
+                status = UDFReTagDirectoryWindows(IrpContext,
+                                                  Vcb,
+                                                  FileInfo,
+                                                  RefPartNum,
+                                                  &ScanContext,
+                                                  window);
             }
             _SEH2_FINALLY
             {
@@ -1075,15 +1114,23 @@ UDFReTagDirectory(
         if (FileInfo->Dloc->DataLoc.Length < 0 ||
             (uint64)DirNdx->Offset + DirNdx->Length > (uint64)FileInfo->Dloc->DataLoc.Length)
         {
-            UDFReTagFailureReason(
-                Vcb, 4, DirNdx->Offset, DirNdx->Length, FileInfo->Dloc->DataLoc.Length);
+            UDFReTagFailureReason(Vcb,
+                                  4,
+                                  DirNdx->Offset,
+                                  DirNdx->Length,
+                                  FileInfo->Dloc->DataLoc.Length);
             UDF_METADATA_COUNT(Vcb, 29);
             DbgFreePool(Buf);
             return STATUS_FILE_CORRUPT_ERROR;
         }
         UDF_METADATA_COUNT(Vcb, 28);
-        status = UDFReadFile__(
-            IrpContext, Vcb, FileInfo, Offset = DirNdx->Offset, l = DirNdx->Length, FALSE, Buf);
+        status = UDFReadFile__(IrpContext,
+                               Vcb,
+                               FileInfo,
+                               Offset = DirNdx->Offset,
+                               l = DirNdx->Length,
+                               FALSE,
+                               Buf);
         if (!NT_SUCCESS(status))
         {
             DbgFreePool(Buf);
@@ -1092,13 +1139,19 @@ UDFReTagDirectory(
         UDF_METADATA_COUNT(Vcb, 23);
         curFileInfo = DirNdx->FileInfo;
         // write modified
-        UDFSetUpTag(
-            Vcb, (tag *)Buf, (uint16)l,
-            UDFPhysLbaToPart(
-                Vcb, RefPartNum,
-                UDFExtentOffsetToLba(
-                    Vcb, FileInfo->Dloc->DataLoc.Mapping, Offset, NULL, NULL, NULL, NULL)),
-            0);
+        UDFSetUpTag(Vcb,
+                    (tag *)Buf,
+                    (uint16)l,
+                    UDFPhysLbaToPart(Vcb,
+                                     RefPartNum,
+                                     UDFExtentOffsetToLba(Vcb,
+                                                          FileInfo->Dloc->DataLoc.Mapping,
+                                                          Offset,
+                                                          NULL,
+                                                          NULL,
+                                                          NULL,
+                                                          NULL)),
+                    0);
 
         if (curFileInfo && curFileInfo->FileIdent)
         {
@@ -1133,13 +1186,12 @@ retag_complete:
     returns corresponding offset in extent if found.
  */
 NTSTATUS
-UDFFindFile(
-    IN PVCB Vcb,
-    IN BOOLEAN IgnoreCase,
-    IN BOOLEAN NotDeleted,
-    IN PUNICODE_STRING Name,
-    IN PUDF_FILE_INFO DirInfo,
-    IN OUT uint_di *Index // IN:start index OUT:found file index
+UDFFindFile(IN PVCB Vcb,
+            IN BOOLEAN IgnoreCase,
+            IN BOOLEAN NotDeleted,
+            IN PUNICODE_STRING Name,
+            IN PUDF_FILE_INFO DirInfo,
+            IN OUT uint_di *Index // IN:start index OUT:found file index
 )
 {
     //    PDIR_INDEX_HDR hDirIndex = DirInfo->Dloc->DirIndex;
@@ -1192,9 +1244,8 @@ UDFFindFile(
                 (*Index) = ScanContext.i;
                 return STATUS_SUCCESS;
             }
-            else if (
-                CanBe8d3 && !(DirNdx->FI_Flags & UDF_FI_FLAG_DOS) &&
-                (DirNdx->hashes.hDos == hashes.hLfn) && (k == (uint_di)(-1)))
+            else if (CanBe8d3 && !(DirNdx->FI_Flags & UDF_FI_FLAG_DOS) &&
+                     (DirNdx->hashes.hDos == hashes.hLfn) && (k == (uint_di)(-1)))
             {
                 UDFGetDirNdxShortName(Vcb, DirNdx, ScanContext.i < 2, &ShortName);
                 if (!RtlCompareUnicodeString(&ShortName, Name, IgnoreCase))
@@ -1216,15 +1267,13 @@ UDFFindFile(
                 (*Index) = ScanContext.i;
                 return STATUS_SUCCESS;
             }
-            else if (
-                (DirNdx->hashes.hLfn == hashes.hLfn) && (j == (uint_di)(-1)) &&
-                (!RtlCompareUnicodeString(&(DirNdx->FName), Name, IgnoreCase)))
+            else if ((DirNdx->hashes.hLfn == hashes.hLfn) && (j == (uint_di)(-1)) &&
+                     (!RtlCompareUnicodeString(&(DirNdx->FName), Name, IgnoreCase)))
             {
                 j = ScanContext.i;
             }
-            else if (
-                CanBe8d3 && !(DirNdx->FI_Flags & UDF_FI_FLAG_DOS) &&
-                (DirNdx->hashes.hDos == hashes.hLfn) && (k == (uint_di)(-1)))
+            else if (CanBe8d3 && !(DirNdx->FI_Flags & UDF_FI_FLAG_DOS) &&
+                     (DirNdx->hashes.hDos == hashes.hLfn) && (k == (uint_di)(-1)))
             {
                 UDFGetDirNdxShortName(Vcb, DirNdx, ScanContext.i < 2, &ShortName);
                 if (!RtlCompareUnicodeString(&ShortName, Name, IgnoreCase))
@@ -1256,13 +1305,12 @@ UDFFindFile(
     the found entry before opening.
 */
 NTSTATUS
-UDFFindDirEntry(
-    IN PVCB Vcb,
-    IN PUDF_FILE_INFO DirInfo,
-    IN PUNICODE_STRING FileName,
-    IN BOOLEAN IgnoreCase,
-    IN BOOLEAN NotDeleted,
-    OUT PDIR_ENUM_CONTEXT DirContext)
+UDFFindDirEntry(IN PVCB Vcb,
+                IN PUDF_FILE_INFO DirInfo,
+                IN PUNICODE_STRING FileName,
+                IN BOOLEAN IgnoreCase,
+                IN BOOLEAN NotDeleted,
+                OUT PDIR_ENUM_CONTEXT DirContext)
 {
     NTSTATUS status;
     uint_di Index = 0;
@@ -1440,12 +1488,15 @@ UDFFindFreeDloc(IN PVCB Vcb, IN uint32 Lba)
 
     if (!Vcb->DlocList)
     {
-        DlocList = (PUDF_DATALOC_INDEX)MyAllocatePoolTag__(
-            NonPagedPool, sizeof(UDF_DATALOC_INDEX) * DLOC_LIST_GRANULARITY, MEM_DLOC_NDX_TAG);
+        DlocList = (PUDF_DATALOC_INDEX)MyAllocatePoolTag__(NonPagedPool,
+                                                           sizeof(UDF_DATALOC_INDEX) *
+                                                               DLOC_LIST_GRANULARITY,
+                                                           MEM_DLOC_NDX_TAG);
         if (!DlocList)
             return -1;
-        LbaIndex = (PULONG)MyAllocatePoolTag__(
-            NonPagedPool, sizeof(ULONG) * DLOC_LIST_GRANULARITY, MEM_DLOC_NDX_TAG);
+        LbaIndex = (PULONG)MyAllocatePoolTag__(NonPagedPool,
+                                               sizeof(ULONG) * DLOC_LIST_GRANULARITY,
+                                               MEM_DLOC_NDX_TAG);
         if (!LbaIndex)
         {
             MyFreePool__(DlocList);
@@ -1479,15 +1530,16 @@ UDFFindFreeDloc(IN PVCB Vcb, IN uint32 Lba)
     if (!LbaIndex)
         return -1;
     RtlCopyMemory(LbaIndex, Vcb->DlocLbaIndex, Vcb->DlocLbaCount * sizeof(ULONG));
-    if (!MyReallocPool__(
-            (int8 *)(Vcb->DlocList), Vcb->DlocCount * sizeof(UDF_DATALOC_INDEX),
-            (int8 **)&(Vcb->DlocList), NewCount * sizeof(UDF_DATALOC_INDEX)))
+    if (!MyReallocPool__((int8 *)(Vcb->DlocList),
+                         Vcb->DlocCount * sizeof(UDF_DATALOC_INDEX),
+                         (int8 **)&(Vcb->DlocList),
+                         NewCount * sizeof(UDF_DATALOC_INDEX)))
     {
         MyFreePool__(LbaIndex);
         return -1;
     }
-    RtlZeroMemory(
-        &(Vcb->DlocList[Vcb->DlocCount]), DLOC_LIST_GRANULARITY * sizeof(UDF_DATALOC_INDEX));
+    RtlZeroMemory(&(Vcb->DlocList[Vcb->DlocCount]),
+                  DLOC_LIST_GRANULARITY * sizeof(UDF_DATALOC_INDEX));
     MyFreePool__(Vcb->DlocLbaIndex);
     Vcb->DlocLbaIndex = LbaIndex;
     Vcb->DlocCount = NewCount;
@@ -1569,8 +1621,9 @@ UDFStoreDloc(IN PVCB Vcb, IN PUDF_FILE_INFO fi, IN uint32 Lba)
         return STATUS_SUCCESS;
     }
     // allocate common DataLocation (Dloc) descriptor
-    Dloc = fi->Dloc = (PUDF_DATALOC_INFO)MyAllocatePoolTag__(
-        UDF_DATALOC_INFO_MT, sizeof(UDF_DATALOC_INFO), MEM_DLOC_INF_TAG);
+    Dloc = fi->Dloc = (PUDF_DATALOC_INFO)MyAllocatePoolTag__(UDF_DATALOC_INFO_MT,
+                                                             sizeof(UDF_DATALOC_INFO),
+                                                             MEM_DLOC_INF_TAG);
     if (!Dloc)
     {
         UDFReleaseResource(&(Vcb->DlocResource));
@@ -1731,10 +1784,9 @@ UDFReleaseDlocList(IN PVCB Vcb)
     FE with same Index & Parent File
  */
 PUDF_FILE_INFO
-UDFLocateParallelFI(
-    PUDF_FILE_INFO di, // parent FileInfo
-    uint_di i,         // Index
-    PUDF_FILE_INFO fi  // FileInfo to start search from
+UDFLocateParallelFI(PUDF_FILE_INFO di, // parent FileInfo
+                    uint_di i,         // Index
+                    PUDF_FILE_INFO fi  // FileInfo to start search from
 )
 {
     PUDF_FILE_INFO ParFileInfo = fi->NextLinkedFile;
@@ -1782,9 +1834,8 @@ UDFLocateAnyParallelFI(PUDF_FILE_INFO fi // FileInfo to start search from
 } // end UDFLocateAnyParallelFI()
 
 void
-UDFInsertLinkedFile(
-    PUDF_FILE_INFO fi, // FileInfo to be added to chain
-    PUDF_FILE_INFO fi2 // any FileInfo fro the chain
+UDFInsertLinkedFile(PUDF_FILE_INFO fi, // FileInfo to be added to chain
+                    PUDF_FILE_INFO fi2 // any FileInfo fro the chain
 )
 {
     fi->NextLinkedFile = fi2->NextLinkedFile;

@@ -23,19 +23,18 @@
 typedef BOOLEAN (*PCHECK_TREE_ITEM)(IN PUDF_FILE_INFO FileInfo);
 #define TREE_ITEM_LIST_GRAN 32
 
-_Requires_lock_held_(_Global_critical_region_) BOOLEAN UDFCommonClosePrivate(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PVCB Vcb,
-    _In_ PFCB Fcb,
-    _In_ ULONG UserReference,
-    _In_ BOOLEAN FromFsd);
+_Requires_lock_held_(_Global_critical_region_) BOOLEAN
+    UDFCommonClosePrivate(_In_ PIRP_CONTEXT IrpContext,
+                          _In_ PVCB Vcb,
+                          _In_ PFCB Fcb,
+                          _In_ ULONG UserReference,
+                          _In_ BOOLEAN FromFsd);
 
 VOID
-UDFQueueClose(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PFCB Fcb,
-    _In_ ULONG UserReference,
-    _In_ BOOLEAN DelayedClose);
+UDFQueueClose(_In_ PIRP_CONTEXT IrpContext,
+              _In_ PFCB Fcb,
+              _In_ ULONG UserReference,
+              _In_ BOOLEAN DelayedClose);
 
 #define UDFCreateIrpContextLite(IC)                                                                \
     ExAllocatePoolWithTag(NonPagedPool, sizeof(struct IRP_CONTEXT_LITE), TAG_IRP_CONTEXT_LITE)
@@ -432,12 +431,12 @@ Return Value:
     return;
 }
 
-_Requires_lock_held_(_Global_critical_region_) BOOLEAN UDFCommonClosePrivate(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PVCB Vcb,
-    _In_ PFCB Fcb,
-    _In_ ULONG UserReference,
-    _In_ BOOLEAN FromFsd)
+_Requires_lock_held_(_Global_critical_region_) BOOLEAN
+    UDFCommonClosePrivate(_In_ PIRP_CONTEXT IrpContext,
+                          _In_ PVCB Vcb,
+                          _In_ PFCB Fcb,
+                          _In_ ULONG UserReference,
+                          _In_ BOOLEAN FromFsd)
 
 /*++
 
@@ -635,8 +634,8 @@ Return Value:
         if (ARGUMENT_PRESENT(Vcb))
         {
 
-            ClearFlag(
-                IrpContext->Flags, IRP_CONTEXT_FLAG_TOP_LEVEL | IRP_CONTEXT_FLAG_TOP_LEVEL_UDFS);
+            ClearFlag(IrpContext->Flags,
+                      IRP_CONTEXT_FLAG_TOP_LEVEL | IRP_CONTEXT_FLAG_TOP_LEVEL_UDFS);
         }
 
         UDFSetThreadContext(IrpContext, &ThreadContext);
@@ -767,11 +766,10 @@ UDFFspCloseForFlush(PVCB Vcb)
     UDFDelayedClose()
  */
 VOID
-UDFQueueClose(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PFCB Fcb,
-    _In_ ULONG UserReference,
-    _In_ BOOLEAN DelayedClose)
+UDFQueueClose(_In_ PIRP_CONTEXT IrpContext,
+              _In_ PFCB Fcb,
+              _In_ ULONG UserReference,
+              _In_ BOOLEAN DelayedClose)
 {
     PIRP_CONTEXT_LITE IrpContextLite = NULL;
     BOOLEAN StartWorker = FALSE;

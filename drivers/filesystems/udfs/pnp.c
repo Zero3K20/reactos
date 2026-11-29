@@ -89,8 +89,8 @@ UDFCommonPnp(PIRP_CONTEXT IrpContext, IN PIRP Irp)
     // object.  If it isn't, we need to get out before we try to reference some
     // field that takes us past the end of an ordinary device object.
 
-#pragma prefast(                                                                                   \
-    suppress : 28175, "this is a filesystem driver, touching the size member is allowed")
+#pragma prefast(suppress : 28175,                                                                  \
+                "this is a filesystem driver, touching the size member is allowed")
     if (OurDeviceObject->DeviceObject.Size != sizeof(struct VOLUME_DEVICE_OBJECT) ||
         NodeType(&OurDeviceObject->Vcb) != UDF_NODE_TYPE_VCB)
     {

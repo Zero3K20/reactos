@@ -108,23 +108,25 @@ CowInRuns(PUDF_COW Cow, uint32 Lba)
 static NTSTATUS
 CowRaw(PIRP_CONTEXT IrpContext, PVCB Vcb, uint32 Lba, uint32 Blocks, PVOID Buffer, BOOLEAN Write)
 {
-    return UDFReadWriteSectorsDirect(
-        IrpContext, Vcb, ((LONGLONG)Lba) << Vcb->SectorShift, Blocks << Vcb->SectorShift, Buffer,
-        Write);
+    return UDFReadWriteSectorsDirect(IrpContext,
+                                     Vcb,
+                                     ((LONGLONG)Lba) << Vcb->SectorShift,
+                                     Blocks << Vcb->SectorShift,
+                                     Buffer,
+                                     Write);
 }
 
 /* Read or write metadata blocks [Lbn, Lbn + Count) in one region. */
 static NTSTATUS
-CowRegionIo(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PUDF_COW Cow,
-    BOOLEAN Mirror,
-    uint8 Region,
-    uint32 Lbn,
-    uint32 Count,
-    int8 *Buffer,
-    BOOLEAN Write)
+CowRegionIo(PIRP_CONTEXT IrpContext,
+            PVCB Vcb,
+            PUDF_COW Cow,
+            BOOLEAN Mirror,
+            uint8 Region,
+            uint32 Lbn,
+            uint32 Count,
+            int8 *Buffer,
+            BOOLEAN Write)
 {
     NTSTATUS status;
     uint32 lba, avail, n;
@@ -156,20 +158,25 @@ static NTSTATUS
 CowLoadUnit(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Unit, int8 *Buffer)
 {
     RtlZeroMemory(Buffer, Cow->UnitBytes);
-    return CowRegionIo(
-        IrpContext, Vcb, Cow, FALSE, Cow->Region, Unit * Cow->UnitBlocks, CowUnitCount(Cow, Unit),
-        Buffer, FALSE);
+    return CowRegionIo(IrpContext,
+                       Vcb,
+                       Cow,
+                       FALSE,
+                       Cow->Region,
+                       Unit * Cow->UnitBlocks,
+                       CowUnitCount(Cow, Unit),
+                       Buffer,
+                       FALSE);
 }
 
 /* Write one unit image to Region, main copy and (if separate) mirror. */
 static NTSTATUS
-CowStoreUnit(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PUDF_COW Cow,
-    uint32 Unit,
-    uint8 Region,
-    int8 *Buffer)
+CowStoreUnit(PIRP_CONTEXT IrpContext,
+             PVCB Vcb,
+             PUDF_COW Cow,
+             uint32 Unit,
+             uint8 Region,
+             int8 *Buffer)
 {
     uint32 first = Unit * Cow->UnitBlocks, count = CowUnitCount(Cow, Unit);
     NTSTATUS status;
@@ -183,13 +190,12 @@ CowStoreUnit(
 /* Rewrite a Metadata (Mirror) File entry so its allocation descriptors
  * point to Region. One sector: this is the commit. */
 static NTSTATUS
-CowWriteFe(
-    PIRP_CONTEXT IrpContext,
-    PVCB Vcb,
-    PUDF_FILE_INFO FileInfo,
-    PUDF_COW_RUN Runs,
-    uint32 Count,
-    uint8 Region)
+CowWriteFe(PIRP_CONTEXT IrpContext,
+           PVCB Vcb,
+           PUDF_FILE_INFO FileInfo,
+           PUDF_COW_RUN Runs,
+           uint32 Count,
+           uint8 Region)
 {
     PUDF_DATALOC_INFO dloc = FileInfo->Dloc;
     uint32 feLen = dloc->FileEntryLen, lba = dloc->FELoc.Mapping[0].extLocation;
@@ -229,9 +235,11 @@ CowWriteFe(
         ((PFILE_ENTRY)sector)->lengthAllocDescs = Count * adSize;
     else
         ((PEXTENDED_FILE_ENTRY)sector)->lengthAllocDescs = Count * adSize;
-    UDFSetUpTag(
-        Vcb, (tag *)sector, (uint16)(feLen + Count * adSize), UDFPhysLbaToPart(Vcb, physRef, lba),
-        0);
+    UDFSetUpTag(Vcb,
+                (tag *)sector,
+                (uint16)(feLen + Count * adSize),
+                UDFPhysLbaToPart(Vcb, physRef, lba),
+                0);
     status = CowRaw(IrpContext, Vcb, lba, 1, sector, TRUE);
     MyFreePool__(sector);
     return status;
@@ -255,12 +263,18 @@ CowCommit(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint8 Region)
     /* From here the main copy is committed; a failed mirror update leaves
      * the mirror one checkpoint behind, which the main copy overrides. */
     Cow->Region = Region;
-    status = Cow->Duplicated ? CowWriteFe(
-                                   IrpContext, Vcb, Vcb->MetadataMirrorFileInfo, Cow->Mirror,
-                                   Cow->MirrorRuns, Region)
-                             : CowWriteFe(
-                                   IrpContext, Vcb, Vcb->MetadataMirrorFileInfo, Cow->Main,
-                                   Cow->MainRuns, Region);
+    status = Cow->Duplicated ? CowWriteFe(IrpContext,
+                                          Vcb,
+                                          Vcb->MetadataMirrorFileInfo,
+                                          Cow->Mirror,
+                                          Cow->MirrorRuns,
+                                          Region)
+                             : CowWriteFe(IrpContext,
+                                          Vcb,
+                                          Vcb->MetadataMirrorFileInfo,
+                                          Cow->Main,
+                                          Cow->MainRuns,
+                                          Region);
     if (NT_SUCCESS(status))
         status = UDFBarrierFlushDevice(Vcb->TargetDeviceObject);
     if (!NT_SUCCESS(status))
@@ -273,14 +287,13 @@ CowCommit(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint8 Region)
  * metadata area, so the caller handles it as before.
  */
 BOOLEAN
-UDFCowIo(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN LONGLONG StartingOffset,
-    IN ULONG ByteCount,
-    IN PVOID Buffer,
-    IN BOOLEAN IsWrite,
-    OUT NTSTATUS *Status)
+UDFCowIo(IN PIRP_CONTEXT IrpContext,
+         IN PVCB Vcb,
+         IN LONGLONG StartingOffset,
+         IN ULONG ByteCount,
+         IN PVOID Buffer,
+         IN BOOLEAN IsWrite,
+         OUT NTSTATUS *Status)
 {
     PUDF_COW cow;
     NTSTATUS status = STATUS_SUCCESS;
@@ -351,15 +364,15 @@ UDFCowIo(
                 cow->Buffer[unit] = image;
                 cow->DirtyUnits++;
             }
-            RtlCopyMemory(
-                cow->Buffer[unit] + (((SIZE_T)offset) << Vcb->SectorShift), p,
-                ((SIZE_T)n) << Vcb->SectorShift);
+            RtlCopyMemory(cow->Buffer[unit] + (((SIZE_T)offset) << Vcb->SectorShift),
+                          p,
+                          ((SIZE_T)n) << Vcb->SectorShift);
         }
         else if (cow->Buffer[unit])
         {
-            RtlCopyMemory(
-                p, cow->Buffer[unit] + (((SIZE_T)offset) << Vcb->SectorShift),
-                ((SIZE_T)n) << Vcb->SectorShift);
+            RtlCopyMemory(p,
+                          cow->Buffer[unit] + (((SIZE_T)offset) << Vcb->SectorShift),
+                          ((SIZE_T)n) << Vcb->SectorShift);
         }
         else
         {
@@ -391,8 +404,8 @@ UDFCowDeferFree(IN PVCB Vcb, IN PEXTENT_MAP Map)
         ;
     if (!n)
         return TRUE;
-    node = (PUDF_COW_FREE)MyAllocatePool__(
-        NonPagedPool, sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
+    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
+                                           sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
     if (!node)
         return FALSE;
     RtlCopyMemory(node->Map, Map, (n + 1) * sizeof(EXTENT_MAP));
@@ -451,10 +464,15 @@ CowTrim(PVCB Vcb, PUDF_COW Cow, PUDF_COW_FREE List)
         request->Header.Action = DeviceDsmAction_Trim;
         request->Header.DataSetRangesOffset = FIELD_OFFSET(UDF_COW_TRIM, Ranges);
         request->Header.DataSetRangesLength = count * sizeof(DEVICE_DATA_SET_RANGE);
-        status = UDFPerformDevIoCtrl(
-            IOCTL_STORAGE_MANAGE_DATA_SET_ATTRIBUTES, Vcb->TargetDeviceObject, request,
-            request->Header.DataSetRangesOffset + request->Header.DataSetRangesLength, NULL, 0,
-            TRUE, &iosb);
+        status = UDFPerformDevIoCtrl(IOCTL_STORAGE_MANAGE_DATA_SET_ATTRIBUTES,
+                                     Vcb->TargetDeviceObject,
+                                     request,
+                                     request->Header.DataSetRangesOffset +
+                                         request->Header.DataSetRangesLength,
+                                     NULL,
+                                     0,
+                                     TRUE,
+                                     &iosb);
         if (status == STATUS_INVALID_DEVICE_REQUEST || status == STATUS_NOT_SUPPORTED ||
             status == STATUS_NOT_IMPLEMENTED || status == STATUS_INVALID_PARAMETER)
             Cow->TrimUnsupported = TRUE;
@@ -814,7 +832,8 @@ CowPrepareAlt(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
         if (!sector)
             return STATUS_INSUFFICIENT_RESOURCES;
         for (i = 0;
-             i < Cow->MainRuns + (Cow->Duplicated ? Cow->MirrorRuns : 0) && NT_SUCCESS(status); i++)
+             i < Cow->MainRuns + (Cow->Duplicated ? Cow->MirrorRuns : 0) && NT_SUCCESS(status);
+             i++)
         {
             PUDF_COW_RUN run = i < Cow->MainRuns ? &Cow->Main[i] : &Cow->Mirror[i - Cow->MainRuns];
             if (run->Lbn < Cow->Limit && run->Lba[1] != run->Lba[0])
@@ -982,8 +1001,12 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
         PUDF_COW_RUN run = i < cow->MainRuns ? &cow->Main[i] : &cow->Mirror[i - cow->MainRuns];
         if (run->Lbn >= cow->Limit)
             continue;
-        status = UDFAllocAlignedRun(
-            IrpContext, Vcb, run->Blocks, align, &run->Lba[1], &cow->AltMaps[cow->AltMapCount]);
+        status = UDFAllocAlignedRun(IrpContext,
+                                    Vcb,
+                                    run->Blocks,
+                                    align,
+                                    &run->Lba[1],
+                                    &cow->AltMaps[cow->AltMapCount]);
         if (!NT_SUCCESS(status))
             goto fail;
         cow->AltMapCount++;
@@ -1019,8 +1042,12 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     status = PsCreateSystemThread(&thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, CowThread, Vcb);
     if (NT_SUCCESS(status))
     {
-        status = ObReferenceObjectByHandle(
-            thread, THREAD_ALL_ACCESS, NULL, KernelMode, &cow->Thread, NULL);
+        status = ObReferenceObjectByHandle(thread,
+                                           THREAD_ALL_ACCESS,
+                                           NULL,
+                                           KernelMode,
+                                           &cow->Thread,
+                                           NULL);
         ZwClose(thread);
     }
     if (!NT_SUCCESS(status))
@@ -1030,9 +1057,11 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
         status = STATUS_SUCCESS;
     }
     MyFreePool__(sector);
-    UDFPrint(
-        ("UDF COW: on, %lu of %lu metadata blocks in %lu+%lu extents\n", (ULONG)cow->Limit,
-         (ULONG)cow->MetadataBlocks, (ULONG)cow->MainRuns, (ULONG)cow->MirrorRuns));
+    UDFPrint(("UDF COW: on, %lu of %lu metadata blocks in %lu+%lu extents\n",
+              (ULONG)cow->Limit,
+              (ULONG)cow->MetadataBlocks,
+              (ULONG)cow->MainRuns,
+              (ULONG)cow->MirrorRuns));
     return STATUS_SUCCESS;
 
 fail:
@@ -1245,9 +1274,9 @@ UDFCowStop(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
     CowApplyFrees(Vcb, NULL, all);
     for (i = 0; i < cow->AltMapCount; i++)
         UDFMarkSpaceAsXXX(Vcb, 0, cow->AltMaps[i], AS_DISCARDED);
-    UDFPrint(
-        ("UDF COW: off after %lu checkpoints, %lu file data blocks moved\n",
-         (ULONG)cow->Checkpoints, (ULONG)cow->DataBlocksMoved));
+    UDFPrint(("UDF COW: off after %lu checkpoints, %lu file data blocks moved\n",
+              (ULONG)cow->Checkpoints,
+              (ULONG)cow->DataBlocksMoved));
     CowFree(cow);
     return status;
 }
@@ -1274,14 +1303,13 @@ UDFCowTeardown(IN PVCB Vcb)
  * outputs are terminated mappings allocated here. Pure, so it can be
  * tested on the host. */
 static NTSTATUS
-CowBuildRelocatedMap(
-    PEXTENT_MAP Old,
-    uint32 First,
-    uint32 Count,
-    PEXTENT_MAP New,
-    uint32 BSh,
-    PEXTENT_MAP *Result,
-    PEXTENT_MAP *Freed)
+CowBuildRelocatedMap(PEXTENT_MAP Old,
+                     uint32 First,
+                     uint32 Count,
+                     PEXTENT_MAP New,
+                     uint32 BSh,
+                     PEXTENT_MAP *Result,
+                     PEXTENT_MAP *Freed)
 {
     uint32 oldCount, newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
     uint32 pos = 0, end = First + Count;
@@ -1291,8 +1319,8 @@ CowBuildRelocatedMap(
         ;
     for (newCount = 0; New[newCount].extLength & UDF_EXTENT_LENGTH_MASK; newCount++)
         ;
-    res = (PEXTENT_MAP)MyAllocatePool__(
-        NonPagedPool, (3 * oldCount + newCount + 4) * sizeof(EXTENT_MAP));
+    res = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool,
+                                        (3 * oldCount + newCount + 4) * sizeof(EXTENT_MAP));
     fr = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (oldCount + 1) * sizeof(EXTENT_MAP));
     if (!res || !fr)
     {
@@ -1382,12 +1410,11 @@ CowDataEligible(PVCB Vcb, PFCB Fcb)
  * write then goes in place as before).
  */
 PUDF_COW_FREE
-UDFCowRelocateData(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN PFCB Fcb,
-    IN LONGLONG Offset,
-    IN ULONG Length)
+UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN PFCB Fcb,
+                   IN LONGLONG Offset,
+                   IN ULONG Length)
 {
     PUDF_DATALOC_INFO dloc;
     PEXTENT_MAP map, newMap = NULL, freed = NULL;
@@ -1423,9 +1450,13 @@ UDFCowRelocateData(
         return NULL;
 
     ref = Vcb->MetadataPhysRef;
-    status = UDFAllocFreeExtent(
-        IrpContext, Vcb, ((int64)need) << BSh, UDFPartStart(Vcb, ref), UDFPartEnd(Vcb, ref), &alloc,
-        dloc->DataLoc.Flags);
+    status = UDFAllocFreeExtent(IrpContext,
+                                Vcb,
+                                ((int64)need) << BSh,
+                                UDFPartStart(Vcb, ref),
+                                UDFPartEnd(Vcb, ref),
+                                &alloc,
+                                dloc->DataLoc.Flags);
     if (!NT_SUCCESS(status) || !alloc.Mapping)
     {
         if (alloc.Mapping)
@@ -1441,8 +1472,8 @@ UDFCowRelocateData(
     }
     for (n = 0; freed[n].extLength; n++)
         ;
-    node = (PUDF_COW_FREE)MyAllocatePool__(
-        NonPagedPool, sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
+    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
+                                           sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
     if (!node)
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
