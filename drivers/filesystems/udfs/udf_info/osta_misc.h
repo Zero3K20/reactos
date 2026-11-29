@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -97,7 +98,7 @@ typedef struct _SPARABLE_PARTITION_MAP
 
 #ifndef PACKETSIZE_UDF
 #define PACKETSIZE_UDF 32
-#endif // PACKETSIZE_UDF
+#endif //PACKETSIZE_UDF
 
 /* UDF 2.5 */
 typedef struct _METADATA_PARTITION_MAP

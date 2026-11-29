@@ -1,18 +1,19 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: UDF.h
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   The main include file for the UDF file system driver.
- *
- *************************************************************************/
+*
+* File: UDF.h
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   The main include file for the UDF file system driver.
+*
+*************************************************************************/
 
 #ifndef _UDF_UDF_H_
 #define _UDF_UDF_H_
@@ -21,17 +22,17 @@
 
 /**************** OPTIONS *****************/
 
-// #define UDF_LIMIT_NAME_LEN
+//#define UDF_LIMIT_NAME_LEN
 
 #ifdef UDF_LIMIT_NAME_LEN
 #define UDF_X_NAME_LEN (20)
 #define UDF_X_PATH_LEN (25)
-#else // UDF_LIMIT_NAME_LEN
+#else //UDF_LIMIT_NAME_LEN
 #define UDF_X_NAME_LEN UDF_NAME_LEN
 #define UDF_X_PATH_LEN UDF_PATH_LEN
-#endif // UDF_LIMIT_NAME_LEN
+#endif //UDF_LIMIT_NAME_LEN
 
-// #define UDF_ASYNC_IO
+//#define UDF_ASYNC_IO
 
 #define UDF_ALLOW_FRAG_AD
 
@@ -41,18 +42,18 @@
 
 #define UDF_DEFAULT_SPARSE_THRESHOLD (256 * PACKETSIZE_UDF)
 
-// #define ALLOW_SPARSE
+//#define ALLOW_SPARSE
 
 #define UDF_VALID_FILE_ATTRIBUTES                                                                  \
     (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM |                     \
      FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_ARCHIVE | /*FILE_ATTRIBUTE_DEVICE   | */            \
      FILE_ATTRIBUTE_NORMAL | FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_SPARSE_FILE)
 
-// #define UDF_CDRW_EMULATION_ON_ROM
+//#define UDF_CDRW_EMULATION_ON_ROM
 
 #define UDF_DELAYED_CLOSE
 
-// #define UDF_ALLOW_HARD_LINKS
+//#define UDF_ALLOW_HARD_LINKS
 
 #define UDF_DEFAULT_BM_FLUSH_TIMEOUT 16  // seconds
 #define UDF_DEFAULT_TREE_FLUSH_TIMEOUT 5 // seconds
@@ -63,13 +64,13 @@
 
 #pragma warning(disable : 4996)
 #pragma warning(disable : 4995)
-#include "ntdddisk.h"
+#include <ntifs.h>
+#include <ntddscsi.h>
+#include <scsi.h>
 #include <ntddcdrm.h>
 #include <ntddcdvd.h>
-#include <ntddscsi.h>
-#include <ntifs.h>
+#include "ntdddisk.h"
 #include <pseh/pseh2.h>
-#include <scsi.h>
 
 #include "nodetype.h"
 
@@ -94,8 +95,8 @@ typedef FILE_ID *PFILE_ID;
 // the following include files should be in the inc sub-dir associated with this driver
 
 #include <stddef.h>
-#include <stdio.h>
 #include <string.h>
+#include <stdio.h>
 
 #include "Include/regtools.h"
 #include "Include/udf_reg.h"
@@ -115,8 +116,8 @@ extern UDFData UdfData;
 
 #include "udf_info/udf_info.h"
 
-#include "cow.h"
 #include "protos.h"
+#include "cow.h"
 
 #include "Include/phys_lib.h"
 #include "mem.h"
@@ -163,7 +164,7 @@ UDFFreePool(_Inout_ _At_(*Pool, __drv_freesMem(Mem) _Post_null_) PVOID *Pool)
 inline BOOLEAN
 UDFIllegalFcbAccess(IN PVCB Vcb, IN ACCESS_MASK DesiredAccess)
 {
-    // TODO: use real TypeOfOpen;
+    //TODO: use real TypeOfOpen;
     TYPE_OF_OPEN TypeOfOpen = UserFileOpen;
 
     ACCESS_MASK WriteMask =
@@ -217,7 +218,7 @@ UDFIllegalFcbAccess(IN PVCB Vcb, IN ACCESS_MASK DesiredAccess)
 #define UDF_CHECK_EXVCB_RESOURCE(Vcb)
 #define UDF_CHECK_BITMAP_RESOURCE(Vcb)
 
-#else // UDF_DBG
+#else //UDF_DBG
 
 #define UDF_CHECK_PAGING_IO_RESOURCE(Fcb)                                                          \
     ASSERT(!ExIsResourceAcquiredExclusiveLite(&Fcb->FcbNonpaged->FcbPagingIoResource));            \
@@ -232,7 +233,7 @@ UDFIllegalFcbAccess(IN PVCB Vcb, IN ACCESS_MASK DesiredAccess)
              ExIsResourceAcquiredSharedLite(&(Vcb->VcbResource))) ); \
     ASSERT(ExIsResourceAcquiredExclusiveLite(&(Vcb->BitMapResource1))); \
 */
-#endif // UDF_DBG
+#endif //UDF_DBG
 
 #define UDFRaiseStatus(IC, S)                                                                      \
     {                                                                                              \

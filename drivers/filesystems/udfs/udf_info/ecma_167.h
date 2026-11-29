@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -420,7 +421,7 @@ typedef struct _FILE_SET_DESC
     dstring fileSetIdent[32];
     dstring copyrightFileIdent[32];
     dstring abstractFileIdent[32];
-    long_ad rootDirectoryICB; // points to Allocation Ext Descriptor
+    long_ad rootDirectoryICB; //points to Allocation Ext Descriptor
     EntityID domainIdent;
     long_ad nextExt;
     long_ad streamDirectoryICB;

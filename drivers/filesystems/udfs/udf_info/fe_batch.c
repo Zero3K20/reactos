@@ -1,6 +1,6 @@
 /* Copyright 2026 KosBeg. SPDX-License-Identifier: GPL-2.0-or-later */
-#include "fe_batch.h"
 #include "../udffs.h"
+#include "fe_batch.h"
 
 /* Batch only adjacent independent FEs within one partition. In particular,
  * do not fill gaps with a stale read or combine an FE with its dependent FID.

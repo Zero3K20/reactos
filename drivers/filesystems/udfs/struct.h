@@ -1,21 +1,22 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: struct.h
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   This file contains structure definitions for the UDF file system
- *   driver. Note that all structures are prefixed with the letters
- *   "UDF". The structures are all aligned using normal alignment
- *   used by the compiler (typically quad-word aligned).
- *
- *************************************************************************/
+*
+* File: struct.h
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   This file contains structure definitions for the UDF file system
+*   driver. Note that all structures are prefixed with the letters
+*   "UDF". The structures are all aligned using normal alignment
+*   used by the compiler (typically quad-word aligned).
+*
+*************************************************************************/
 
 #ifndef _UDF_STRUCTURES_H_
 #define _UDF_STRUCTURES_H_
@@ -627,8 +628,8 @@ struct VCB
     // to be more easily read from secondary storage (with the support of
     // the NT Cache Manager).
     /*    PFILE_OBJECT                        PtrStreamFileObject;
-        // Required to use the Cache Manager.
-    */
+    // Required to use the Cache Manager.
+*/
     // Volume lock file object - used in Lock/Unlock routines
     PFILE_OBJECT VolumeLockFileObject;
     DEVICE_TYPE FsDeviceType;
@@ -815,7 +816,7 @@ struct VCB
     PULONG FSBM_Bitmap_owners; // 0 - free
     // -1 - used by unknown
     // other - owner's FE location
-#endif // UDF_TRACK_ONDISK_ALLOCATION_OWNERS
+#endif //UDF_TRACK_ONDISK_ALLOCATION_OWNERS
 
     PCHAR FSBM_OldBitmap; // 0 - free, 1 - used
     /* A physical shrink owns BitMapResource1 until its old FE is durable.

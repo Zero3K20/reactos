@@ -1,20 +1,21 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: deviosup.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Non-cached I/O support.  Builds arrays of disk runs from extent
- *   mappings and dispatches them to the lower driver, reusing the
- *   original IRP where possible to avoid bounce-buffer overhead.
- *
- *************************************************************************/
+*
+* File: deviosup.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Non-cached I/O support.  Builds arrays of disk runs from extent
+*   mappings and dispatches them to the lower driver, reusing the
+*   original IRP where possible to avoid bounce-buffer overhead.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -91,19 +92,19 @@ IO_COMPLETION_ROUTINE UDFMultiSyncCompletionRoutine;
 // -----------------------------------------------------------------------
 
 /*************************************************************************
- *
- * Function: UDFNonCachedIo()
- *
- * Description:
- *   Perform non-cached I/O (read or write) by building IO_RUN arrays
- *   from the file's extent mapping and dispatching them to the lower
- *   driver.  Direction is determined from IrpContext->MajorFunction.
- *
- *   For a single aligned contiguous extent the original IRP is reused
- *   directly (UDFSingleAsync).  For fragmented or unaligned extents
- *   associated IRPs with partial MDLs are used (UDFMultipleAsync).
- *
- *************************************************************************/
+*
+* Function: UDFNonCachedIo()
+*
+* Description:
+*   Perform non-cached I/O (read or write) by building IO_RUN arrays
+*   from the file's extent mapping and dispatching them to the lower
+*   driver.  Direction is determined from IrpContext->MajorFunction.
+*
+*   For a single aligned contiguous extent the original IRP is reused
+*   directly (UDFSingleAsync).  For fragmented or unaligned extents
+*   associated IRPs with partial MDLs are used (UDFMultipleAsync).
+*
+*************************************************************************/
 
 NTSTATUS
 UDFNonCachedIo(
@@ -425,24 +426,24 @@ UDFNonCachedIo(
 // -----------------------------------------------------------------------
 
 /*************************************************************************
- *
- * Function: UDFCanUseDirectIo()
- *
- * Description:
- *   Returns TRUE if the request can use the direct IRP dispatch path.
- *
- *************************************************************************/
+*
+* Function: UDFCanUseDirectIo()
+*
+* Description:
+*   Returns TRUE if the request can use the direct IRP dispatch path.
+*
+*************************************************************************/
 
 /*************************************************************************
- *
- * Function: UDFLookupAllocation()
- *
- * Description:
- *   Wrapper around UDFExtentOffsetToLba — maps a file byte offset
- *   to a disk byte offset and contiguous byte count.
- *   Returns TRUE if the extent is recorded, FALSE if sparse/unrecorded.
- *
- *************************************************************************/
+*
+* Function: UDFLookupAllocation()
+*
+* Description:
+*   Wrapper around UDFExtentOffsetToLba — maps a file byte offset
+*   to a disk byte offset and contiguous byte count.
+*   Returns TRUE if the extent is recorded, FALSE if sparse/unrecorded.
+*
+*************************************************************************/
 
 static BOOLEAN
 UDFLookupAllocation(
@@ -525,20 +526,20 @@ UDFLookupAllocation(
 }
 
 /*************************************************************************
- *
- * Function: UDFConvertToRecorded()
- *
- * Description:
- *   Pre-pass for writes: converts NOT_RECORDED_NOT_ALLOCATED and
- *   NOT_RECORDED_ALLOCATED extents in the given range to
- *   RECORDED_ALLOCATED so that direct I/O dispatch can proceed.
- *
- *   The caller must ensure the write range is fully sector-aligned
- *   (no partial-sector zero padding is performed here).
- *
- *   Note: this may reallocate the extent mapping (ExtInfo->Mapping).
- *
- *************************************************************************/
+*
+* Function: UDFConvertToRecorded()
+*
+* Description:
+*   Pre-pass for writes: converts NOT_RECORDED_NOT_ALLOCATED and
+*   NOT_RECORDED_ALLOCATED extents in the given range to
+*   RECORDED_ALLOCATED so that direct I/O dispatch can proceed.
+*
+*   The caller must ensure the write range is fully sector-aligned
+*   (no partial-sector zero padding is performed here).
+*
+*   Note: this may reallocate the extent mapping (ExtInfo->Mapping).
+*
+*************************************************************************/
 
 static NTSTATUS
 UDFConvertToRecorded(
@@ -611,19 +612,19 @@ UDFConvertToRecorded(
 }
 
 /*************************************************************************
- *
- * Function: UDFPrepareBuffers()
- *
- * Description:
- *   Builds the IO_RUN array for the next batch of I/O.  Maps file
- *   offsets to disk offsets, handles sparse extents (zeroing the user
- *   buffer), aligned extents (using the user buffer directly), and
- *   unaligned extents (using scratch space in the user buffer or an
- *   allocated auxiliary buffer).
- *
- *   Returns TRUE if any unaligned entries were added.
- *
- *************************************************************************/
+*
+* Function: UDFPrepareBuffers()
+*
+* Description:
+*   Builds the IO_RUN array for the next batch of I/O.  Maps file
+*   offsets to disk offsets, handles sparse extents (zeroing the user
+*   buffer), aligned extents (using the user buffer directly), and
+*   unaligned extents (using scratch space in the user buffer or an
+*   allocated auxiliary buffer).
+*
+*   Returns TRUE if any unaligned entries were added.
+*
+*************************************************************************/
 
 static BOOLEAN
 UDFPrepareBuffers(
@@ -843,19 +844,19 @@ UDFPrepareBuffers(
 }
 
 /*************************************************************************
- *
- * Function: UDFFinishBuffers()
- *
- * Description:
- *   Post-I/O processing for unaligned transfers.  Copies data from
- *   scratch/auxiliary buffers to the final user buffer position,
- *   frees allocated MDLs and buffers.
- *
- *   Walks the IoRun array BACKWARDS since scratch space may overlap.
- *
- *   Returns TRUE if any data was copied (caller should flush I/O buffers).
- *
- *************************************************************************/
+*
+* Function: UDFFinishBuffers()
+*
+* Description:
+*   Post-I/O processing for unaligned transfers.  Copies data from
+*   scratch/auxiliary buffers to the final user buffer position,
+*   frees allocated MDLs and buffers.
+*
+*   Walks the IoRun array BACKWARDS since scratch space may overlap.
+*
+*   Returns TRUE if any data was copied (caller should flush I/O buffers).
+*
+*************************************************************************/
 
 static BOOLEAN
 UDFFinishBuffers(
@@ -949,15 +950,15 @@ UDFFinishBuffers(
 }
 
 /*************************************************************************
- *
- * Function: UDFSingleAsync()
- *
- * Description:
- *   Sends a single contiguous aligned read/write by reusing the
- *   original IRP.  Sets up a completion routine and dispatches
- *   to the lower driver.
- *
- *************************************************************************/
+*
+* Function: UDFSingleAsync()
+*
+* Description:
+*   Sends a single contiguous aligned read/write by reusing the
+*   original IRP.  Sets up a completion routine and dispatches
+*   to the lower driver.
+*
+*************************************************************************/
 
 static VOID
 UDFSingleAsync(_In_ PIRP_CONTEXT IrpContext, _In_ LONGLONG ByteOffset, _In_ ULONG ByteCount)
@@ -1010,15 +1011,15 @@ UDFSingleAsync(_In_ PIRP_CONTEXT IrpContext, _In_ LONGLONG ByteOffset, _In_ ULON
 }
 
 /*************************************************************************
- *
- * Function: UDFMultipleAsync()
- *
- * Description:
- *   Sends multiple I/O runs using associated IRPs with partial MDLs.
- *   Each associated IRP is dispatched to the lower driver.
- *   The completion routine tracks them and signals when all are done.
- *
- *************************************************************************/
+*
+* Function: UDFMultipleAsync()
+*
+* Description:
+*   Sends multiple I/O runs using associated IRPs with partial MDLs.
+*   Each associated IRP is dispatched to the lower driver.
+*   The completion routine tracks them and signals when all are done.
+*
+*************************************************************************/
 
 static VOID
 UDFMultipleAsync(_In_ PIRP_CONTEXT IrpContext, _In_ ULONG RunCount, _In_ PIO_RUN IoRuns)
@@ -1142,14 +1143,14 @@ UDFMultipleAsync(_In_ PIRP_CONTEXT IrpContext, _In_ ULONG RunCount, _In_ PIO_RUN
 }
 
 /*************************************************************************
- *
- * Function: UDFWaitSync()
- *
- * Description:
- *   Waits for the completion of one or more I/O requests started by
- *   UDFSingleAsync or UDFMultipleAsync.
- *
- *************************************************************************/
+*
+* Function: UDFWaitSync()
+*
+* Description:
+*   Waits for the completion of one or more I/O requests started by
+*   UDFSingleAsync or UDFMultipleAsync.
+*
+*************************************************************************/
 
 static VOID
 UDFWaitSync(_In_ PIRP_CONTEXT IrpContext)
@@ -1164,14 +1165,14 @@ UDFWaitSync(_In_ PIRP_CONTEXT IrpContext)
 // -----------------------------------------------------------------------
 
 /*************************************************************************
- *
- * Function: UDFSingleSyncCompletionRoutine()
- *
- * Description:
- *   Completion routine for a single synchronous I/O (UDFSingleAsync).
- *   Zeros Information on error, signals the event.
- *
- *************************************************************************/
+*
+* Function: UDFSingleSyncCompletionRoutine()
+*
+* Description:
+*   Completion routine for a single synchronous I/O (UDFSingleAsync).
+*   Zeros Information on error, signals the event.
+*
+*************************************************************************/
 
 NTSTATUS
 NTAPI
@@ -1198,15 +1199,15 @@ UDFSingleSyncCompletionRoutine(
 }
 
 /*************************************************************************
- *
- * Function: UDFSingleAsyncCompletionRoutine()
- *
- * Description:
- *   Completion routine for a single asynchronous I/O (UDFSingleAsync).
- *   Sets Information, marks the IRP pending, releases the FCB resource,
- *   and frees the IoContext.  The I/O manager will complete the IRP.
- *
- *************************************************************************/
+*
+* Function: UDFSingleAsyncCompletionRoutine()
+*
+* Description:
+*   Completion routine for a single asynchronous I/O (UDFSingleAsync).
+*   Sets Information, marks the IRP pending, releases the FCB resource,
+*   and frees the IoContext.  The I/O manager will complete the IRP.
+*
+*************************************************************************/
 
 NTSTATUS
 NTAPI
@@ -1262,15 +1263,15 @@ UDFSingleAsyncCompletionRoutine(
 }
 
 /*************************************************************************
- *
- * Function: UDFMultiSyncCompletionRoutine()
- *
- * Description:
- *   Completion routine for associated IRPs (UDFMultipleAsync).
- *   Records the first error, frees the MDL and IRP, and signals
- *   the event when all associated IRPs have completed.
- *
- *************************************************************************/
+*
+* Function: UDFMultiSyncCompletionRoutine()
+*
+* Description:
+*   Completion routine for associated IRPs (UDFMultipleAsync).
+*   Records the first error, frees the MDL and IRP, and signals
+*   the event when all associated IRPs have completed.
+*
+*************************************************************************/
 
 NTSTATUS
 NTAPI
@@ -1407,13 +1408,13 @@ UDFPerformDevIoCtrl(
 } // end UDFPerformDevIoCtrl()
 
 /*************************************************************************
- *
- * Paging file support. Its blocks are recorded once, when its size is set,
- * so that paging writes never change metadata; its paging I/O then goes
- * straight to those blocks without taking any file system lock, as the
- * memory manager may page while other threads hold them.
- *
- *************************************************************************/
+*
+* Paging file support. Its blocks are recorded once, when its size is set,
+* so that paging writes never change metadata; its paging I/O then goes
+* straight to those blocks without taking any file system lock, as the
+* memory manager may page while other threads hold them.
+*
+*************************************************************************/
 
 NTSTATUS
 UDFPreparePagingFile(_In_ PIRP_CONTEXT IrpContext, _In_ PFCB Fcb)

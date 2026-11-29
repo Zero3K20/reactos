@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -264,7 +265,7 @@ UDFUserFsCtrlRequest(PIRP_CONTEXT IrpContext, PIRP Irp)
         case FSCTL_OPLOCK_BREAK_ACK_NO_2:
         case FSCTL_REQUEST_FILTER_OPLOCK:
 
-            // RC = UDFOplockRequest( IrpContext, Irp );
+            //RC = UDFOplockRequest( IrpContext, Irp );
             UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
             RC = STATUS_INVALID_DEVICE_REQUEST;
             break;
@@ -276,7 +277,7 @@ UDFUserFsCtrlRequest(PIRP_CONTEXT IrpContext, PIRP Irp)
 
         case FSCTL_MARK_VOLUME_DIRTY:
 
-            // RC = UDFMarkVolumeDirty(IrpContext, Irp);
+            //RC = UDFMarkVolumeDirty(IrpContext, Irp);
             UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
             RC = STATUS_INVALID_DEVICE_REQUEST;
             break;
@@ -330,59 +331,59 @@ UDFUserFsCtrlRequest(PIRP_CONTEXT IrpContext, PIRP Irp)
 
         case FSCTL_MOVE_FILE:
 
-            // RC = UDFMoveFile(IrpContext, Irp);
+            //RC = UDFMoveFile(IrpContext, Irp);
             UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
             RC = STATUS_INVALID_DEVICE_REQUEST;
             break;
 
         case FSCTL_MARK_HANDLE:
 
-            // RC = UDFMarkHandle(IrpContext, Irp);
+            //RC = UDFMarkHandle(IrpContext, Irp);
             UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
             RC = STATUS_INVALID_DEVICE_REQUEST;
             break;
 
             /*
-                // _WIN32_WINNT_WIN8
-                case FSCTL_SET_PURGE_FAILURE_MODE:
+    // _WIN32_WINNT_WIN8
+    case FSCTL_SET_PURGE_FAILURE_MODE:
 
-                    //RC = UDFSetPurgeFailureMode(IrpContext, Irp);
-                    UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-                    RC = STATUS_INVALID_DEVICE_REQUEST;
-                    break;
+        //RC = UDFSetPurgeFailureMode(IrpContext, Irp);
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
+        RC = STATUS_INVALID_DEVICE_REQUEST;
+        break;
 
-                // _WIN32_WINNT_VISTA
-                case FSCTL_MAKE_MEDIA_COMPATIBLE:
+    // _WIN32_WINNT_VISTA
+    case FSCTL_MAKE_MEDIA_COMPATIBLE:
 
-                    //RC = UDFMakeCompatible(IrpContext, Irp);
-                    UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-                    RC = STATUS_INVALID_DEVICE_REQUEST;
-                    break;
+        //RC = UDFMakeCompatible(IrpContext, Irp);
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
+        RC = STATUS_INVALID_DEVICE_REQUEST;
+        break;
 
-                // _WIN32_WINNT_VISTA
-                case FSCTL_QUERY_SPARING_INFO:
+    // _WIN32_WINNT_VISTA
+    case FSCTL_QUERY_SPARING_INFO:
 
-                    //RC = UDFQuerySparingInfo(IrpContext, Irp);
-                    UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-                    RC = STATUS_INVALID_DEVICE_REQUEST;
-                    break;
+        //RC = UDFQuerySparingInfo(IrpContext, Irp);
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
+        RC = STATUS_INVALID_DEVICE_REQUEST;
+        break;
 
-                // _WIN32_WINNT_VISTA
-                case FSCTL_QUERY_ON_DISK_VOLUME_INFO:
+    // _WIN32_WINNT_VISTA
+    case FSCTL_QUERY_ON_DISK_VOLUME_INFO:
 
-                    //RC = UDFQueryOnDiskVolInfo(IrpContext, Irp);
-                    UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-                    RC = STATUS_INVALID_DEVICE_REQUEST;
-                    break;
+        //RC = UDFQueryOnDiskVolInfo(IrpContext, Irp);
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
+        RC = STATUS_INVALID_DEVICE_REQUEST;
+        break;
 
-                // _WIN32_WINNT_VISTA
-                case FSCTL_SET_DEFECT_MANAGEMENT:
+    // _WIN32_WINNT_VISTA
+    case FSCTL_SET_DEFECT_MANAGEMENT:
 
-                    //RC = UDFSetDefectManagement(IrpContext, Irp);
-                    UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-                    RC = STATUS_INVALID_DEVICE_REQUEST;
-                    break;
-            */
+        //RC = UDFSetDefectManagement(IrpContext, Irp);
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
+        RC = STATUS_INVALID_DEVICE_REQUEST;
+        break;
+*/
 
         //  We don't support any of the known or unknown requests.
         default:
@@ -621,7 +622,7 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
                 // but simply cleanup and return error, Vcb->VcbReference
                 // will be decremented during cleanup. Thus anyway it must
                 // stay 1 unchanged here
-                // InterlockedDecrement((PLONG)&Vcb->VcbReference);
+                //InterlockedDecrement((PLONG)&Vcb->VcbReference);
                 UDFCloseResidual(IrpContext, Vcb);
                 Vcb->VcbReference = 1;
 
@@ -789,30 +790,30 @@ UDFCloseResidual(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         Vcb->SysSDirFileInfo = NULL;
     }
     /*    //  Deinitialize root dir fcb
-        if (Vcb->RootDirFCB) {
-            UDFCloseFile__(Vcb,Vcb->RootDirFCB->FileInfo);
-            UDFCleanUpFile__(Vcb, Vcb->RootDirFCB->FileInfo);
-            MyFreePool__(Vcb->RootDirFCB->FileInfo);
-            UDFCleanUpFCB(Vcb->RootDirFCB);
-            //  Remove root FCB reference in vcb
-            if (Vcb->VcbReference) Vcb->VcbReference--;
-        }
-
-        // Deinitialize Non-alloc file
+    if (Vcb->RootDirFCB) {
+        UDFCloseFile__(Vcb,Vcb->RootDirFCB->FileInfo);
+        UDFCleanUpFile__(Vcb, Vcb->RootDirFCB->FileInfo);
+        MyFreePool__(Vcb->RootDirFCB->FileInfo);
+        UDFCleanUpFCB(Vcb->RootDirFCB);
+        //  Remove root FCB reference in vcb
         if (Vcb->VcbReference) Vcb->VcbReference--;
-        if (Vcb->NonAllocFileInfo) {
-            UDFCloseFile__(Vcb,Vcb->NonAllocFileInfo);
-            // We must release VCB here !!!!
-    //        UDFCleanUpFcbChain(Vcb, Vcb->NonAllocFileInfo, 1);
-            Vcb->NonAllocFileInfo = NULL;
-        }
-        // Deinitialize VAT file
-        if (Vcb->VatFileInfo) {
-            UDFCloseFile__(Vcb,Vcb->VatFileInfo);
-            // We must release VCB here !!!!
-    //        UDFCleanUpFcbChain(Vcb, Vcb->VatFileInfo, 1);
-            Vcb->VatFileInfo = NULL;
-        }*/
+    }
+
+    // Deinitialize Non-alloc file
+    if (Vcb->VcbReference) Vcb->VcbReference--;
+    if (Vcb->NonAllocFileInfo) {
+        UDFCloseFile__(Vcb,Vcb->NonAllocFileInfo);
+        // We must release VCB here !!!!
+//        UDFCleanUpFcbChain(Vcb, Vcb->NonAllocFileInfo, 1);
+        Vcb->NonAllocFileInfo = NULL;
+    }
+    // Deinitialize VAT file
+    if (Vcb->VatFileInfo) {
+        UDFCloseFile__(Vcb,Vcb->VatFileInfo);
+        // We must release VCB here !!!!
+//        UDFCleanUpFcbChain(Vcb, Vcb->VatFileInfo, 1);
+        Vcb->VatFileInfo = NULL;
+    }*/
 
     // Deinitialize root dir fcb
     UDFPrint(("UDFCloseResidual: RootDirFCB %x\n", Vcb->RootIndexFcb));
@@ -878,7 +879,7 @@ UDFCleanupVCB(IN PVCB Vcb)
         DbgFreePool(Vcb->FSBM_Bitmap_owners);
         Vcb->FSBM_Bitmap_owners = NULL;
     }
-#endif // UDF_TRACK_ONDISK_ALLOCATION_OWNERS
+#endif //UDF_TRACK_ONDISK_ALLOCATION_OWNERS
     if (Vcb->FSBM_OldBitmap)
     {
         DbgFreePool(Vcb->FSBM_OldBitmap);
@@ -1849,7 +1850,8 @@ UDFGetRetrievalPointers(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         {
             // assume, that
             // for not-allocated extents we have start Lba = -1
-            // for not-recorded extents start Lba.LowPart contains real Lba, Lba.HighPart = 0x80000000
+            // For not-recorded extents, Lba.LowPart contains the real Lba;
+            // Lba.HighPart is 0x80000000.
             // for recorded extents Lba.LowPart contains real Lba, Lba.HighPart = 0
             if (SubMapping[i].extLocation == LBA_NOT_ALLOCATED)
             {

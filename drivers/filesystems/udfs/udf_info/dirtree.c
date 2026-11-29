@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -22,8 +23,8 @@
 #else
 #ifdef UDF_BUG_CHECK_ID
 #undef UDF_BUG_CHECK_ID
-#endif // UDF_BUG_CHECK_ID
-#endif // UDF_CHECK_UTIL
+#endif //UDF_BUG_CHECK_ID
+#endif //UDF_CHECK_UTIL
 
 #define UDF_BUG_CHECK_ID UDF_FILE_UDF_INFO_DIR
 
@@ -465,9 +466,9 @@ UDFFindNextFI(IN int8 *buff, IN uint32 prevOffset, IN uint32 Length)
     }
     return 0;
 } // end UDFFindNextFI()
-#else // UDF_CHECK_UTIL
+#else //UDF_CHECK_UTIL
 #define UDFFindNextFI(a, b, c) 0
-#endif // UDF_CHECK_UTIL
+#endif //UDF_CHECK_UTIL
 
 /* A directory index is also used while mounting an unclean volume.  Never
  * construct a partial namespace by skipping a malformed FID: recovery must
@@ -1770,12 +1771,12 @@ UDFLocateAnyParallelFI(PUDF_FILE_INFO fi // FileInfo to start search from
         ParFileInfo = ParFileInfo->NextLinkedFile;
     }
     /*    if (NotFound) {
-            if ((ParFileInfo->Index == i) &&
-               (ParFileInfo->ParentFile->Dloc == Dloc))
-                return ParFileInfo;
-            return NULL;
-        }
-        return ParFileInfo;*/
+        if ((ParFileInfo->Index == i) &&
+           (ParFileInfo->ParentFile->Dloc == Dloc))
+            return ParFileInfo;
+        return NULL;
+    }
+    return ParFileInfo;*/
     return NotFound ? NULL : ParFileInfo;
     //   BrutePoint();
 } // end UDFLocateAnyParallelFI()

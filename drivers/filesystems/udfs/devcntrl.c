@@ -1,18 +1,19 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: Devcntrl.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Contains code to handle the "Device IOCTL" dispatch entry point.
- *
- *************************************************************************/
+*
+* File: Devcntrl.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Contains code to handle the "Device IOCTL" dispatch entry point.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -262,12 +263,12 @@ UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp)
                     {
 
                         FsRtlNotifyVolumeEvent(IrpSp->FileObject, FSRTL_VOLUME_PREPARING_EJECT);
-                        // UdfSeqCacheCloseSession(IrpContext, 0);
+                        //UdfSeqCacheCloseSession(IrpContext, 0);
                     }
                     else
                     {
 
-                        // UdfStopBackgroundFormat(IrpContext, Vcb);
+                        //UdfStopBackgroundFormat(IrpContext, Vcb);
                     }
                 }
 

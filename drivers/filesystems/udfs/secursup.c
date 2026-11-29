@@ -1,18 +1,19 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: SecurSup.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Contains code to handle the "Get/Set Security" dispatch entry points.
- *
- *************************************************************************/
+*
+* File: SecurSup.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Contains code to handle the "Get/Set Security" dispatch entry points.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -41,7 +42,7 @@ UDFCheckAccessRights(
     }
     else if (
         (Fcb->Vcb->origIntegrityType == INTEGRITY_TYPE_OPEN) &&
-        Fcb != Fcb->Vcb->VolumeDasdFcb && // TODO: TypeOfOpen != UserVolumeOpen
+        Fcb != Fcb->Vcb->VolumeDasdFcb && //TODO: TypeOfOpen != UserVolumeOpen
         (Fcb->Vcb->CompatFlags & UDF_VCB_IC_DIRTY_RO))
     {
 

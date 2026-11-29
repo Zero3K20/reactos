@@ -1,18 +1,19 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: Shutdown.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Contains code to handle the "shutdown notification" dispatch entry point.
- *
- *************************************************************************/
+*
+* File: Shutdown.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Contains code to handle the "shutdown notification" dispatch entry point.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -20,21 +21,21 @@
 #define UDF_BUG_CHECK_ID UDF_FILE_SHUTDOWN
 
 /*************************************************************************
- *
- * Function: UDFCommonShutdown()
- *
- * Description:
- *   The actual work is performed here. Basically, all we do here is
- *   internally invoke a flush on all mounted logical volumes. This, in
- *   tuen, will result in all open file streams being flushed to disk.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: The first filesystem or lower-device shutdown failure.
- *
- *************************************************************************/
+*
+* Function: UDFCommonShutdown()
+*
+* Description:
+*   The actual work is performed here. Basically, all we do here is
+*   internally invoke a flush on all mounted logical volumes. This, in
+*   tuen, will result in all open file streams being flushed to disk.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: The first filesystem or lower-device shutdown failure.
+*
+*************************************************************************/
 NTSTATUS
 UDFCommonShutdown(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp)
 {
@@ -115,13 +116,13 @@ UDFCommonShutdown(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp)
                 {
 
                     /* Keep the cached file state until its metadata has reached
-                     * the volume.  The lock-volume path uses this same order. */
+                 * the volume.  The lock-volume path uses this same order. */
                     VolumeStatus = UDFFlushVolume(IrpContext, Vcb, 0);
                     if (NT_SUCCESS(VolumeStatus))
                     {
                         VolumeStatus = UDFPurgeVolume(IrpContext, Vcb);
                         /* Teardown during purge can flush an FE and reopen the
-                         * LVID. Finish that generation before lower shutdown. */
+                     * LVID. Finish that generation before lower shutdown. */
                         if (NT_SUCCESS(VolumeStatus) && Vcb->Modified)
                         {
                             VolumeStatus = (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)

@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -60,9 +61,9 @@ typedef struct _EXTENT_INFO
     BOOLEAN Modified; // mapping
     UCHAR Flags;
     /*
-        UCHAR       Reserved[2];
-        PVOID       Cache;
-    */
+    UCHAR       Reserved[2];
+    PVOID       Cache;
+*/
 } EXTENT_INFO, *PEXTENT_INFO;
 
 #define EXTENT_FLAG_ALLOC_STD 0x00
@@ -150,52 +151,52 @@ typedef struct _DIR_INDEX_ITEM
 {
     // FSD-specific data
     /**
-        Specifies the position of corresponding FileIdent inside  the
-        directory (on-disk).
-    */
+    Specifies the position of corresponding FileIdent inside  the
+    directory (on-disk).
+*/
     uint32 Offset;        // File Ident offset in extent
                           /**
-                              Specifies on-disk size of FileIdent. 0 value  of  this  field
-                              means that given entry has no on-disk representation  (ex.  -
-                              pointer to the directory itself). In this case #Offset
-                              value must be also 0.
-                          */
+    Specifies on-disk size of FileIdent. 0 value  of  this  field
+    means that given entry has no on-disk representation  (ex.  -
+    pointer to the directory itself). In this case #Offset
+    value must be also 0.
+*/
     uint32 Length;        // Its length
                           /**
-                              Points to file name in UnicodeString format.  NULL  value  of
-                              this field is treated as list terminator.
-                          */
+    Points to file name in UnicodeString format.  NULL  value  of
+    this field is treated as list terminator.
+*/
     UNICODE_STRING FName; // Filename
                           /**
-                              Specifies on-disk location of FileEntry associated  with  the
-                              given file. This value should be used for unopened files.
-                          */
+    Specifies on-disk location of FileEntry associated  with  the
+    given file. This value should be used for unopened files.
+*/
     lb_addr FileEntryLoc; // pointer to FileEntry
                           /**
-                              Cached value from FileIdent (see #FILE_IDENT_DESC)
-                          */
+    Cached value from FileIdent (see #FILE_IDENT_DESC)
+*/
     uint8 FileCharacteristics;
     /**
-        Set of flags. This is intended for internal use.
-        Valid flags:
-        - #UDF_FI_FLAG_FI_MODIFIED\n
-        Presence of this bit means that given FileIdent was  modified
-        & should be flushed.
-        - #UDF_FI_FLAG_SYS_ATTR\n
-        Presence of this bit means that  given  entry  of  file  list
-        contains valid file attributes & times in NT-specific format.
-        - #UDF_FI_FLAG_FI_INTERNAL\n
-        Presence of this bit means that given  entry  represents  the
-        file used for internal FS purposes & must be invisible.
-        - #UDF_FI_FLAG_LINKED\n
-        Presence of this bit means that related  FileEntry  has  more
-        than one FileIdent. It happends when we use HardLinks.
-    */
+    Set of flags. This is intended for internal use.
+    Valid flags:
+    - #UDF_FI_FLAG_FI_MODIFIED\n
+    Presence of this bit means that given FileIdent was  modified
+    & should be flushed.
+    - #UDF_FI_FLAG_SYS_ATTR\n
+    Presence of this bit means that  given  entry  of  file  list
+    contains valid file attributes & times in NT-specific format.
+    - #UDF_FI_FLAG_FI_INTERNAL\n
+    Presence of this bit means that given  entry  represents  the
+    file used for internal FS purposes & must be invisible.
+    - #UDF_FI_FLAG_LINKED\n
+    Presence of this bit means that related  FileEntry  has  more
+    than one FileIdent. It happends when we use HardLinks.
+*/
     uint8 FI_Flags;                  // FileIdent-related flags
                                      /**
-                                         Points to FileInfo structure for  opened  files.  This  field
-                                         must be NULL if the file is not opened.
-                                     */
+    Points to FileInfo structure for  opened  files.  This  field
+    must be NULL if the file is not opened.
+*/
     struct _UDF_FILE_INFO *FileInfo; // associated FileInfo (if opened)
     // search hashes
     HASH_ENTRY hashes;
@@ -270,68 +271,68 @@ typedef struct _UDF_DATALOC_INFO
 {
 
     /**
-        NT-specific field. As soon as NT supports HardLink concept it
-        has own structure describing the file's actual data.
-    */
+    NT-specific field. As soon as NT supports HardLink concept it
+    has own structure describing the file's actual data.
+*/
     struct FCB *CommonFcb; // pointer to corresponding FCB
                            /**
-                               Describes on-disk location of  user  data.  If  the  file  is
-                               recorded using IN_ICB method this  structure  points  to  the
-                               same LBA as #FELoc, but with non-zero offset  inside  logical
-                               block
-                           */
+    Describes on-disk location of  user  data.  If  the  file  is
+    recorded using IN_ICB method this  structure  points  to  the
+    same LBA as #FELoc, but with non-zero offset  inside  logical
+    block
+*/
     EXTENT_INFO DataLoc;   // user data
                            /**
-                               Describes on-disk location of  allocation  descriptors.  They
-                               are part of metadata  associated  with  given  file  If  this
-                               structure is not initialized UDF assumes that  no  allocation
-                               descriptors recorded for this file.  Usually  this  structure
-                               points to the same LBA as #FELoc, but  with  non-zero  offset
-                               inside  logical  block.  The  only  exception  is  for  files
-                               recorded using IN_ICB method (see above). In such a case this
-                               structure must be zero-filled
-                           */
+    Describes on-disk location of  allocation  descriptors.  They
+    are part of metadata  associated  with  given  file  If  this
+    structure is not initialized UDF assumes that  no  allocation
+    descriptors recorded for this file.  Usually  this  structure
+    points to the same LBA as #FELoc, but  with  non-zero  offset
+    inside  logical  block.  The  only  exception  is  for  files
+    recorded using IN_ICB method (see above). In such a case this
+    structure must be zero-filled
+*/
 
     EXTENT_INFO AllocLoc; // allocation descriptors (if any)
                           /**
-                              Describes on-disk location the  FileEntry.  This  is  on-disk
-                              metadata block describing file location.
-                          */
+    Describes on-disk location the  FileEntry.  This  is  on-disk
+    metadata block describing file location.
+*/
     EXTENT_INFO FELoc;    // file entry location
                           /**
-                              Pointer to cached FileEntry. This field mush be valid  untill
-                              all file instances are cleaned up (see UDFCleanUpFile__() and
-                              #LinkRefCount).
-                          */
+    Pointer to cached FileEntry. This field mush be valid  untill
+    all file instances are cleaned up (see UDFCleanUpFile__() and
+    #LinkRefCount).
+*/
     tag *FileEntry;       // file entry data
     uint32 FileEntryLen;
     /**
-        Set of flags. This is intended for internal use.
-        Valid flags:
-        - #UDF_FE_FLAG_FE_MODIFIED\n
-            Presence of this bit means that given FileEntry was modified &
-            should be flushed
-        - #UDF_FE_FLAG_HAS_SDIR\n
-            Presence of this bit means that given FileEntry has an associated
-            Stream Dir.
-        - #UDF_FE_FLAG_IS_SDIR\n
-            Presence of this bit means that given FileEntry represents a Stream Dir.
-    */
+    Set of flags. This is intended for internal use.
+    Valid flags:
+    - #UDF_FE_FLAG_FE_MODIFIED\n
+        Presence of this bit means that given FileEntry was modified &
+        should be flushed
+    - #UDF_FE_FLAG_HAS_SDIR\n
+        Presence of this bit means that given FileEntry has an associated
+        Stream Dir.
+    - #UDF_FE_FLAG_IS_SDIR\n
+        Presence of this bit means that given FileEntry represents a Stream Dir.
+*/
     uint32 FE_Flags;                   // FileEntry flags
     PUDF_DELETE_PREFREE DeletePrefree; // held until deferred allocation release
     ULONG CacheIndex;
     /**
-        Counter of currently opened directory tree instances  (files)
-        pointing to given data. It is introduced because UDF supports
-        HardLink concept. UDF_DATALOC_INFO structure  should  not  be
-        released untill this field reaches zero.
-    */
+    Counter of currently opened directory tree instances  (files)
+    pointing to given data. It is introduced because UDF supports
+    HardLink concept. UDF_DATALOC_INFO structure  should  not  be
+    released untill this field reaches zero.
+*/
     uint32 LinkRefCount;
     /**
-        Points to the list of files referenced  by  the  given  file.
-        This field is used for directories only. Otherwise its  value
-        should be NULL.
-    */
+    Points to the list of files referenced  by  the  given  file.
+    This field is used for directories only. Otherwise its  value
+    should be NULL.
+*/
     PDIR_INDEX_HDR DirIndex; // for Directory objects only
     struct _UDF_DIR_APPEND_CACHE *DirectoryAppend;
     int64 DirectoryCommittedLength;
@@ -339,17 +340,17 @@ typedef struct _UDF_DATALOC_INFO
     struct _UDF_DIRECTORY_FE_CHECKPOINT *DirectoryFECheckpoint;
     struct _UDF_FILE_INFO *LinkedFileInfo;
     /**
-        Points  to  the  FileInfo  describing   the   StreamDirectory
-        associated with the given file. If the file has no associated
-        StreamDirectory this field must bu NULL.
-    */
+    Points  to  the  FileInfo  describing   the   StreamDirectory
+    associated with the given file. If the file has no associated
+    StreamDirectory this field must bu NULL.
+*/
     struct _UDF_FILE_INFO *SDirInfo;
     /**
-        File data copy-on-write (cow.c): blocks replaced by relocated data,
-        released once a file entry built from the new mapping is written.
-        CowDataGen counts mapping changes; CowDataGenBuilt is the generation
-        the cached file entry's allocation descriptors were built from.
-    */
+    File data copy-on-write (cow.c): blocks replaced by relocated data,
+    released once a file entry built from the new mapping is written.
+    CowDataGen counts mapping changes; CowDataGenBuilt is the generation
+    the cached file entry's allocation descriptors were built from.
+*/
     struct _UDF_COW_FREE *CowDataFrees;
     volatile LONG CowDataGen;
     LONG CowDataGenBuilt;
@@ -389,64 +390,64 @@ typedef struct _UDF_FILE_INFO
 {
 #ifdef VALIDATE_STRUCTURES
     /**
-        Used for debug purposes. Each valid  FileInfo  structure  has
-        IntegrityTag set to zero. If the  routine  receives  FileInfo
-        with invalid IntegrityTag value the break occures.
-    */
+    Used for debug purposes. Each valid  FileInfo  structure  has
+    IntegrityTag set to zero. If the  routine  receives  FileInfo
+    with invalid IntegrityTag value the break occures.
+*/
     uint32 IntegrityTag;
 #endif
     /**
-        Points to the NT structure describing file  instance  in  the
-        directory tree. Each file opened by NT has  Fcb  structure  &
-        associated FileInfo. If the file is opened  by  UDF  FSD  for
-        internal use this field may be NULL.  Each  Fcb  has  a  back
-        pointer to FileInfo, so both structures are accessable.
-    */
+    Points to the NT structure describing file  instance  in  the
+    directory tree. Each file opened by NT has  Fcb  structure  &
+    associated FileInfo. If the file is opened  by  UDF  FSD  for
+    internal use this field may be NULL.  Each  Fcb  has  a  back
+    pointer to FileInfo, so both structures are accessable.
+*/
     struct FCB *Fcb;            // pointer to corresponding Fcb (null if absent)
                                 /**
-                                    Points to the structure describing  actual  data  location  &
-                                    file attributes. See #UDF_DATALOC_INFO for more information.
-                                */
+    Points to the structure describing  actual  data  location  &
+    file attributes. See #UDF_DATALOC_INFO for more information.
+*/
     PUDF_DATALOC_INFO Dloc;     // actual data location descriptor
                                 /**
-                                    Pointer to cached FileIdent. This field mush be valid  untill
-                                    the file is cleaned up (see UDFCleanUpFile__()).
-                                */
+    Pointer to cached FileIdent. This field mush be valid  untill
+    the file is cleaned up (see UDFCleanUpFile__()).
+*/
     PFILE_IDENT_DESC FileIdent; // file ident data
                                 /**
-                                    Length of the buffer allocated for FileIdent.
-                                */
+    Length of the buffer allocated for FileIdent.
+*/
     uint32 FileIdentLen;
     /**
-        Points to FileInfo structure of the Parent Directory. If  the
-        file has no parent directory this field must be NULL.
-    */
+    Points to FileInfo structure of the Parent Directory. If  the
+    file has no parent directory this field must be NULL.
+*/
     struct _UDF_FILE_INFO *ParentFile;     // parent (directory) if any
                                            /**
-                                               Number of entry in the DirIndex of the parent  directory.  It
-                                               is used  for  fast  access  &  modification  of  the  parent.
-                                               FileInfo  with  index  equal  to  0  usually  describes   the
-                                               directory itself (file name is '.'  &  the  parent  is  given
-                                               directory itself). FileInfo with index  equal  to  1  usually
-                                               describes the parent (file name is '..'). Otherwise  FileInfo
-                                               describes a plain file or  directory.  If  the  file  has  no
-                                               parent this field must be 0.
-                                           */
+    Number of entry in the DirIndex of the parent  directory.  It
+    is used  for  fast  access  &  modification  of  the  parent.
+    FileInfo  with  index  equal  to  0  usually  describes   the
+    directory itself (file name is '.'  &  the  parent  is  given
+    directory itself). FileInfo with index  equal  to  1  usually
+    describes the parent (file name is '..'). Otherwise  FileInfo
+    describes a plain file or  directory.  If  the  file  has  no
+    parent this field must be 0.
+*/
     uint_di Index;                         // index in parent directory
                                            /**
-                                               Counter of open operations. Each  routine  opening  the  file
-                                               increments this counter, each  routine  closing  the  file  -
-                                               decrements. The FileInfo structure can't be  released  untill
-                                               this counter reachs zero.
-                                           */
+    Counter of open operations. Each  routine  opening  the  file
+    increments this counter, each  routine  closing  the  file  -
+    decrements. The FileInfo structure can't be  released  untill
+    this counter reachs zero.
+*/
     uint32 RefCount;                       // number of references
                                            /**
-                                               Counter of open operations performed  for  subsequent  files.
-                                               Each routine opening the  file  increments  this  counter  in
-                                               parent FileInfo structure, each routine closing  the  file  -
-                                               decrements. The FileInfo structure can't be  released  untill
-                                               this counter reachs zero.
-                                           */
+    Counter of open operations performed  for  subsequent  files.
+    Each routine opening the  file  increments  this  counter  in
+    parent FileInfo structure, each routine closing  the  file  -
+    decrements. The FileInfo structure can't be  released  untill
+    this counter reachs zero.
+*/
     uint32 OpenCount;                      // number of opened files in Dir
     struct _UDF_FILE_INFO *NextLinkedFile; //
     struct _UDF_FILE_INFO *PrevLinkedFile; //
@@ -537,25 +538,25 @@ typedef struct _UDF_ALLOCATION_CACHE_ITEM
 #define UDF_FLUSH_FLAGS_LITE (0x80000000)
 
 #if defined UDF_DBG
-// #define UDF_CHECK_DISK_ALLOCATION
+//#define UDF_CHECK_DISK_ALLOCATION
 
-// #define UDF_TRACK_ONDISK_ALLOCATION
+//#define UDF_TRACK_ONDISK_ALLOCATION
 
-// #define UDF_TRACK_ONDISK_ALLOCATION_OWNERS
-// #define UDF_TRACK_ONDISK_ALLOCATION_OWNERS_INTERNAL
+//#define UDF_TRACK_ONDISK_ALLOCATION_OWNERS
+//#define UDF_TRACK_ONDISK_ALLOCATION_OWNERS_INTERNAL
 
-// #define UDF_TRACK_EXTENT_TO_MAPPING
+//#define UDF_TRACK_EXTENT_TO_MAPPING
 
-// #define UDF_TRACK_ALLOC_FREE_EXTENT
+//#define UDF_TRACK_ALLOC_FREE_EXTENT
 
-// #define UDF_CHECK_EXTENT_SIZE_ALIGNMENT
+//#define UDF_CHECK_EXTENT_SIZE_ALIGNMENT
 
 // dependences:
 
 #ifdef UDF_TRACK_ALLOC_FREE_EXTENT
 #define UDF_TRACK_EXTENT_TO_MAPPING
-#endif // UDF_TRACK_ALLOC_FREE_EXTENT
+#endif //UDF_TRACK_ALLOC_FREE_EXTENT
 
-#endif // UDF_DBG
+#endif //UDF_DBG
 
 #endif /* _UDF_REL_H_ */

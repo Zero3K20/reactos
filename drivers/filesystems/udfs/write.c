@@ -1,18 +1,19 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: Write.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Contains code to handle the "Write" dispatch entry point.
- *
- *************************************************************************/
+*
+* File: Write.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Contains code to handle the "Write" dispatch entry point.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -20,22 +21,22 @@
 #define UDF_BUG_CHECK_ID UDF_FILE_WRITE
 
 /*************************************************************************
- *
- * Function: UDFCommonWrite()
- *
- * Description:
- *   The actual work is performed here. This routine may be invoked in one'
- *   of the two possible contexts:
- *   (a) in the context of a system worker thread
- *   (b) in the context of the original caller
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFCommonWrite()
+*
+* Description:
+*   The actual work is performed here. This routine may be invoked in one'
+*   of the two possible contexts:
+*   (a) in the context of a system worker thread
+*   (b) in the context of the original caller
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
 {
@@ -317,7 +318,8 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
             UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
             VcbAcquired = TRUE;
 
-            // I dislike the idea of writing to mounted media too, but M$ has another point of view...
+            // I dislike writing to mounted media too, but M$ has another
+            // point of view...
             if (Vcb->VcbCondition == VcbMounted)
             {
                 // flush system cache
@@ -623,7 +625,7 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                         UDFZeroData(Vcb, FileObject, OldVDL, StartingOffset - OldVDL, Wait);
 #ifdef UDF_DBG
                         ZeroBlockDone = TRUE;
-#endif // UDF_DBG
+#endif //UDF_DBG
                     }
                 }
             }
@@ -695,9 +697,10 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 // Caller does want a MDL returned. Note that this mode
                 // implies that the caller is prepared to block
                 MmPrint(("    CcPrepareMdlWrite()\n"));
-                //                CcPrepareMdlWrite(FileObject, &ByteOffset, TruncatedLength, &(Irp->MdlAddress),
-                //                &(Irp->IoStatus)); NumberBytesWritten = Irp->IoStatus.Information; RC =
-                //                Irp->IoStatus.Status;
+                // CcPrepareMdlWrite(FileObject, &ByteOffset, TruncatedLength,
+                //                   &(Irp->MdlAddress), &(Irp->IoStatus));
+                //                NumberBytesWritten = Irp->IoStatus.Information;
+                //                RC = Irp->IoStatus.Status;
 
                 NumberBytesWritten = 0;
                 Status = STATUS_INVALID_PARAMETER;
@@ -717,7 +720,7 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
             {
 #ifdef UDF_DBG
                 ASSERT(!ZeroBlockDone);
-#endif // UDF_DBG
+#endif //UDF_DBG
                 UDFZeroData(Vcb, FileObject, OldVDL, StartingOffset - OldVDL, Wait);
             }
             if (OldVDL < (StartingOffset + TruncatedLength))
@@ -924,22 +927,22 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
 } // end UDFCommonWrite()
 
 /*************************************************************************
- *
- * Function: UDFDeferredWriteCallBack()
- *
- * Description:
- *   Invoked by the cache manager in the context of a worker thread.
- *   Typically, you can simply post the request at this point (just
- *   as you would have if the original request could not block) to
- *   perform the write in the context of a system worker thread.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFDeferredWriteCallBack()
+*
+* Description:
+*   Invoked by the cache manager in the context of a worker thread.
+*   Typically, you can simply post the request at this point (just
+*   as you would have if the original request could not block) to
+*   perform the write in the context of a system worker thread.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 VOID NTAPI
 UDFDeferredWriteCallBack(
     IN PVOID Context1, // Should be IrpContext
@@ -957,8 +960,8 @@ UDFDeferredWriteCallBack(
 } // end UDFDeferredWriteCallBack()
 
 /*************************************************************************
- *
- *************************************************************************/
+*
+*************************************************************************/
 
 #define USE_CcCopyWrite_TO_ZERO
 
@@ -967,16 +970,16 @@ UDFPurgeCacheEx_(
     PFCB Fcb,
     LONGLONG Offset,
     LONGLONG Length,
-    // #ifndef ALLOW_SPARSE
+    //#ifndef ALLOW_SPARSE
     BOOLEAN CanWait,
-    // #endif //ALLOW_SPARSE
+    //#endif //ALLOW_SPARSE
     PVCB Vcb,
     PFILE_OBJECT FileObject)
 {
     ULONG Off_l;
 #ifdef USE_CcCopyWrite_TO_ZERO
     ULONG PgLen;
-#endif // USE_CcCopyWrite_TO_ZERO
+#endif //USE_CcCopyWrite_TO_ZERO
 
     // We'll just purge cache section here,
     // without call to CcZeroData()
@@ -1008,9 +1011,9 @@ UDFPurgeCacheEx_(
                 *((PULONG)&Offset0) &= ~(PAGE_SIZE - 1);
                 MmPrint(("    CcFlushCache(s) Offs %I64x, Len %x\n", Offset0, Off_l));
                 CcFlushCache(SectionObject, (PLARGE_INTEGER)&Offset0, Off_l, NULL);
-#else // USE_CcCopyWrite_TO_ZERO                                                                   \
-      //  ...|ddddd000000000000|....                                                               \
-      //           |<- PgLen ->|
+#else //USE_CcCopyWrite_TO_ZERO                                                                    \
+      // ...|ddddd000000000000|....                                                                \
+      //          |<- PgLen ->|
                 PgLen = PAGE_SIZE - Off_l; /*(*((PULONG)&Offset) & (PAGE_SIZE-1))*/
                 //
                 if (PgLen > Length)
@@ -1022,7 +1025,7 @@ UDFPurgeCacheEx_(
                 {
 
                     ASSERT(CanWait);
-#endif // DBG
+#endif //DBG
                     if (PgLen)
                     {
                         if (SectionObject->SharedCacheMap)
@@ -1040,8 +1043,8 @@ UDFPurgeCacheEx_(
                 {
                     MmPrint(("    Can't use CcWrite to zero cache\n"));
                 }
-#endif // DBG
-#endif // USE_CcCopyWrite_TO_ZERO
+#endif //DBG
+#endif //USE_CcCopyWrite_TO_ZERO
             }
             VDL = Fcb->Header.ValidDataLength.QuadPart;
             OffsetX = Offset + Length;
@@ -1056,7 +1059,7 @@ UDFPurgeCacheEx_(
                     *((PULONG)&OffsetX) &= ~(PAGE_SIZE - 1);
                     MmPrint(("    CcFlushCache(e) Offs %I64x, Len %x\n", OffsetX, Off_l));
                     CcFlushCache(SectionObject, (PLARGE_INTEGER)&OffsetX, Off_l, NULL);
-#else // USE_CcCopyWrite_TO_ZERO
+#else //USE_CcCopyWrite_TO_ZERO
                     if (VDL - OffsetX > PAGE_SIZE)
                     {
                         PgLen = (ULONG)OffsetX & ~(PAGE_SIZE - 1);
@@ -1072,7 +1075,7 @@ UDFPurgeCacheEx_(
                     if (FileObject && Vcb)
                     {
                         ASSERT(CanWait);
-#endif // DBG
+#endif //DBG
                         if (SectionObject->SharedCacheMap)
                         {
                             CcCopyWrite(
@@ -1086,15 +1089,15 @@ UDFPurgeCacheEx_(
                     {
                         MmPrint(("    Can't use CcWrite to zero cache (2)\n"));
                     }
-#endif // DBG
-#endif // USE_CcCopyWrite_TO_ZERO
+#endif //DBG
+#endif //USE_CcCopyWrite_TO_ZERO
                 }
             }
 #ifndef USE_CcCopyWrite_TO_ZERO
             do
-#else  // USE_CcCopyWrite_TO_ZERO
+#else  //USE_CcCopyWrite_TO_ZERO
             while (Length)
-#endif // USE_CcCopyWrite_TO_ZERO
+#endif //USE_CcCopyWrite_TO_ZERO
             {
                 MmPrint(("    CcPurgeCacheSection()\n"));
                 if (PURGE_BLOCK_SZ > Length)
@@ -1102,15 +1105,15 @@ UDFPurgeCacheEx_(
                     CcPurgeCacheSection(
                         SectionObject, (PLARGE_INTEGER)&Offset, (ULONG)Length, FALSE);
                     /*
-                                    NtReqFcb->CommonFCBHeader.ValidDataLength.QuadPart += Length;
-                                    ASSERT(NtReqFcb->CommonFCBHeader.ValidDataLength.QuadPart <=
-                                           NtReqFcb->CommonFCBHeader.FileSize.QuadPart);
-                                    MmPrint(("    CcFlushCache()\n"));
-                                    CcFlushCache( SectionObject, (PLARGE_INTEGER)&Offset, (ULONG)Length, NULL );
-                    */
+                    NtReqFcb->CommonFCBHeader.ValidDataLength.QuadPart += Length;
+                    ASSERT(NtReqFcb->CommonFCBHeader.ValidDataLength.QuadPart <=
+                           NtReqFcb->CommonFCBHeader.FileSize.QuadPart);
+                    MmPrint(("    CcFlushCache()\n"));
+                    CcFlushCache( SectionObject, (PLARGE_INTEGER)&Offset, (ULONG)Length, NULL );
+    */
 #ifndef ALLOW_SPARSE
                     //            UDFZeroFile__(
-#endif // ALLOW_SPARSE
+#endif //ALLOW_SPARSE
                     break;
                 }
                 else
@@ -1118,22 +1121,22 @@ UDFPurgeCacheEx_(
                     CcPurgeCacheSection(
                         SectionObject, (PLARGE_INTEGER)&Offset, PURGE_BLOCK_SZ, FALSE);
                     /*
-                                    NtReqFcb->CommonFCBHeader.ValidDataLength.QuadPart += PURGE_BLOCK_SZ;
-                                    ASSERT(NtReqFcb->CommonFCBHeader.ValidDataLength.QuadPart <=
-                                           NtReqFcb->CommonFCBHeader.FileSize.QuadPart);
-                                    MmPrint(("    CcFlushCache()\n"));
-                                    CcFlushCache( SectionObject, (PLARGE_INTEGER)&Offset, (ULONG)Length, NULL );
-                    */
+                    NtReqFcb->CommonFCBHeader.ValidDataLength.QuadPart += PURGE_BLOCK_SZ;
+                    ASSERT(NtReqFcb->CommonFCBHeader.ValidDataLength.QuadPart <=
+                           NtReqFcb->CommonFCBHeader.FileSize.QuadPart);
+                    MmPrint(("    CcFlushCache()\n"));
+                    CcFlushCache( SectionObject, (PLARGE_INTEGER)&Offset, (ULONG)Length, NULL );
+    */
 #ifndef ALLOW_SPARSE
                     //            UDFZeroFile__(
-#endif // ALLOW_SPARSE
+#endif //ALLOW_SPARSE
                     Length -= PURGE_BLOCK_SZ;
                     Offset += PURGE_BLOCK_SZ;
                 }
             }
 #ifndef USE_CcCopyWrite_TO_ZERO
             while (Length);
-#endif // USE_CcCopyWrite_TO_ZERO
+#endif //USE_CcCopyWrite_TO_ZERO
             if (VDL < Offset)
                 Fcb->Header.ValidDataLength.QuadPart = Offset;
         }

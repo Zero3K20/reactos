@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -32,12 +33,12 @@ MyAllocInit(VOID)
     DebugAllocatePool(NonPagedPool, MyAlignSize__(size), UDF_BUG_CHECK_ID, __LINE__)
 #define MyAllocatePoolTag__(type, size, tag)                                                       \
     DebugAllocatePool(NonPagedPool, MyAlignSize__(size), UDF_BUG_CHECK_ID, __LINE__)
-#else // TRACK_SYS_ALLOC_CALLERS
+#else //TRACK_SYS_ALLOC_CALLERS
 #define MyAllocatePool__(type, size)                                                               \
     DbgAllocatePoolWithTag(NonPagedPool, MyAlignSize__(size), 'fNWD')
 #define MyAllocatePoolTag__(type, size, tag)                                                       \
     DbgAllocatePoolWithTag(NonPagedPool, MyAlignSize__(size), tag)
-#endif // TRACK_SYS_ALLOC_CALLERS
+#endif //TRACK_SYS_ALLOC_CALLERS
 #define MyFreePool__(addr) DbgFreePool((PCHAR)(addr))
 
 /* This function just scares the hell out of GCC */
@@ -60,9 +61,9 @@ MyReallocPool__(PCHAR addr, ULONG len, PCHAR *pnewaddr, ULONG newlen)
     {
 #ifdef TRACK_SYS_ALLOC_CALLERS
         newaddr = (PCHAR)DebugAllocatePool(NonPagedPool, _newlen, 0x202, __LINE__);
-#else  // TRACK_SYS_ALLOC_CALLERS
+#else  //TRACK_SYS_ALLOC_CALLERS
         newaddr = (PCHAR)MyAllocatePool__(NonPagedPool, _newlen);
-#endif // TRACK_SYS_ALLOC_CALLERS
+#endif //TRACK_SYS_ALLOC_CALLERS
         if (!newaddr)
         {
             __debugbreak();

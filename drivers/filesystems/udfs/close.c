@@ -1,18 +1,19 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: Close.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Contains code to handle the "Close" dispatch entry point.
- *
- *************************************************************************/
+*
+* File: Close.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Contains code to handle the "Close" dispatch entry point.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -46,22 +47,22 @@ UDFQueueClose(
     }
 
 /*************************************************************************
- *
- * Function: UDFCommonClose()
- *
- * Description:
- *   The actual work is performed here. This routine may be invoked in one'
- *   of the two possible contexts:
- *   (a) in the context of a system worker thread
- *   (b) in the context of the original caller
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: must be STATUS_SUCCESS
- *
- *************************************************************************/
+*
+* Function: UDFCommonClose()
+*
+* Description:
+*   The actual work is performed here. This routine may be invoked in one'
+*   of the two possible contexts:
+*   (a) in the context of a system worker thread
+*   (b) in the context of the original caller
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: must be STATUS_SUCCESS
+*
+*************************************************************************/
 _Requires_lock_held_(_Global_critical_region_) NTSTATUS
     UDFCommonClose(PIRP_CONTEXT IrpContext, PIRP Irp)
 {

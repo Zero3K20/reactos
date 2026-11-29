@@ -1,19 +1,20 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: Sys_Spec.cpp
- *
- * Module: UDF File System Driver
- * (both User and Kernel mode execution)
- *
- * Description:
- *   Contains system-secific code
- *
- *************************************************************************/
+*
+* File: Sys_Spec.cpp
+*
+* Module: UDF File System Driver
+* (both User and Kernel mode execution)
+*
+* Description:
+*   Contains system-secific code
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -117,7 +118,7 @@ UDFAttributesToNT(IN PDIR_INDEX_ITEM FileDirNdx, IN tag *FileEntry)
         return FileDirNdx->SysAttr;
 
     ULONG NTAttr = 0;
-    ULONG attr = 0; // permissions
+    ULONG attr = 0; //permissions
     USHORT Flags = 0;
     USHORT Type = 0;
     UCHAR FCharact = 0;
@@ -159,7 +160,7 @@ UDFAttributesToNT(IN PDIR_INDEX_ITEM FileDirNdx, IN tag *FileEntry)
     }
     else
     {
-        // NTAttr |= FILE_ATTRIBUTE_NORMAL;
+        //NTAttr |= FILE_ATTRIBUTE_NORMAL;
 #endif
     }
     if (FCharact & FILE_HIDDEN)
@@ -178,7 +179,7 @@ UDFAttributesToNT(IN PDIR_INDEX_ITEM FileDirNdx, IN tag *FileEntry)
 VOID
 UDFAttributesToUDF(IN PDIR_INDEX_ITEM FileDirNdx, IN tag *FileEntry, IN ULONG NTAttr)
 {
-    PULONG attr; // permissions
+    PULONG attr; //permissions
     PUSHORT Flags;
     PUCHAR Type;
     PUCHAR FCharact;
@@ -712,13 +713,13 @@ UDFDoesOSAllowFileToBeTargetForRename__(IN PUDF_FILE_INFO FileInfo)
         return STATUS_SUCCESS;
     //    RC = UDFMarkStreamsForDeletion(FileInfo->Fcb->Vcb, FileInfo->Fcb, TRUE); // Delete
     /*    RC = UDFSetDispositionInformation(FileInfo->Fcb, NULL,
-                    FileInfo->Fcb->Vcb, NULL, TRUE);
-        if (NT_SUCCESS(RC)) {
-            FileInfo->Fcb->FCBFlags |= UDF_FCB_DELETED;
-            if (UDFGetFileLinkCount(FileInfo) <= 1) {
-                FileInfo->Fcb->NTRequiredFCB->NtReqFCBFlags |= UDF_NTREQ_FCB_DELETED;
-            }
-        }*/
+                FileInfo->Fcb->Vcb, NULL, TRUE);
+    if (NT_SUCCESS(RC)) {
+        FileInfo->Fcb->FCBFlags |= UDF_FCB_DELETED;
+        if (UDFGetFileLinkCount(FileInfo) <= 1) {
+            FileInfo->Fcb->NTRequiredFCB->NtReqFCBFlags |= UDF_NTREQ_FCB_DELETED;
+        }
+    }*/
     return RC;
 
 } // end UDFDoesOSAllowFileToBeTargetForRename__()

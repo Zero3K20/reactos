@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -15,7 +16,7 @@ RegTGetKeyHandle(IN HKEY hRootKey, IN PCWSTR KeyName, OUT HKEY *hKey)
     UNICODE_STRING NameString;
     NTSTATUS status;
 
-    // UDFPrint(("RegTGetKeyHandle: h=%x, %S\n", hRootKey, KeyName));
+    //UDFPrint(("RegTGetKeyHandle: h=%x, %S\n", hRootKey, KeyName));
 
     RtlInitUnicodeString(&NameString, KeyName);
 
@@ -26,7 +27,7 @@ RegTGetKeyHandle(IN HKEY hRootKey, IN PCWSTR KeyName, OUT HKEY *hKey)
 
     if (!NT_SUCCESS(status))
     {
-        // UDFPrint(("    status %x\n", status));
+        //UDFPrint(("    status %x\n", status));
         *hKey = NULL;
     }
 
@@ -39,7 +40,7 @@ RegTCloseKeyHandle(IN HKEY hKey)
     ZwClose(hKey);
 } // end RegTCloseKeyHandle()
 
-#else // WIN_32_MODE
+#else //WIN_32_MODE
 
 NTSTATUS
 RegTGetKeyHandle(IN HKEY hRootKey, IN PWCHAR KeyName, OUT HKEY *hKey)
@@ -69,7 +70,7 @@ RegTCloseKeyHandle(IN HKEY hKey)
     RegCloseKey(hKey);
 } // end RegTCloseKeyHandle()
 
-#endif // WIN_32_MODE
+#endif //WIN_32_MODE
 
 BOOLEAN
 RegTGetDwordValue(IN HKEY hRootKey, IN PCWSTR RegistryPath, IN PCWSTR Name, IN PULONG pUlong)
@@ -77,7 +78,7 @@ RegTGetDwordValue(IN HKEY hRootKey, IN PCWSTR RegistryPath, IN PCWSTR Name, IN P
 #ifndef WIN_32_MODE
     UNICODE_STRING NameString;
     PKEY_VALUE_PARTIAL_INFORMATION ValInfo;
-#endif // WIN_32_MODE
+#endif //WIN_32_MODE
     ULONG len;
     NTSTATUS status;
     HKEY hKey;
@@ -87,16 +88,16 @@ RegTGetDwordValue(IN HKEY hRootKey, IN PCWSTR RegistryPath, IN PCWSTR Name, IN P
 #ifdef WIN_32_MODE
     if (!hRootKey)
         hRootKey = HKEY_LOCAL_MACHINE;
-#endif // WIN_32_MODE
+#endif //WIN_32_MODE
 
     if (RegistryPath && RegistryPath[0])
     {
         status = RegTGetKeyHandle(hRootKey, RegistryPath, &hKey);
 #ifdef WIN_32_MODE
         if (status != ERROR_SUCCESS)
-#else  // WIN_32_MODE
+#else  //WIN_32_MODE
         if (!NT_SUCCESS(status))
-#endif // WIN_32_MODE
+#endif //WIN_32_MODE
             return FALSE;
         free_h = TRUE;
     }
@@ -109,9 +110,9 @@ RegTGetDwordValue(IN HKEY hRootKey, IN PCWSTR RegistryPath, IN PCWSTR Name, IN P
 
 #ifndef WIN_32_MODE
     /*
-        UDFPrint(("h=%x|%S, %S (%x)\n",
-            hRootKey, RegistryPath, Name, *pUlong));
-    */
+    UDFPrint(("h=%x|%S, %S (%x)\n",
+        hRootKey, RegistryPath, Name, *pUlong));
+*/
     len = sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG) + 0x20;
     ValInfo = (PKEY_VALUE_PARTIAL_INFORMATION)MyAllocatePool__(NonPagedPool, len);
     if (!ValInfo)
@@ -130,15 +131,15 @@ RegTGetDwordValue(IN HKEY hRootKey, IN PCWSTR RegistryPath, IN PCWSTR Name, IN P
     {
         RtlCopyMemory(pUlong, ValInfo->Data, sizeof(ULONG));
         retval = TRUE;
-        // UDFPrint(("  -> %x\n",*pUlong));
+        //UDFPrint(("  -> %x\n",*pUlong));
     }
     else
     {
-        // UDFPrint(("  err %x\n",status));
+        //UDFPrint(("  err %x\n",status));
     }
 
     MyFreePool__(ValInfo);
-#else  // WIN_32_MODE
+#else  //WIN_32_MODE
     len = sizeof(ULONG);
     if (ERROR_SUCCESS == RegQueryValueExW(
                              hKey,           // handle of key to query
@@ -152,7 +153,7 @@ RegTGetDwordValue(IN HKEY hRootKey, IN PCWSTR RegistryPath, IN PCWSTR Name, IN P
     {
         retval = TRUE;
     }
-#endif // WIN_32_MODE
+#endif //WIN_32_MODE
     if (free_h)
     {
         RegTCloseKeyHandle(hKey);
@@ -171,7 +172,7 @@ RegTGetStringValue(
 #ifndef WIN_32_MODE
     UNICODE_STRING NameString;
     PKEY_VALUE_PARTIAL_INFORMATION ValInfo;
-#endif // USER_MODE
+#endif //USER_MODE
     ULONG len;
     NTSTATUS status;
     HKEY hKey;
@@ -181,16 +182,16 @@ RegTGetStringValue(
 #ifdef WIN_32_MODE
     if (!hRootKey)
         hRootKey = HKEY_LOCAL_MACHINE;
-#endif // WIN_32_MODE
+#endif //WIN_32_MODE
 
     if (RegistryPath && RegistryPath[0])
     {
         status = RegTGetKeyHandle(hRootKey, RegistryPath, &hKey);
 #ifdef WIN_32_MODE
         if (status != ERROR_SUCCESS)
-#else  // WIN_32_MODE
+#else  //WIN_32_MODE
         if (!NT_SUCCESS(status))
-#endif // WIN_32_MODE
+#endif //WIN_32_MODE
             return FALSE;
         free_h = TRUE;
     }
@@ -228,7 +229,7 @@ RegTGetStringValue(
     }
 
     MyFreePool__(ValInfo);
-#else  // WIN_32_MODE
+#else  //WIN_32_MODE
     len = MaxLen;
     if (ERROR_SUCCESS == RegQueryValueExW(
                              hKey,         // handle of key to query
@@ -246,7 +247,7 @@ RegTGetStringValue(
         }
         retval = TRUE;
     }
-#endif // WIN_32_MODE
+#endif //WIN_32_MODE
 
     if (free_h)
     {

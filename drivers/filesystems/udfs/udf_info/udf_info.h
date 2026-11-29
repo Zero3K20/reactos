@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -31,8 +32,8 @@ UDFLocateLbaInExtent(
     IN lba_t lba);
 
 // see udf_rel.h
-// #define LBA_OUT_OF_EXTENT       ((LONG)(-1))
-// #define LBA_NOT_ALLOCATED       ((LONG)(-2))
+//#define LBA_OUT_OF_EXTENT       ((LONG)(-1))
+//#define LBA_NOT_ALLOCATED       ((LONG)(-2))
 
 // read data at any offset from extent
 NTSTATUS
@@ -230,14 +231,14 @@ __fastcall UDFExtentToMapping_(
     ,
     IN ULONG src,
     IN ULONG line
-#endif // UDF_TRACK_EXTENT_TO_MAPPING
+#endif //UDF_TRACK_EXTENT_TO_MAPPING
 );
 
 #ifdef UDF_TRACK_EXTENT_TO_MAPPING
 #define UDFExtentToMapping(e) UDFExtentToMapping_(e, UDF_BUG_CHECK_ID, __LINE__)
-#else // UDF_TRACK_EXTENT_TO_MAPPING
+#else //UDF_TRACK_EXTENT_TO_MAPPING
 #define UDFExtentToMapping(e) UDFExtentToMapping_(e)
-#endif // UDF_TRACK_EXTENT_TO_MAPPING
+#endif //UDF_TRACK_EXTENT_TO_MAPPING
 
 //    This routine remaps sectors from bad packet
 NTSTATUS
@@ -290,22 +291,22 @@ UDFCheckSpaceAllocation_(
     IN uint32 FE_lba,
     IN uint32 BugCheckId,
     IN uint32 Line
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
 );
 
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
 #define UDFCheckSpaceAllocation(Vcb, FileInfo, Map, asXXX)                                         \
     UDFCheckSpaceAllocation_(Vcb, Map, asXXX, (uint32)FileInfo, UDF_BUG_CHECK_ID, __LINE__);
-#else // UDF_TRACK_ONDISK_ALLOCATION
+#else //UDF_TRACK_ONDISK_ALLOCATION
 #define UDFCheckSpaceAllocation(Vcb, FileInfo, Map, asXXX)                                         \
     UDFCheckSpaceAllocation_(Vcb, Map, asXXX);
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
 #else  // UDF_CHECK_DISK_ALLOCATION
 #define UDFCheckSpaceAllocation(Vcb, FileInfo, Map, asXXX)                                         \
     {                                                                                              \
         ;                                                                                          \
     }
-#endif // UDF_CHECK_DISK_ALLOCATION
+#endif //UDF_CHECK_DISK_ALLOCATION
 
 // mark space described by Mapping as Used/Freed (optionaly)
 // this routine doesn't acquire any resource
@@ -319,16 +320,16 @@ UDFMarkSpaceAsXXXNoProtect_(
     IN uint32 FE_lba,
     IN uint32 BugCheckId,
     IN uint32 Line
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
 );
 
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
 #define UDFMarkSpaceAsXXXNoProtect(Vcb, FileInfo, Map, asXXX)                                      \
     UDFMarkSpaceAsXXXNoProtect_(Vcb, Map, asXXX, (uint32)FileInfo, UDF_BUG_CHECK_ID, __LINE__);
-#else // UDF_TRACK_ONDISK_ALLOCATION
+#else //UDF_TRACK_ONDISK_ALLOCATION
 #define UDFMarkSpaceAsXXXNoProtect(Vcb, FileInfo, Map, asXXX)                                      \
     UDFMarkSpaceAsXXXNoProtect_(Vcb, Map, asXXX);
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
 
 // mark space described by Mapping as Used/Freed (optionaly)
 void
@@ -341,15 +342,15 @@ UDFMarkSpaceAsXXX_(
     IN uint32 FE_lba,
     IN uint32 BugCheckId,
     IN uint32 Line
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
 );
 
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
 #define UDFMarkSpaceAsXXX(Vcb, FileInfo, Map, asXXX)                                               \
     UDFMarkSpaceAsXXX_(Vcb, Map, asXXX, (uint32)FileInfo, UDF_BUG_CHECK_ID, __LINE__);
-#else // UDF_TRACK_ONDISK_ALLOCATION
+#else //UDF_TRACK_ONDISK_ALLOCATION
 #define UDFMarkSpaceAsXXX(Vcb, FileInfo, Map, asXXX) UDFMarkSpaceAsXXX_(Vcb, Map, asXXX);
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
 
 #define AS_FREE 0x00
 #define AS_USED 0x01
@@ -370,15 +371,15 @@ UDFAllocFreeExtent_(
     ,
     IN uint32 src,
     IN uint32 line
-#endif // UDF_TRACK_ALLOC_FREE_EXTENT
+#endif //UDF_TRACK_ALLOC_FREE_EXTENT
 );
 
 #ifdef UDF_TRACK_ALLOC_FREE_EXTENT
 #define UDFAllocFreeExtent(v, l, ss, sl, e, af)                                                    \
     UDFAllocFreeExtent_(v, l, ss, sl, e, af, UDF_BUG_CHECK_ID, __LINE__)
-#else // UDF_TRACK_ALLOC_FREE_EXTENT
+#else //UDF_TRACK_ALLOC_FREE_EXTENT
 #define UDFAllocFreeExtent(c, v, l, ss, sl, e, af) UDFAllocFreeExtent_(c, v, l, ss, sl, e, af)
-#endif // UDF_TRACK_ALLOC_FREE_EXTENT
+#endif //UDF_TRACK_ALLOC_FREE_EXTENT
 //
 
 uint32 __fastcall UDFGetPartFreeSpace(IN PVCB Vcb, IN uint32 partNum);
@@ -469,9 +470,9 @@ UDFBuildFileEntry(
     IN uint16 AllocMode, // short/long/ext/in-icb
     IN uint32 ExtAttrSz,
     IN BOOLEAN Extended /*,
-     OUT PFILE_ENTRY* FEBuff,
-     OUT uint32* FELen,
-     OUT PEXTENT_INFO FEExtInfo*/
+    OUT PFILE_ENTRY* FEBuff,
+    OUT uint32* FELen,
+    OUT PEXTENT_INFO FEExtInfo*/
 );
 
 // find reference partition number containing given physical sector
@@ -551,7 +552,7 @@ UDFMarkAllocatedAsNotAllocated(
 #else
 #define UDFMarkAllocatedAsNotAllocated(Vcb, Off, Len, Ext)                                         \
     UDFMarkAllocatedAsNotXXX(Vcb, Off, Len, Ext, TRUE)
-#endif // DBG
+#endif //DBG
 
 #ifdef DBG
 __inline NTSTATUS
@@ -562,7 +563,7 @@ UDFMarkRecordedAsAllocated(IN PVCB Vcb, IN int64 Offset, IN uint32 Length, IN PE
 #else
 #define UDFMarkRecordedAsAllocated(Vcb, Off, Len, Ext)                                             \
     UDFMarkAllocatedAsNotXXX(Vcb, Off, Len, Ext, FALSE)
-#endif // DBG
+#endif //DBG
 
 // write data at any offset from specified extent.
 NTSTATUS
@@ -651,7 +652,7 @@ UDFGetFileNameLinkCount(IN PUDF_FILE_INFO FileInfo);
 // set fileLinkCount field in (Ext)FileEntry
 void
 UDFSetFileLinkCount(IN PUDF_FILE_INFO FileInfo, uint16 LinkCount);
-#endif // UDF_CHECK_UTIL
+#endif //UDF_CHECK_UTIL
 
 #define UDFSetEntityID_imp(eID, Str) UDFSetEntityID_imp_(eID, (uint8 *)(Str), sizeof(Str));
 //
@@ -1456,13 +1457,13 @@ UDFDirIndex(IN PDIR_INDEX_HDR hDirNdx, IN uint_di i);
 #define UDFSetUsedBitOwner(Vcb, i, o)
 #define UDFCheckUsedBitOwner(Vcb, i, o)
 #define UDFCheckFreeBitOwner(Vcb, i)
-#endif // UDF_TRACK_ONDISK_ALLOCATION_OWNERS
+#endif //UDF_TRACK_ONDISK_ALLOCATION_OWNERS
 #else
 #define UDFSetFreeBitOwner(Vcb, i)
 #define UDFSetUsedBitOwner(Vcb, i, o)
 #define UDFCheckUsedBitOwner(Vcb, i, o)
 #define UDFCheckFreeBitOwner(Vcb, i)
-#endif // UDF_DBG
+#endif //UDF_DBG
 
 extern const char hexChar[];
 

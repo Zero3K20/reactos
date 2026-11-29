@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -22,17 +23,17 @@
 
 #ifdef UDF_DBG
 
-// #define TRACK_SYS_ALLOCS
-// #define TRACK_SYS_ALLOC_CALLERS
+//#define TRACK_SYS_ALLOCS
+//#define TRACK_SYS_ALLOC_CALLERS
 
-#endif // UDF_DBG
+#endif //UDF_DBG
 
-// #define USE_KD_PRINT
-// #define USE_MM_PRINT
-// #define USE_AD_PRINT
-// #define UDF_DUMP_EXTENT
-// #define USE_TH_PRINT
-// #define USE_TIME_PRINT
+//#define USE_KD_PRINT
+//#define USE_MM_PRINT
+//#define USE_AD_PRINT
+//#define UDF_DUMP_EXTENT
+//#define USE_TH_PRINT
+//#define USE_TIME_PRINT
 
 //======================================
 
@@ -52,7 +53,7 @@ _cdecl DbgPrint(const char *Format, ...);
     {                                                                                              \
         NOTHING;                                                                                   \
     }
-#endif // USE_KD_PRINT
+#endif //USE_KD_PRINT
 
 #ifdef USE_MM_PRINT
 #define MmPrint(_x_) DbgPrint _x_
@@ -61,7 +62,7 @@ _cdecl DbgPrint(const char *Format, ...);
     {                                                                                              \
         NOTHING;                                                                                   \
     }
-#endif // USE_MM_PRINT
+#endif //USE_MM_PRINT
 
 #ifdef USE_TIME_PRINT
 extern ULONG UdfTimeStamp;
@@ -73,7 +74,7 @@ extern ULONG UdfTimeStamp;
     }
 #else
 #define TmPrint KdPrint
-#endif // USE_MM_PRINT
+#endif //USE_MM_PRINT
 
 #ifdef USE_AD_PRINT
 #define AdPrint(_x_)                                                                               \
@@ -167,7 +168,7 @@ extern ULONG UdfTimeStamp;
     {                                                                                              \
         NOTHING;                                                                                   \
     }
-#endif // CHECK_REF_COUNTS
+#endif //CHECK_REF_COUNTS
 
 #ifdef TRACK_SYS_ALLOCS
 
@@ -179,7 +180,7 @@ DebugAllocatePool(
     ,
     ULONG SrcId,
     ULONG SrcLine
-#endif // TRACK_SYS_ALLOC_CALLERS
+#endif //TRACK_SYS_ALLOC_CALLERS
 );
 VOID
 DebugFreePool(PVOID addr);
@@ -187,25 +188,25 @@ DebugFreePool(PVOID addr);
 #ifdef TRACK_SYS_ALLOC_CALLERS
 #define DbgAllocatePoolWithTag(a, b, c) DebugAllocatePool(a, b, UDF_BUG_CHECK_ID, __LINE__)
 #define DbgAllocatePool(x, y) DebugAllocatePool(x, y, UDF_BUG_CHECK_ID, __LINE__)
-#else // TRACK_SYS_ALLOC_CALLERS
+#else //TRACK_SYS_ALLOC_CALLERS
 #define DbgAllocatePoolWithTag(a, b, c) DebugAllocatePool(a, b)
 #define DbgAllocatePool(x, y) DebugAllocatePool(x, y)
-#endif // TRACK_SYS_ALLOC_CALLERS
+#endif //TRACK_SYS_ALLOC_CALLERS
 #define DbgFreePool(x) DebugFreePool(x)
 
-#else // TRACK_SYS_ALLOCS
+#else //TRACK_SYS_ALLOCS
 
 #define DbgAllocatePoolWithTag(a, b, c) ExAllocatePoolWithTag(a, b, c)
 #define DbgAllocatePool(x, y) ExAllocatePoolWithTag(x, y, 'Fnwd')
 #define DbgFreePool(x) ExFreePoolWithTag(x, 0)
 
-#endif // TRACK_SYS_ALLOCS
+#endif //TRACK_SYS_ALLOCS
 
 #define DbgMoveMemory(d, s, l) RtlMoveMemory(d, s, l)
 #define DbgCopyMemory(d, s, l) RtlCopyMemory(d, s, l)
 #define DbgCompareMemory(d, s, l) RtlCompareMemory(d, s, l)
 
-// #define KdPrint(_x_)
+//#define KdPrint(_x_)
 
 #ifdef VALIDATE_STRUCTURES
 #define ValidateFileInfo(fi)                                                                       \

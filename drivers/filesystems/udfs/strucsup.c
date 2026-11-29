@@ -388,7 +388,8 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
                     if (ParentFcb)
                     {
                         //
-                        // It should never be the case that we have to recurse more than one level on
+                        // It should never be the case that we have to recurse
+                        // more than one level on
                         // any teardown since no cross-linkage of directories is possible.
                         //
                         ASSERT(!Recursive);
@@ -746,20 +747,20 @@ Return Value:
 }
 
 /*************************************************************************
- *
- * Function: UDFCreateFcb()
- *
- * Description:
- *   Allocate a new FCB structure to represent an open on-disk object.
- *   Also initialize the FCB structure to NULL.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: A pointer to the FCB structure OR NULL.
- *
- *************************************************************************/
+*
+* Function: UDFCreateFcb()
+*
+* Description:
+*   Allocate a new FCB structure to represent an open on-disk object.
+*   Also initialize the FCB structure to NULL.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: A pointer to the FCB structure OR NULL.
+*
+*************************************************************************/
 
 PFCB
 UDFCreateFcb(
@@ -896,20 +897,20 @@ Return Value:
 }
 
 /*************************************************************************
- *
- * Function: UDFInitializeFCB()
- *
- * Description:
- *   Initialize a new FCB structure and also the sent-in file object
- *   (if supplied)
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFInitializeFCB()
+*
+* Description:
+*   Initialize a new FCB structure and also the sent-in file object
+*   (if supplied)
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 NTSTATUS
 UDFInitializeFCB(
     IN PFCB Fcb,    // FCB structure to be initialized
@@ -1067,19 +1068,19 @@ Return Value:
 }
 
 /*************************************************************************
- *
- * Function: UDFInitializeVCB()
- *
- * Description:
- *   Perform the initialization for a VCB structure.
- *
- * Expected Interrupt Level (for execution) :
- *
- *   IRQL PASSIVE_LEVEL
- *
- * Return Value: status
- *
- *************************************************************************/
+*
+* Function: UDFInitializeVCB()
+*
+* Description:
+*   Perform the initialization for a VCB structure.
+*
+* Expected Interrupt Level (for execution) :
+*
+*   IRQL PASSIVE_LEVEL
+*
+* Return Value: status
+*
+*************************************************************************/
 VOID
 UDFInitializeVCB(
     _In_ PIRP_CONTEXT IrpContext,
@@ -1179,16 +1180,16 @@ UDFInitializeVCB(
         Vcb->VcbReference = 1 + Vcb->VcbResidualReference;
 
         // Create a stream file object for this volume.
-        // Vcb->PtrStreamFileObject = IoCreateStreamFileObject(NULL,
+        //Vcb->PtrStreamFileObject = IoCreateStreamFileObject(NULL,
         //                                            Vcb->Vpb->RealDevice);
-        // ASSERT(Vcb->PtrStreamFileObject);
+        //ASSERT(Vcb->PtrStreamFileObject);
 
         // Initialize some important fields in the newly created file object.
-        // Vcb->PtrStreamFileObject->FsContext = (PVOID)Vcb;
-        // Vcb->PtrStreamFileObject->FsContext2 = NULL;
-        // Vcb->PtrStreamFileObject->SectionObjectPointer = &(Vcb->SectionObject);
+        //Vcb->PtrStreamFileObject->FsContext = (PVOID)Vcb;
+        //Vcb->PtrStreamFileObject->FsContext2 = NULL;
+        //Vcb->PtrStreamFileObject->SectionObjectPointer = &(Vcb->SectionObject);
 
-        // Vcb->PtrStreamFileObject->Vpb = PtrVPB;
+        //Vcb->PtrStreamFileObject->Vpb = PtrVPB;
 
         // Insert this Vcb record on the CdData.VcbQueue.
 
@@ -1196,7 +1197,7 @@ UDFInitializeVCB(
         InsertTailList(&(UdfData.VcbQueue), &(Vcb->VcbLinks));
 
         // Initialize caching for the stream file object.
-        // CcInitializeCacheMap(Vcb->PtrStreamFileObject, (PCC_FILE_SIZES)(&(Vcb->AllocationSize)),
+        //CcInitializeCacheMap(Vcb->PtrStreamFileObject, (PCC_FILE_SIZES)(&(Vcb->AllocationSize)),
         //                            TRUE,       // We will use pinned access.
         //                            &(UDFGlobalData.CacheMgrCallBacks), Vcb);
 
@@ -1369,7 +1370,7 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         if (!NT_SUCCESS(Status) && (Status != STATUS_OBJECT_NAME_NOT_FOUND))
         {
 
-            // unwind_2:
+            //unwind_2:
             UDFCleanUpFile__(Vcb, Vcb->NonAllocFileInfo);
             Vcb->NonAllocFileInfo = NULL;
             // this was a part of UDF_RESIDUAL_REFERENCE
@@ -1425,10 +1426,10 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
                 {
                     UDFMarkSpaceAsXXX(
                         Vcb, Vcb->NonAllocFileInfo->Dloc,
-                        Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping,
-                        AS_USED); // used
-                    //                    UDFDirIndex(UDFGetDirIndexByFileInfo(Vcb->NonAllocFileInfo),
-                    //                    Vcb->NonAllocFileInfo->Index)->FI_Flags |= UDF_FI_FLAG_FI_INTERNAL;
+                        Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping, AS_USED); // used
+                    // UDFDirIndex(UDFGetDirIndexByFileInfo(Vcb->NonAllocFileInfo),
+                    //             Vcb->NonAllocFileInfo->Index)->FI_Flags |=
+                    //             UDF_FI_FLAG_FI_INTERNAL;
                 }
                 else
                 {
@@ -1472,7 +1473,7 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         // clear Modified flags. It was not real modify, just
         // bitmap construction
         Vcb->BitmapModified = FALSE;
-        // Vcb->Modified = FALSE;
+        //Vcb->Modified = FALSE;
         UDFPreClrModified(Vcb);
         UDFClrModified(Vcb);
         // this is a part of UDF_RESIDUAL_REFERENCE
@@ -1517,8 +1518,9 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         UDFUnlockVcb(IrpContext, Vcb);
         UnlockVcb = FALSE;
 
-        // Iterate through all partitions in the Pcb structure to find the highest sector number (LastSector)
-        // occupied by any physical partition. If the end of the current partition exceeds the current LastSector,
+        // Iterate through all partitions in the Pcb structure to find the
+        // highest sector number (LastSector) occupied by any physical partition.
+        // If the end of the current partition exceeds the current LastSector,
         // update LastSector. This determines the upper boundary of space used on the device.
 
         for (USHORT RefPartNum = 0; RefPartNum < Vcb->PartitionMaps; RefPartNum++)
@@ -1587,19 +1589,19 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
 } // end UDFCompleteMount()
 
 /*************************************************************************
- *
- * Function: UDFDeallocateCcb()
- *
- * Description:
- *   Deallocate a previously allocated structure.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFDeallocateCcb()
+*
+* Description:
+*   Deallocate a previously allocated structure.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 VOID
 UDFDeallocateCcb(PCCB Ccb)
 {

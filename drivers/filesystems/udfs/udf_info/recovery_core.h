@@ -4,8 +4,8 @@
 #ifndef UDFS_RECOVERY_CORE_H
 #define UDFS_RECOVERY_CORE_H
 
-#include <stddef.h>
 #include <stdint.h>
+#include <stddef.h>
 
 #define UDFS_RECOVERY_SECTOR_SIZE 512U
 #define UDFS_RECOVERY_MAX_EXTENTS 128U

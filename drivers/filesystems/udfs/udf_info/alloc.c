@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -847,8 +848,7 @@ cleanup:
          * discarding sub-millisecond scan and allocation times. */
         UDFPrint(
             ("UDF metadata growth req=%x preferred=%x grow=%x fallback=%x status=%x main=%x "
-             "mirror=%x scans=%x "
-             "allocs=%x align_reject=%x "
+             "mirror=%x scans=%x allocs=%x align_reject=%x "
              "ticks(scan/alloc/zero/commit/total)=%I64x/%I64x/%I64x/%I64x/%I64x freq=%I64x\n",
              RequestedBlocks, preferredGrow, grow, fallbacks, status, candidate, mirrorCandidate,
              profile.ScanCalls, profile.AllocateCalls, profile.AlignmentRejects, profile.ScanTicks,
@@ -1421,7 +1421,7 @@ UDFCheckSpaceAllocation_(
     IN uint32 FE_lba,
     IN uint32 BugCheckId,
     IN uint32 Line
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
 )
 {
     uint32 i = 0;
@@ -1438,7 +1438,7 @@ UDFCheckSpaceAllocation_(
     // walk through all frags in data area specified
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
     AdPrint(("ChkAlloc:Map:%x:File:%x:Line:%d\n", Map, BugCheckId, Line));
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
     while (Map[i].extLength & UDF_EXTENT_LENGTH_MASK)
     {
 
@@ -1447,7 +1447,7 @@ UDFCheckSpaceAllocation_(
             ("ChkAlloc:%x:%s:%x:@:%x:(%x):File:%x:Line:%d\n", FE_lba, asUsed ? "U" : "F",
              (Map[i].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh, Map[i].extLocation,
              (Map[i].extLength >> 30), BugCheckId, Line));
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
         if (asUsed)
         {
             UDFCheckUsedBitOwner(Vcb, (Map[i].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh, FE_lba);
@@ -1473,7 +1473,7 @@ UDFCheckSpaceAllocation_(
 
 #ifdef UDF_CHECK_EXTENT_SIZE_ALIGNMENT
         ASSERT(!(Map[i].extLength & (BS - 1)));
-#endif // UDF_CHECK_EXTENT_SIZE_ALIGNMENT
+#endif //UDF_CHECK_EXTENT_SIZE_ALIGNMENT
         len = ((Map[i].extLength & UDF_EXTENT_LENGTH_MASK) + BS - 1) >> BSh;
         lba = Map[i].extLocation;
         if (lba < Vcb->Partitions[0].PartitionRoot)
@@ -1541,7 +1541,7 @@ UDFCheckSpaceAllocation_(
     }
     UDFReleaseResource(&(Vcb->BitMapResource1));
 } // end UDFCheckSpaceAllocation_()
-#endif // UDF_CHECK_DISK_ALLOCATION
+#endif //UDF_CHECK_DISK_ALLOCATION
 
 void
 UDFMarkBadSpaceAsUsed(IN PVCB Vcb, IN lba_t lba, IN ULONG len)
@@ -1594,7 +1594,7 @@ UDFMarkSpaceAsXXXNoProtect_(
     IN uint32 FE_lba,
     IN uint32 BugCheckId,
     IN uint32 Line
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
 )
 {
     uint32 i = 0;
@@ -1605,7 +1605,7 @@ UDFMarkSpaceAsXXXNoProtect_(
     BOOLEAN metadataFileMap;
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
     BOOLEAN bit_before, bit_after;
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
 
     UDF_CHECK_BITMAP_RESOURCE(Vcb);
 
@@ -1639,12 +1639,12 @@ UDFMarkSpaceAsXXXNoProtect_(
              asUsed ? ((asXXX & AS_BAD) ? "B" : "U") : "F",
              (Map[i].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->BlockSizeBits, Map[i].extLocation,
              BugCheckId, Line));
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
 
 #ifdef UDF_DBG
 #ifdef UDF_CHECK_EXTENT_SIZE_ALIGNMENT
         ASSERT(!(Map[i].extLength & (BS - 1)));
-#endif // UDF_CHECK_EXTENT_SIZE_ALIGNMENT
+#endif //UDF_CHECK_EXTENT_SIZE_ALIGNMENT
 //        len = ((Map[i].extLength & UDF_EXTENT_LENGTH_MASK)+BS-1) >> BSh;
 #else  // UDF_DBG
 //        len = (Map[i].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh;
@@ -1887,7 +1887,7 @@ UDFMarkSpaceAsXXX_(
     IN uint32 FE_lba,
     IN uint32 BugCheckId,
     IN uint32 Line
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
 )
 {
     if (!Map)
@@ -1903,9 +1903,9 @@ UDFMarkSpaceAsXXX_(
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
     UDFMarkSpaceAsXXXNoProtect_(Vcb, Map, asXXX, FE_lba, BugCheckId, Line);
-#else  // UDF_TRACK_ONDISK_ALLOCATION
+#else  //UDF_TRACK_ONDISK_ALLOCATION
     UDFMarkSpaceAsXXXNoProtect_(Vcb, Map, asXXX);
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
     UDFReleaseResource(&(Vcb->BitMapResource1));
 
 } // end UDFMarkSpaceAsXXX_()
@@ -1927,7 +1927,7 @@ UDFAllocFreeExtent_(
     ,
     IN uint32 src,
     IN uint32 line
-#endif // UDF_TRACK_ALLOC_FREE_EXTENT
+#endif //UDF_TRACK_ALLOC_FREE_EXTENT
 )
 {
     EXTENT_AD Ext;
@@ -2000,7 +2000,7 @@ UDFAllocFreeExtent_(
                 ExtInfo->Mapping = NULL;
             }
             UDFReleaseResource(&(Vcb->BitMapResource1));
-            ExtInfo->Length = 0; // UDFGetExtentLength(ExtInfo->Mapping);
+            ExtInfo->Length = 0; //UDFGetExtentLength(ExtInfo->Mapping);
             if (!feLocality)
                 AdPrint(("  DISK_FULL\n"));
             return STATUS_DISK_FULL;

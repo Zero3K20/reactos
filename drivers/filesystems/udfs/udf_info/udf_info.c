@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -562,21 +563,21 @@ UDFSetFileSize(IN PUDF_FILE_INFO FileInfo, IN int64 Size)
     ValidateFileInfo(FileInfo);
     AdPrint(("UDFSetFileSize: %I64x, FI %x\n", Size, FileInfo));
 
-    // AdPrint(("  Dloc %x\n", FileInfo->Dloc));
+    //AdPrint(("  Dloc %x\n", FileInfo->Dloc));
     FileInfo->Dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
-    // AdPrint(("  FileEntry %x\n", FileInfo->Dloc->FileEntry));
+    //AdPrint(("  FileEntry %x\n", FileInfo->Dloc->FileEntry));
     Ident = FileInfo->Dloc->FileEntry->tagIdent;
-    // AdPrint(("  Ident %x\n", Ident));
+    //AdPrint(("  Ident %x\n", Ident));
     if (Ident == TID_FILE_ENTRY)
     {
         PFILE_ENTRY fe = (PFILE_ENTRY)(FileInfo->Dloc->FileEntry);
-        // AdPrint(("  fe %x\n", fe));
+        //AdPrint(("  fe %x\n", fe));
         fe->informationLength = Size;
     }
     else if (Ident == TID_EXTENDED_FILE_ENTRY)
     {
         PEXTENDED_FILE_ENTRY fe = (PEXTENDED_FILE_ENTRY)(FileInfo->Dloc->FileEntry);
-        // AdPrint(("  ext-fe %x\n", fe));
+        //AdPrint(("  ext-fe %x\n", fe));
         UDFPrint(("informationLength %x objectSize %x\n", Size, fe->objectSize));
         StreamsSize =
             (fe->objectSize > fe->informationLength) ? (fe->objectSize - fe->informationLength) : 0;
@@ -585,9 +586,9 @@ UDFSetFileSize(IN PUDF_FILE_INFO FileInfo, IN int64 Size)
         fe->objectSize = fe->informationLength + StreamsSize;
     }
     /*    if (DirIndex = UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo),FileInfo->Index) ) {
-            DirIndex->FileSize = Size;
-        }*/
-    // AdPrint(("UDFSetFileSize: ok\n"));
+        DirIndex->FileSize = Size;
+    }*/
+    //AdPrint(("UDFSetFileSize: ok\n"));
     return;
 } // end UDFSetFileSize()
 
@@ -620,8 +621,9 @@ UDFSetFileSizeInDirNdx(IN PVCB Vcb, IN PUDF_FILE_INFO FileInfo, IN int64 *ASize)
         {
             DirIndex->AllocationSize = *ASize;
             //        } else {
-            //            DirIndex->AllocationSize = (fe->informationLength + Vcb->LBlockSize - 1) & ~(Vcb->LBlockSize -
-            //            1);
+            // DirIndex->AllocationSize =
+            //     (fe->informationLength + Vcb->LBlockSize - 1) &
+            //     ~(Vcb->LBlockSize - 1);
         }
     }
     else if (Ident == TID_EXTENDED_FILE_ENTRY)
@@ -632,8 +634,9 @@ UDFSetFileSizeInDirNdx(IN PVCB Vcb, IN PUDF_FILE_INFO FileInfo, IN int64 *ASize)
         {
             DirIndex->AllocationSize = *ASize;
             //        } else {
-            //            DirIndex->AllocationSize = (fe->informationLength + Vcb->LBlockSize - 1) & ~(Vcb->LBlockSize -
-            //            1);
+            // DirIndex->AllocationSize =
+            //     (fe->informationLength + Vcb->LBlockSize - 1) &
+            //     ~(Vcb->LBlockSize - 1);
         }
     }
     return;
@@ -844,7 +847,7 @@ UDFSetFileLinkCount(IN PUDF_FILE_INFO FileInfo, uint16 LinkCount)
     }
     return;
 } // end UDFSetFileLinkCount()
-#endif // UDF_CHECK_UTIL
+#endif //UDF_CHECK_UTIL
 
 /*
     This routine gets lengthExtendedAttr field in (Ext)FileEntry
@@ -932,9 +935,11 @@ UDFSetFileUID(IN PUDF_FILE_INFO FileInfo, IN ULONGLONG UniqueId)
 
     ValidateFileInfo(FileInfo);
 
-    /*    UID = FileInfo->Dloc->FELoc.Mapping[0].extLocation |
-              ( FileInfo->ParentFile ? (((int64)(FileInfo->ParentFile->Dloc->FELoc.Mapping[0].extLocation)) << 32) :
-       0);*/
+    /*
+     * UID = FileInfo->Dloc->FELoc.Mapping[0].extLocation |
+     *       (FileInfo->ParentFile ?
+     *        (((int64)(FileInfo->ParentFile->Dloc->FELoc.Mapping[0].extLocation)) << 32) : 0);
+     */
 
     FileInfo->Dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
     Ident = FileInfo->Dloc->FileEntry->tagIdent;
@@ -2058,10 +2063,10 @@ UDFUnlinkFile__(
     }
     SDirInfo = Dloc->SDirInfo;
     /*    if (FreeSpace && SDirInfo) {
-            UDFPrint(("Unlink: SDirInfo should be NULL !!!\n"));
-            BrutePoint();
-            return STATUS_CANNOT_DELETE;
-        }*/
+        UDFPrint(("Unlink: SDirInfo should be NULL !!!\n"));
+        BrutePoint();
+        return STATUS_CANNOT_DELETE;
+    }*/
     // stream directory can be deleted even being not empty
     // otherwise we should perform some checks
     if (!(IsSDir = UDFIsAStreamDir(FileInfo)))
@@ -2232,9 +2237,9 @@ UDFUnlinkFile__(
                  (uint32)-1))
             {
                 /* A supported final-link delete pre-frees its exact on-disk
-                 * bitmap bits while RAM still reserves them, barriers that
-                 * generation, then barriers the FID tombstone.  Both crash
-                 * sides are repairable by the existing complete owner graph. */
+             * bitmap bits while RAM still reserves them, barriers that
+             * generation, then barriers the FID tombstone.  Both crash
+             * sides are repairable by the existing complete owner graph. */
                 if (UDFExtentOffsetToLba(
                         Vcb, DirInfo->Dloc->DataLoc.Mapping, DirNdx->Offset, NULL, NULL, NULL,
                         NULL) != LBA_OUT_OF_EXTENT)
@@ -2274,10 +2279,10 @@ UDFUnlinkFile__(
                                 {
                                     uint32 rangeIndex;
                                     /* The dense bitmap's old copy tracks the
-                                     * actual disk generation.  Without this,
-                                     * free then reallocate can leave RAM equal
-                                     * to the old copy, so the next volume flush
-                                     * skips writing the now-used disk bit. */
+                                 * actual disk generation.  Without this,
+                                 * free then reallocate can leave RAM equal
+                                 * to the old copy, so the next volume flush
+                                 * skips writing the now-used disk bit. */
                                     for (rangeIndex = 0; rangeIndex < Prefree->RangeCount;
                                          ++rangeIndex)
                                     {
@@ -2296,7 +2301,7 @@ UDFUnlinkFile__(
                                 if (!NT_SUCCESS(status))
                                 {
                                     /* Any failed write or barrier leaves an
-                                     * uncertain durable generation. */
+                                 * uncertain durable generation. */
                                     CommitBarrierFailed = TRUE;
                                     Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
                                     UDFDetachDeletePrefree(Vcb, Dloc);
@@ -2333,8 +2338,8 @@ UDFUnlinkFile__(
                 else if (status == STATUS_NOT_SUPPORTED)
                 {
                     /* Preserve ordinary deletion on layouts not yet covered by
-                     * the bounded prefree protocol.  R250 still orders any
-                     * subsequent reuse behind the tombstone. */
+                 * the bounded prefree protocol.  R250 still orders any
+                 * subsequent reuse behind the tombstone. */
                     status = UDFFlushFI(IrpContext, Vcb, FileInfo, PartNum);
                     if (NT_SUCCESS(status))
                     {
@@ -2349,9 +2354,9 @@ UDFUnlinkFile__(
                 if (!NT_SUCCESS(status))
                 {
                     /* The FID was changed in memory before UDFFlushFI. A later
-                     * parent flush must not turn this failed unlink into a delete.
-                     * Keep the FE and its allocation reachable, and retry writing
-                     * the original FID in case the failed write was partial. */
+                 * parent flush must not turn this failed unlink into a delete.
+                 * Keep the FE and its allocation reachable, and retry writing
+                 * the original FID in case the failed write was partial. */
                     DirNdx->FileCharacteristics = OldCharacteristics;
                     FileInfo->FileIdent->fileCharacteristics = OldFidCharacteristics;
                     RtlCopyMemory(&FileInfo->FileIdent->icb, &OldIcb, sizeof(OldIcb));
@@ -2656,7 +2661,8 @@ UDFOpenFile__(
                 if (!FileInfo)
                     return STATUS_INSUFFICIENT_RESOURCES;
                 RtlCopyMemory(FileInfo, DirNdx->FileInfo, sizeof(UDF_FILE_INFO));
-                //          FileInfo->NextLinkedFile = DirNdx->FileInfo->NextLinkedFile; // is already done
+                // FileInfo->NextLinkedFile = DirNdx->FileInfo->NextLinkedFile;
+                // (is already done)
                 UDFInsertLinkedFile(FileInfo, DirNdx->FileInfo);
                 DirNdx->FI_Flags |= UDF_FI_FLAG_LINKED;
                 FileInfo->RefCount = 0;
@@ -3369,7 +3375,7 @@ UDFCleanUpFile__(IN PVCB Vcb, IN PUDF_FILE_INFO FileInfo)
                 // error durring open operation
                 lc = UDF_INVALID_LINK_COUNT;
             }
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
             if (FileInfo->Dloc->DirIndex)
             {
                 uint_di i;
@@ -3394,7 +3400,7 @@ UDFCleanUpFile__(IN PVCB Vcb, IN PUDF_FILE_INFO FileInfo)
                     UDFDirIndexFree(Dloc->DirIndex);
                     Dloc->DirIndex = NULL;
                 }
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
             }
 
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
@@ -3428,7 +3434,7 @@ UDFCleanUpFile__(IN PVCB Vcb, IN PUDF_FILE_INFO FileInfo)
                 }
                 MyFreePool__(Dloc->DataLoc.Mapping);
             }
-#endif // UDF_TRACK_ONDISK_ALLOCATION
+#endif //UDF_TRACK_ONDISK_ALLOCATION
 
             if (lc && (lc != UDF_INVALID_LINK_COUNT))
             {
@@ -4119,7 +4125,8 @@ UDFReadFile__(
 {
     ValidateFileInfo(FileInfo);
 
-    return UDFReadExtent(Vcb, &(FileInfo->Dloc->DataLoc), Offset, Length, Direct, Buffer, ReadBytes);
+    return UDFReadExtent(Vcb, &(FileInfo->Dloc->DataLoc), Offset, Length,
+                         Direct, Buffer, ReadBytes);
 } // end UDFReadFile__()*/
 
 /*
@@ -4305,7 +4312,7 @@ UDFCloseFile__Internal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PUDF_FILE_INF
                                                    Vcb->Partitions[0].PartitionRoot)))
     {
 
-        // ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+        //ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
         if (UDFIsAStreamDir(FileInfo))
         {
             if (!UDFIsSDirDeleted(FileInfo))
@@ -4530,9 +4537,9 @@ UDFRenameMoveFile__(
             if (!CS0)
                 return STATUS_INSUFFICIENT_RESOURCES;
             /*            if (Nlen > UDF_NAME_LEN) {
-                            if (CS0) MyFreePool__(CS0);
-                            return STATUS_OBJECT_NAME_INVALID;
-                        }*/
+                if (CS0) MyFreePool__(CS0);
+                return STATUS_OBJECT_NAME_INVALID;
+            }*/
             // allocate memory for FI
             DirNdx2 = UDFDirIndex(DirInfo2->Dloc->DirIndex, j);
             IUl = DirNdx2->FileInfo->FileIdent->lengthOfImpUse;
@@ -4560,12 +4567,16 @@ UDFRenameMoveFile__(
             }
             return STATUS_SUCCESS;
             /*        } else
-                    if (!NT_SUCCESS(status) && (fn->Length == UDFDirIndex(DirInfo2->Dloc->DirIndex,
-               j=FileInfo->Index)->FName.Length)) {
-                        // target file doesn't exist, but name lengthes are equal
-                        RtlCopyMemory((DirNdx1 = UDFDirIndex(DirInfo1->Dloc->DirIndex,j))->FName.Buffer, fn->Buffer,
-               fn->Length); DirNdx1->FI_Flags |= UDF_FI_FLAG_FI_MODIFIED; UDFBuildHashEntry(Vcb, &(DirNdx1->FName),
-               &(DirNdx1->hashes), HASH_ALL); return STATUS_SUCCESS;*/
+        if (!NT_SUCCESS(status) &&
+            (fn->Length == UDFDirIndex(DirInfo2->Dloc->DirIndex,
+                                       j = FileInfo->Index)->FName.Length)) {
+            // target file doesn't exist, but name lengthes are equal
+            RtlCopyMemory(
+                (DirNdx1 = UDFDirIndex(DirInfo1->Dloc->DirIndex, j))->FName.Buffer,
+                fn->Buffer, fn->Length);
+            DirNdx1->FI_Flags |= UDF_FI_FLAG_FI_MODIFIED;
+            UDFBuildHashEntry(Vcb, &(DirNdx1->FName), &(DirNdx1->hashes), HASH_ALL);
+            return STATUS_SUCCESS;*/
         }
     }
 
@@ -4760,7 +4771,7 @@ RenameRetry:
 
     FileInfo2->Dloc->FE_Flags &= ~UDF_FE_FLAG_FE_MODIFIED;
     /*    MyFreePool__(FileInfo2->Dloc->FileEntry);
-        FileInfo2->Dloc->FileEntry = NULL;*/
+    FileInfo2->Dloc->FileEntry = NULL;*/
     FileInfo2->ParentFile = NULL;
     FileInfo2->FileIdent = NULL;
     FileInfo2->RefCount = 0;
@@ -5965,7 +5976,8 @@ UDFReadFileEA(
     } else {
         FileEntry = (PFILE_ENTRY)MyAllocatePool__(NonPagedPool, Vcb->BlockSize);
         if (!FileEntry) return;
-        if (!NT_SUCCESS(status = UDFReadFileEntry(Vcb, &(FileDirNdx->FileEntry), FileEntry, &Ident))) {
+        if (!NT_SUCCESS(status = UDFReadFileEntry(
+                Vcb, &(FileDirNdx->FileEntry), FileEntry, &Ident))) {
             MyFreePool__(FileEntry);
             return status;
         }
@@ -6293,9 +6305,9 @@ UDFFlushFEInternal(
     AllocMode = ((PFILE_ENTRY)(FileInfo->Dloc->FileEntry))->icbTag.flags & ICB_FLAG_ALLOC_MASK;
 #ifdef UDF_DBG
     /*    if (UDFIsADirectory(FileInfo) && (UDFGetFileSize(FileInfo) < 0x28) &&
-           !UDFIsDeleted(UDFDirIndex(DirInfo->Dloc->DirIndex, FileInfo->Index)) ) {
-            BrutePoint();
-        }*/
+       !UDFIsDeleted(UDFDirIndex(DirInfo->Dloc->DirIndex, FileInfo->Index)) ) {
+        BrutePoint();
+    }*/
     //    ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
     if (FileInfo->Dloc->FELoc.Offset)
     {
@@ -6342,7 +6354,7 @@ retry_flush_FE:
         ASSERT(UDFGetFileSize(FileInfo) <= UDFGetExtentLength(FileInfo->Dloc->DataLoc.Mapping));
         AllocMode = ((PFILE_ENTRY)(FileInfo->Dloc->FileEntry))->icbTag.flags & ICB_FLAG_ALLOC_MASK;
 #endif // UDF_DBG                                                                                  \
-       // initiate update of lengthAllocDescs
+    // initiate update of lengthAllocDescs
         FileInfo->Dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
         if (NewAllocDescs && UDFAllocDescsInFEBlock(Vcb, FileInfo))
         {
@@ -6410,7 +6422,8 @@ retry_flush_FE:
                 (uint32)(EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30) &&
             FileInfo->Dloc->DataLoc.Mapping[0].extLocation == 0)
         {
-            // This case occurs when DeletePending is set for directories. UDFUnlinkFile__ been called.
+            // This case occurs when DeletePending is set for directories.
+            // UDFUnlinkFile__ has been called.
             ASSERT(UDFGetExtentLength(FileInfo->Dloc->DataLoc.Mapping) == 0);
         }
         else
@@ -6419,16 +6432,23 @@ retry_flush_FE:
         }
 #endif // UDF_DBG
     }
-    /*    if (FileInfo->Fcb &&
-           ((FileInfo->Dloc->FELoc.Mapping[0].extLocation > Vcb->SessionEndLba) ||
-            (Vcb->BitmapFcb ? UDFIsBitmapBitFree(Vcb, FileInfo->Dloc->FELoc.Mapping[0].extLocation -
-       Vcb->Partitions[0].PartitionRoot) : UDFGetFreeBit(((uint32*)(Vcb->FSBM_Bitmap)),
-       FileInfo->Dloc->FELoc.Mapping[0].extLocation - Vcb->Partitions[0].PartitionRoot))) ) { BrutePoint();
-        }*/
+    /*
+     * if (FileInfo->Fcb &&
+     *     ((FileInfo->Dloc->FELoc.Mapping[0].extLocation > Vcb->SessionEndLba) ||
+     *      (Vcb->BitmapFcb ?
+     *       UDFIsBitmapBitFree(Vcb, FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+     *                          Vcb->Partitions[0].PartitionRoot) :
+     *       UDFGetFreeBit(((uint32 *)(Vcb->FSBM_Bitmap)),
+     *                     FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+     *                     Vcb->Partitions[0].PartitionRoot))))
+     * {
+     *     BrutePoint();
+     * }
+     */
     /*    if (FileInfo->Dloc->FELoc.Mapping[0].extLocation) {
-            ASSERT( FileInfo->Dloc->FileEntry->tagLocation ==
-                   (FileInfo->Dloc->FELoc.Mapping[0].extLocation - 0x580));
-        }*/
+        ASSERT( FileInfo->Dloc->FileEntry->tagLocation ==
+               (FileInfo->Dloc->FELoc.Mapping[0].extLocation - 0x580));
+    }*/
     if ((FileInfo->Dloc->FE_Flags & UDF_FE_FLAG_FE_MODIFIED) || FileInfo->Dloc->FELoc.Modified)
     {
         ASSERT(PartNum != (uint32)(-1));
@@ -6844,9 +6864,9 @@ UDFCompareFileInfo(IN PUDF_FILE_INFO f1, IN PUDF_FILE_INFO f2)
         return FALSE;
     //    if (f1->FileIdentLen != f2->FileIdentLen) return FALSE;
     /*    if (f1->Dloc->DirIndex && !f2->Dloc->DirIndex) return FALSE;
-        if (f2->Dloc->DirIndex && !f1->Dloc->DirIndex) return FALSE;
-        if ((f1->Dloc->DirIndex) &&
-           (f1->Dloc->DirIndex->LastFrameCount != f2->Dloc->DirIndex->LastFrameCount)) return FALSE;*/
+    if (f2->Dloc->DirIndex && !f1->Dloc->DirIndex) return FALSE;
+    if ((f1->Dloc->DirIndex) &&
+       (f1->Dloc->DirIndex->LastFrameCount != f2->Dloc->DirIndex->LastFrameCount)) return FALSE;*/
     if (f1->Index != f2->Index)
         return FALSE;
     if (!(f1->Dloc->DataLoc.Mapping))
@@ -7484,7 +7504,8 @@ UDFOpenStreamDir__(
                 if (!SDirInfo)
                     return STATUS_INSUFFICIENT_RESOURCES;
                 RtlCopyMemory(SDirInfo, FileInfo->Dloc->SDirInfo, sizeof(UDF_FILE_INFO));
-                //          SDirInfo->NextLinkedFile = FileInfo->Dloc->SDirInfo->NextLinkedFile; // is already done
+                // SDirInfo->NextLinkedFile = FileInfo->Dloc->SDirInfo->NextLinkedFile;
+                // (is already done)
                 UDFInsertLinkedFile(SDirInfo, FileInfo->Dloc->SDirInfo);
                 SDirInfo->RefCount = 0;
                 SDirInfo->ParentFile = FileInfo;
@@ -7639,9 +7660,9 @@ UDFRecordVATInternal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT int8 **OldOut,
         UDFSetEntityID_imp(eID, UDF_ID_ALLOC);
 
         /*        RtlCopyMemory((int8*)&(eID->ident), UDF_ID_ALLOC, sizeof(UDF_ID_ALLOC) );
-                iis = (impIdentSuffix*)&(eID->identSuffix);
-                iis->OSClass = UDF_OS_CLASS_WINNT;
-                iis->OSIdent = UDF_OS_ID_WINNT;*/
+        iis = (impIdentSuffix*)&(eID->identSuffix);
+        iis->OSClass = UDF_OS_CLASS_WINNT;
+        iis->OSIdent = UDF_OS_ID_WINNT;*/
     }
     else
     {
@@ -7689,9 +7710,9 @@ UDFRecordVATInternal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT int8 **OldOut,
 #endif
 
     /*    RtlCopyMemory((int8*)&(eID->ident), UDF_ID_DEVELOPER, sizeof(UDF_ID_DEVELOPER) );
-        iis = (impIdentSuffix*)&(eID->identSuffix);
-        iis->OSClass = UDF_OS_CLASS_WINNT;
-        iis->OSIdent = UDF_OS_ID_WINNT;*/
+    iis = (impIdentSuffix*)&(eID->identSuffix);
+    iis->OSClass = UDF_OS_CLASS_WINNT;
+    iis->OSIdent = UDF_OS_ID_WINNT;*/
 
     VatFileInfo->Dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
     // drop VAT
@@ -7707,9 +7728,9 @@ UDFRecordVATInternal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT int8 **OldOut,
             return status;
         }
         UDFMarkSpaceAsXXX(
-            Vcb, VatFileInfo->Dloc, VatFileInfo->Dloc->DataLoc.Mapping, AS_DISCARDED); // free
+            Vcb, VatFileInfo->Dloc, VatFileInfo->Dloc->DataLoc.Mapping, AS_DISCARDED); //free
     }
-    // PacketOffset = WCacheGetWriteBlockCount__(&(Vcb->FastCache));
+    //PacketOffset = WCacheGetWriteBlockCount__(&(Vcb->FastCache));
     PacketOffset = 0;
     if (((((PFILE_ENTRY)(VatFileInfo->Dloc->FileEntry))->icbTag.flags & ICB_FLAG_ALLOC_MASK) ==
          ICB_FLAG_AD_IN_ICB))
@@ -7934,7 +7955,7 @@ UDFConvertFEToExtended(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PUDF_FILE_INF
         return STATUS_INVALID_PARAMETER;
 
     /*    if (!NT_SUCCESS(status = UDFFlushFile__(Vcb, FileInfo)))
-            return status;*/
+        return status;*/
 
     Length = FileInfo->Dloc->FileEntryLen;
     NewLength = Length - sizeof(FILE_ENTRY) + sizeof(EXTENDED_FILE_ENTRY);

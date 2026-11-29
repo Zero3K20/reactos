@@ -1,12 +1,13 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 #include "udffs.h"
 #if defined(UDF_DBG)
 
-// #define TRACK_REF_COUNTERS
+//#define TRACK_REF_COUNTERS
 
 ULONG UdfTimeStamp = -1;
 
@@ -19,7 +20,7 @@ typedef struct _MEM_DESC
 #ifdef TRACK_SYS_ALLOC_CALLERS
     ULONG SrcId;
     ULONG SrcLine;
-#endif // TRACK_SYS_ALLOC_CALLERS
+#endif //TRACK_SYS_ALLOC_CALLERS
     POOL_TYPE Type;
 } MEM_DESC, *PMEM_DESC;
 
@@ -37,7 +38,7 @@ DebugAllocatePool(
     ,
     ULONG SrcId,
     ULONG SrcLine
-#endif // TRACK_SYS_ALLOC_CALLERS
+#endif //TRACK_SYS_ALLOC_CALLERS
 )
 {
     ULONG i;
@@ -72,7 +73,7 @@ DebugAllocatePool(
 #ifdef TRACK_SYS_ALLOC_CALLERS
             MemDesc[i].SrcId = SrcId;
             MemDesc[i].SrcLine = SrcLine;
-#endif // TRACK_SYS_ALLOC_CALLERS
+#endif //TRACK_SYS_ALLOC_CALLERS
             return MemDesc[i].Addr;
         }
     }
@@ -100,7 +101,7 @@ DebugAllocatePool(
 #ifdef TRACK_SYS_ALLOC_CALLERS
     MemDesc[i].SrcId = SrcId;
     MemDesc[i].SrcLine = SrcLine;
-#endif // TRACK_SYS_ALLOC_CALLERS
+#endif //TRACK_SYS_ALLOC_CALLERS
     MemDesc[i].Type = Type;
     cur_max++;
     return MemDesc[cur_max - 1].Addr;
@@ -132,7 +133,7 @@ DebugFreePool(PVOID addr)
 #ifdef TRACK_SYS_ALLOC_CALLERS
             MemDesc[i].SrcId = 0;
             MemDesc[i].SrcLine = 0;
-#endif // TRACK_SYS_ALLOC_CALLERS
+#endif //TRACK_SYS_ALLOC_CALLERS
             goto not_bug;
         }
     }

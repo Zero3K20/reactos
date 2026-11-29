@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -36,9 +37,9 @@
 #define Trk_QSubChan_Type_IncrData 0x05
 #define Trk_QSubChan_Type_Mask 0x0d
 
-#define WParam_TrkMode_Mask Trk_QSubChan_Type_Mask         // 0x0d
-#define WParam_TrkMode_Data Trk_QSubChan_Type_Data         // 0x04
-#define WParam_TrkMode_IncrData Trk_QSubChan_Type_IncrData // 0x05
+#define WParam_TrkMode_Mask Trk_QSubChan_Type_Mask         //0x0d
+#define WParam_TrkMode_Data Trk_QSubChan_Type_Data         //0x04
+#define WParam_TrkMode_IncrData Trk_QSubChan_Type_IncrData //0x05
 #define TrkInfo_Trk_unknown 0x0F
 
 #define TrkInfo_Trk_XA (Trk_QSubChan_Type_Audio | Trk_QSubChan_Type_AllowCpy)
@@ -79,14 +80,14 @@ UDFReallocTrackMap(IN PVCB Vcb, IN uint32 TrackNum)
 } // end UDFReallocTrackMap()
 
 /*************************************************************************
- *
- *  Function: UDFSendSectorIoChunk()
- *
- *  Description:
- *    Build and send a single read/write IRP (capped at the chunk size) to the target device.
- *    Waits for completion synchronously.  Handles MDL and IRP cleanup.
- *
- *************************************************************************/
+*
+*  Function: UDFSendSectorIoChunk()
+*
+*  Description:
+*    Build and send a single read/write IRP (capped at the chunk size) to the target device.
+*    Waits for completion synchronously.  Handles MDL and IRP cleanup.
+*
+*************************************************************************/
 
 static NTSTATUS
 UDFSendSectorIoChunk(
@@ -161,18 +162,18 @@ UDFSendSectorIoChunk(
 } // end UDFSendSectorIoChunk()
 
 /*************************************************************************
- *
- *  Function: UDFSendSectorIo()
- *
- *  Description:
- *    Build and send a read/write IRP to the target device as a series of chunks.
- *    Waits for completion synchronously.  Handles MDL and IRP cleanup.
- *
- *    Sending as chunks because, the Mdl is allocated with IoAllocateMdl by
- *    IoBuildAsynchronousFsdRequest, which fails above ~64 MB on x86 and ~32 MB
- *    on amd64 on ReactOS and NT 5.x.
- *
- *************************************************************************/
+*
+*  Function: UDFSendSectorIo()
+*
+*  Description:
+*    Build and send a read/write IRP to the target device as a series of chunks.
+*    Waits for completion synchronously.  Handles MDL and IRP cleanup.
+*
+*    Sending as chunks because, the Mdl is allocated with IoAllocateMdl by
+*    IoBuildAsynchronousFsdRequest, which fails above ~64 MB on x86 and ~32 MB
+*    on amd64 on ReactOS and NT 5.x.
+*
+*************************************************************************/
 
 static NTSTATUS
 UDFSendSectorIo(
@@ -208,17 +209,17 @@ UDFSendSectorIo(
 } // end UDFSendSectorIo()
 
 /*************************************************************************
- *
- *  Function: UDFReadWriteSectors()
- *
- *  Description:
- *    Single entry point for all metadata sector I/O (read and write).
- *    Handles sparing table relocation, fixed-packet address translation,
- *    bad sector bitmap checks, and CDR_Mode NWA tracking.
- *
- *    For file data I/O, use UDFNonCachedIo() in deviosup.cpp instead.
- *
- *************************************************************************/
+*
+*  Function: UDFReadWriteSectors()
+*
+*  Description:
+*    Single entry point for all metadata sector I/O (read and write).
+*    Handles sparing table relocation, fixed-packet address translation,
+*    bad sector bitmap checks, and CDR_Mode NWA tracking.
+*
+*    For file data I/O, use UDFNonCachedIo() in deviosup.cpp instead.
+*
+*************************************************************************/
 
 static NTSTATUS
 UDFReadWriteSectorsRaw(
@@ -492,8 +493,8 @@ UDFPrepareForWriteOperation(IN PVCB Vcb, IN uint32 Lba, IN uint32 BCount)
             if (UDFGetBit((uint32 *)(Vcb->BSBM_Bitmap), lbn + i))
             {
                 UDFPrint(("W: Known BB @ %#x\n", Lba));
-                // return STATUS_FT_WRITE_RECOVERY; // this shall not be treated as error and
-                //  we shall get IO request to BAD block
+                //return STATUS_FT_WRITE_RECOVERY; // this shall not be treated as error and
+                // we shall get IO request to BAD block
                 return STATUS_DEVICE_DATA_ERROR;
             }
         }
@@ -530,7 +531,7 @@ UDFDetermineVolumeLayout(
 
     //// Only process CD-ROM devices
 
-    // if (DeviceObject->DeviceType != FILE_DEVICE_CD_ROM) {
+    //if (DeviceObject->DeviceType != FILE_DEVICE_CD_ROM) {
 
     //    return STATUS_SUCCESS;
     //}
@@ -777,9 +778,9 @@ UDFDetermineVolumeLayout(
         {
             *SessionEndLba = Vcb->TrackMap[TrkNum].LastLba - i + 1;
             /*            if (i) {
-                            Vcb->TrackMap[TrkNum].PacketSize = PACKETSIZE_UDF;
-                            Vcb->TrackMap[TrkNum].;
-                        }*/
+                Vcb->TrackMap[TrkNum].PacketSize = PACKETSIZE_UDF;
+                Vcb->TrackMap[TrkNum].;
+            }*/
         }
         else
         {
@@ -818,7 +819,7 @@ UDFDetermineVolumeLayout(
         Vcb->NWA = *SessionEndLba + 7 + 1;
 #else
         Vcb->NWA = *SessionEndLba + 7 + 1;
-#endif // UDF_CDRW_EMULATION_ON_ROM
+#endif //UDF_CDRW_EMULATION_ON_ROM
 
     try_exit:
         NOTHING;
@@ -1055,8 +1056,8 @@ UDFPrepareForReadOperation(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Lb
             if (UDFGetBit((uint32 *)(Vcb->BSBM_Bitmap), lbn + i))
             {
                 UDFPrint(("R: Known BB @ %#x\n", Lba));
-                // return STATUS_FT_WRITE_RECOVERY; // this shall not be treated as error and
-                //  we shall get IO request to BAD block
+                //return STATUS_FT_WRITE_RECOVERY; // this shall not be treated as error and
+                // we shall get IO request to BAD block
                 return STATUS_DEVICE_DATA_ERROR;
             }
         }

@@ -1,18 +1,19 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: Create.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Contains code to handle the "Create"/"Open" dispatch entry point.
- *
- *************************************************************************/
+*
+* File: Create.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Contains code to handle the "Create"/"Open" dispatch entry point.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -185,23 +186,23 @@ UDFUndoFcbOpen(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PFCB Fcb, IN PFILE_OB
 }
 
 /*************************************************************************
- *
- * Function: UDFOpenExistingFcb()
- *
- * Description:
- *   Open an existing FCB. Checks access rights and share access,
- *   creates the CCB via UDFCompleteFcbOpen, and handles post-open
- *   actions (MmFlushImageSection, cache purge, supersede/overwrite).
- *   Caller must validate file/directory type and create disposition
- *   before calling this function.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFOpenExistingFcb()
+*
+* Description:
+*   Open an existing FCB. Checks access rights and share access,
+*   creates the CCB via UDFCompleteFcbOpen, and handles post-open
+*   actions (MmFlushImageSection, cache purge, supersede/overwrite).
+*   Caller must validate file/directory type and create disposition
+*   before calling this function.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 UDFOpenExistingFcb(
     IN PIRP_CONTEXT IrpContext,
@@ -496,25 +497,25 @@ UndoOpen:
 } // end UDFOpenExistingFcb()
 
 /*************************************************************************
- *
- * Function: UDFOpenObjectFromDirContext()
- *
- * Description:
- *   Open a file or directory found via directory search (UDFFindDirEntry).
- *   Creates FileInfo from disk, creates or finds FCB, acquires FCB lock,
- *   creates LCB for intermediate path components.
- *
- *   When PerformUserOpen is TRUE, also completes the open for the user
- *   (access check, CCB creation, supersede/overwrite handling).
- *   When FALSE, only sets up internal structures for path traversal.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFOpenObjectFromDirContext()
+*
+* Description:
+*   Open a file or directory found via directory search (UDFFindDirEntry).
+*   Creates FileInfo from disk, creates or finds FCB, acquires FCB lock,
+*   creates LCB for intermediate path components.
+*
+*   When PerformUserOpen is TRUE, also completes the open for the user
+*   (access check, CCB creation, supersede/overwrite handling).
+*   When FALSE, only sets up internal structures for path traversal.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 /* UDFOpenFileInfoFromDirContext gives back a FileInfo with only its FID
  * read when the entry was being loaded by another thread; it has no Dloc
  * and is not linked anywhere yet. */
@@ -754,24 +755,24 @@ UDFOpenObjectFromDirContext(
 } // end UDFOpenObjectFromDirContext()
 
 /*************************************************************************
- *
- * Function: UDFOpenObjectByFileId()
- *
- * Description:
- *   Open a file or directory by its 64-bit FileId.
- *
- *   The FileId is extracted from FileObject->FileName.Buffer and validated.
- *   We look up or create an FCB using the FileId, verify file/directory
- *   compatibility with CreateOptions, acquire the FCB, check access,
- *   and complete the open.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFOpenObjectByFileId()
+*
+* Description:
+*   Open a file or directory by its 64-bit FileId.
+*
+*   The FileId is extracted from FileObject->FileName.Buffer and validated.
+*   We look up or create an FCB using the FileId, verify file/directory
+*   compatibility with CreateOptions, acquire the FCB, check access,
+*   and complete the open.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 UDFOpenObjectByFileId(
     _In_ PIRP_CONTEXT IrpContext,
@@ -1195,23 +1196,23 @@ UDFOpenObjectByFileId(
 } // end UDFOpenObjectByFileId()
 
 /*************************************************************************
- *
- * Function: UDFNormalizeStreamSuffix()
- *
- * Description:
- *   Validate and strip the stream type suffix that UDFDissectName leaves in
- *   RemainingName after extracting a stream component into StreamName.
- *
- *   On entry StreamName holds the stream name (e.g. "stream1", possibly empty
- *   for the default data stream) and RemainingName holds the trailing suffix
- *   (e.g. ":$DATA") or is empty when no suffix was present. UDF only supports
- *   the default $DATA stream type, so the suffix — if any — must be exactly
- *   ":$DATA"; on a match RemainingName is consumed (Length set to 0).
- *
- * Raises: STATUS_OBJECT_NAME_INVALID for an unknown suffix, or for an empty
- *   stream name with no suffix (e.g. "file:").
- *
- *************************************************************************/
+*
+* Function: UDFNormalizeStreamSuffix()
+*
+* Description:
+*   Validate and strip the stream type suffix that UDFDissectName leaves in
+*   RemainingName after extracting a stream component into StreamName.
+*
+*   On entry StreamName holds the stream name (e.g. "stream1", possibly empty
+*   for the default data stream) and RemainingName holds the trailing suffix
+*   (e.g. ":$DATA") or is empty when no suffix was present. UDF only supports
+*   the default $DATA stream type, so the suffix — if any — must be exactly
+*   ":$DATA"; on a match RemainingName is consumed (Length set to 0).
+*
+* Raises: STATUS_OBJECT_NAME_INVALID for an unknown suffix, or for an empty
+*   stream name with no suffix (e.g. "file:").
+*
+*************************************************************************/
 static VOID
 UDFNormalizeStreamSuffix(
     IN PIRP_CONTEXT IrpContext,
@@ -1243,22 +1244,22 @@ UDFNormalizeStreamSuffix(
 }
 
 /*************************************************************************
- *
- * Function: UDFCommonCreate()
- *
- * Description:
- *   The actual work is performed here. This routine may be invoked in one'
- *   of the two possible contexts:
- *   (a) in the context of a system worker thread
- *   (b) in the context of the original caller
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFCommonCreate()
+*
+* Description:
+*   The actual work is performed here. This routine may be invoked in one'
+*   of the two possible contexts:
+*   (a) in the context of a system worker thread
+*   (b) in the context of the original caller
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 {
@@ -1298,7 +1299,7 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
     PUNICODE_STRING FileName;
     PUNICODE_STRING RelatedFileName = NULL;
 
-    // BOOLEAN VolumeOpen = FALSE;
+    //BOOLEAN VolumeOpen = FALSE;
 
     TYPE_OF_OPEN RelatedTypeOfOpen = UnopenedFileObject;
 
@@ -1748,7 +1749,7 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 
         {
 
-            // AdPrint(("    Opening file %ws %8.8x\n",FileName->Buffer, PtrNewFileObject));
+            //AdPrint(("    Opening file %ws %8.8x\n",FileName->Buffer, PtrNewFileObject));
 
             if (FileName->Length > UDF_X_PATH_LEN * sizeof(WCHAR))
             {
@@ -2002,7 +2003,8 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                         try_return(Status);
                     }
 
-                    // Note: FcbReference may be 0 for intermediate directories during path traversal;
+                    // Note: FcbReference may be 0 for intermediate directories
+                    // during path traversal;
                     // it will be incremented when CCB is created in UDFCompleteFcbOpen
 
                     // Mark intermediate directory FCB as valid (internal open)
@@ -2021,7 +2023,8 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                     }
                     // Note: per-component character validation is not needed here.
                     // UDFIsNameValid already validated the full path before the loop.
-                    // UDFIsNameValid rejects trailing '.' which would break "." and ".." components.
+                    // UDFIsNameValid rejects trailing '.', which would break
+                    // "." and ".." components.
                     // Acquire FCB lock for tree traversal
                     // Skip if same FCB to avoid recursive acquire leading to lock leak
                     {
@@ -2039,7 +2042,8 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                         }
                     }
 
-                    // check traverse rights (uses RelatedFileInfo->Fcb which is now locked as PreviousFcb)
+                    // Check traverse rights (uses RelatedFileInfo->Fcb, now
+                    // locked as PreviousFcb).
                     Status = UDFCheckAccessRights(
                         NULL, NULL, RelatedFileInfo->Fcb, RelatedCcb, FILE_TRAVERSE, 0);
                     if (!NT_SUCCESS(Status))
@@ -2080,7 +2084,8 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                                     {
                                         // OpenTargetDirectory: file found via dir search,
                                         // but caller wants the parent directory, not the file.
-                                        // Skip opening the file entirely — open parent with FILE_EXISTS.
+                                        // Skip opening the file entirely; open
+                                        // the parent with FILE_EXISTS.
                                         if (OpenTargetDirectory && !RemainingName.Length)
                                         {
                                             if (!UDFIsADirectory(LastGoodFileInfo))
@@ -2120,7 +2125,8 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                                         }
                                         // Intermediate path component (or the base file of a
                                         // stream path, where RemainingName still holds ":stream")
-                                        // — open now without user open. Non-zero RemainingNameLength
+                                        // — open now without user open.
+                                        // Non-zero RemainingNameLength
                                         // tells UDFOpenObjectFromDirContext to create an LCB.
                                         Status = UDFOpenObjectFromDirContext(
                                             IrpContext, IrpSp, Vcb, &DirContext, RelatedFileInfo,
@@ -2258,7 +2264,8 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 
                     // If this was the final path component (RemainingName exhausted),
                     // break out of loop for open/create finalization.
-                    // OpenTargetDirectory (file found) is handled earlier (before UDFOpenFileInfoFromDirContext).
+                    // OpenTargetDirectory (file found) is handled earlier,
+                    // before UDFOpenFileInfoFromDirContext.
                     if (!RemainingName.Length)
                     {
                         // File not found — create inline if disposition allows.
@@ -2300,7 +2307,8 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                                                  ? STATUS_VOLUME_DIRTY
                                                  : STATUS_CANNOT_DELETE);
                             }
-                            // Validate name: FinalName from UDFDissectName never contains backslashes
+                            // Validate name: FinalName from UDFDissectName
+                            // never contains backslashes.
                             {
                                 USHORT i;
                                 USHORT CharCount = FinalName.Length / sizeof(WCHAR);
@@ -2397,7 +2405,7 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                             AdPrint(("    Hard error or damaged data structures\n"));
                         }
 #endif // UDF_DBG                                                                                  \
-       // ... and exit with error
+    // ... and exit with error
                         try_return(Status);
                     }
                     // Note: With LCB model, FcbReference is not incremented during path traversal,
@@ -2427,7 +2435,8 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                 ASSERT(!StreamOpen);
 
                 // Open the newly created file with PerformUserOpen=TRUE.
-                // Uses ExistingFileInfo to skip disk read (FileInfo already created by UDFCreateFile__).
+                // Uses ExistingFileInfo to skip disk read; FileInfo was
+                // already created by UDFCreateFile__.
                 Status = UDFOpenObjectFromDirContext(
                     IrpContext, IrpSp, Vcb, NULL, OldRelatedFileInfo, &CurrentFcb, &PreviousFcb,
                     IgnoreCase, TRUE, CreateDisposition,
@@ -2705,7 +2714,8 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 
         // Path traversal found existing file - open it.
         // Two paths:
-        // (a) File path: PtrNewFcb is NULL, DirContext has the found entry — open via UDFOpenObjectFromDirContext(TRUE)
+        // (a) File path: PtrNewFcb is NULL, DirContext has the found entry;
+        // open via UDFOpenObjectFromDirContext(TRUE).
         // (b) Stream path: PtrNewFcb is set from loop — open via UDFOpenExistingFcb
         if (PtrNewFcb)
         {
@@ -2967,19 +2977,19 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 } // end UDFCommonCreate()
 
 /*************************************************************************
- *
- * Function: UDFFirstOpenFile()
- *
- * Description:
- *   Perform first Open/Create initialization.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFFirstOpenFile()
+*
+* Description:
+*   Perform first Open/Create initialization.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 UDFFirstOpenFile(
     IN PIRP_CONTEXT IrpContext,
@@ -3152,19 +3162,19 @@ UDFFirstOpenFile(
 } // end UDFFirstOpenFile()
 
 /*************************************************************************
- *
- * Function: UDFOpenFile()
- *
- * Description:
- *   Open a file/dir for the caller.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFOpenFile()
+*
+* Description:
+*   Open a file/dir for the caller.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 _Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFCompleteFcbOpen(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PIO_STACK_LOCATION IrpSp,
@@ -4059,9 +4069,7 @@ Return Value:
     }
 
 #pragma prefast(push)
-#pragma prefast(                                                                                   \
-    suppress : 26030,                                                                              \
-    "RemainingName->FileName.Buffer = FileName.Buffer + (RelatedNameLength + SeparatorLength); FileName.MaximumLength < (RelatedNameLength + SeparatorLength + RemainingNameLength).")
+#pragma prefast(suppress : 26030, "RemainingName is derived from validated name lengths.")
     return STATUS_SUCCESS;
 #pragma prefast(pop)
 }

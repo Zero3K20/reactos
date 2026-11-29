@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -213,7 +214,7 @@ uint32 __fastcall UDFRelocateSector(IN PVCB Vcb, IN uint32 Lba)
             orig = Map->origLocation;
             if (_Lba == (orig & ~(BS - 1)))
             {
-                // if ( (Lba >= (orig = Map->origLocation)) && (Lba < orig + BS) ) {
+                //if ( (Lba >= (orig = Map->origLocation)) && (Lba < orig + BS) ) {
                 return Map->mappedLocation + Lba - orig;
             }
         }

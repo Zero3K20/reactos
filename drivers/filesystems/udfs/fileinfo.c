@@ -1,19 +1,20 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: Fileinfo.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Contains code to handle the "set/query file information" dispatch
- *   entry points.
- *
- *************************************************************************/
+*
+* File: Fileinfo.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Contains code to handle the "set/query file information" dispatch
+*   entry points.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -26,22 +27,22 @@
 #define MEM_USHL_TAG "US_HL"
 
 /*************************************************************************
- *
- * Function: UDFCommonQueryInfo()
- *
- * Description:
- *   The actual work is performed here. This routine may be invoked in one'
- *   of the two possible contexts:
- *   (a) in the context of a system worker thread
- *   (b) in the context of the original caller
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFCommonQueryInfo()
+*
+* Description:
+*   The actual work is performed here. This routine may be invoked in one'
+*   of the two possible contexts:
+*   (a) in the context of a system worker thread
+*   (b) in the context of the original caller
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 UDFCommonQueryInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
 {
@@ -147,7 +148,7 @@ UDFCommonQueryInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
                         Status =
                             UDFGetAltNameInformation(Fcb, (PFILE_NAME_INFORMATION)Buffer, &Length);
                         break;
-                        // TODO: impl
+                        //TODO: impl
                         //            case FileCompressionInformation:
                         //                // Status = UDFGetCompressionInformation(...);
                         //                break;
@@ -243,22 +244,22 @@ UDFCommonQueryInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
 } // end UDFCommonQueryInfo()
 
 /*************************************************************************
- *
- * Function: UDFCommonSetInfo()
- *
- * Description:
- *   The actual work is performed here. This routine may be invoked in one'
- *   of the two possible contexts:
- *   (a) in the context of a system worker thread
- *   (b) in the context of the original caller
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFCommonSetInfo()
+*
+* Description:
+*   The actual work is performed here. This routine may be invoked in one'
+*   of the two possible contexts:
+*   (a) in the context of a system worker thread
+*   (b) in the context of the original caller
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
 {
@@ -434,7 +435,7 @@ UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
                 Status = UDFHardLink(
                     IrpContext, IrpSp, Fcb, Ccb, FileObject, (PFILE_LINK_INFORMATION)Buffer);
                 break;
-#endif // UDF_ALLOW_HARD_LINKS
+#endif //UDF_ALLOW_HARD_LINKS
             case FileAllocationInformation:
                 Status = UDFSetAllocationInfo(
                     Fcb, Ccb, Vcb, FileObject, IrpContext, Irp,
@@ -1407,7 +1408,7 @@ UDFMarkStreamsForDeletion(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PFCB Fcb, 
                             BrutePoint();
                             try_return(RC = STATUS_CANNOT_DELETE);
                         }
-#endif // UDF_ALLOW_LINKS_TO_STREAMS
+#endif //UDF_ALLOW_LINKS_TO_STREAMS
 #ifdef UDF_DBG
                         if (ForDel)
                         {
@@ -1991,9 +1992,9 @@ UDFSetEndOfFileInfo(
             // Yes. Do the FSD specific stuff i.e. increase reserved
             // space on disk.
             /*
-                        if (FileObject->PrivateCacheMap)
-                            ZeroBlock = TRUE;
-            */
+            if (FileObject->PrivateCacheMap)
+                ZeroBlock = TRUE;
+*/
 
             // reference file to pretend that it is opened
             UDFReferenceFile__(Fcb->FileInfo);
@@ -2109,11 +2110,11 @@ UDFSetEndOfFileInfo(
             CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
 
             /*            if (ZeroBlock) {
-                            UDFZeroDataEx(NtReqFcb,
-                                          OldFileSize,
-                                          PtrBuffer->EndOfFile.QuadPart - OldFileSize,
-                                          TRUE // CanWait, Vcb, FileObject);
-                        }*/
+                UDFZeroDataEx(NtReqFcb,
+                              OldFileSize,
+                              PtrBuffer->EndOfFile.QuadPart - OldFileSize,
+                              TRUE // CanWait, Vcb, FileObject);
+            }*/
             Fcb->NtReqFCBFlags |= UDF_NTREQ_FCB_MODIFIED;
 
         notify_size_changes:
@@ -3003,7 +3004,7 @@ UDFHardLink(
 #ifdef UDF_ALLOW_LINKS_TO_STREAMS
         if (UDFIsAStreamDir(File1))
             try_return(RC = STATUS_ACCESS_DENIED);
-#else  // UDF_ALLOW_LINKS_TO_STREAMS
+#else  //UDF_ALLOW_LINKS_TO_STREAMS
         if (UDFIsAStream(File1) || UDFIsAStreamDir(File1) /*||
            UDFIsADirectory(File1) || UDFHasAStreamDir(File1)*/)
             try_return(RC = STATUS_ACCESS_DENIED);
@@ -3033,14 +3034,14 @@ UDFHardLink(
         {
             try_return(RC = STATUS_ACCESS_DENIED);
             /*            if (UDFIsADirectory(File1) ||
-                           UDFHasAStreamDir(File1)) {
-                            BrutePoint();
-                            try_return (RC = STATUS_ACCESS_DENIED);
-                        }*/
+               UDFHasAStreamDir(File1)) {
+                BrutePoint();
+                try_return (RC = STATUS_ACCESS_DENIED);
+            }*/
         }
 
         /*        if (UDFIsAStreamDir(Dir2))
-                    try_return (RC = STATUS_ACCESS_DENIED);*/
+            try_return (RC = STATUS_ACCESS_DENIED);*/
 
         RC = UDFPrepareForRenameMoveLink(
             IrpContext, Vcb, &SingleDir, &AcquiredDir1, &AcquiredFcb1, Ccb1, File1, Dir1, Dir2,
@@ -3155,8 +3156,9 @@ UDFHardLink(
         if (!Replace)
         {
             /*          UDFNotifyFullReportChange( Vcb, File2,
-                                                   UDFIsADirectory(File1) ? FILE_NOTIFY_CHANGE_DIR_NAME :
-               FILE_NOTIFY_CHANGE_FILE_NAME, FILE_ACTION_ADDED );*/
+                                       UDFIsADirectory(File1) ? FILE_NOTIFY_CHANGE_DIR_NAME :
+                                                                FILE_NOTIFY_CHANGE_FILE_NAME,
+                                       FILE_ACTION_ADDED );*/
             FsRtlNotifyFullReportChange(
                 Vcb->NotifySync, &(Vcb->NextNotifyIRP), (PSTRING)&LocalPath,
                 HardLinkTargetNameOffset, NULL, NULL,
@@ -3166,13 +3168,13 @@ UDFHardLink(
         else
         {
             /*          UDFNotifyFullReportChange( Vcb, File2,
-                                                   FILE_NOTIFY_CHANGE_ATTRIBUTES |
-                                                   FILE_NOTIFY_CHANGE_SIZE |
-                                                   FILE_NOTIFY_CHANGE_LAST_WRITE |
-                                                   FILE_NOTIFY_CHANGE_LAST_ACCESS |
-                                                   FILE_NOTIFY_CHANGE_CREATION |
-                                                   FILE_NOTIFY_CHANGE_EA,
-                                                   FILE_ACTION_MODIFIED );*/
+                                       FILE_NOTIFY_CHANGE_ATTRIBUTES |
+                                       FILE_NOTIFY_CHANGE_SIZE |
+                                       FILE_NOTIFY_CHANGE_LAST_WRITE |
+                                       FILE_NOTIFY_CHANGE_LAST_ACCESS |
+                                       FILE_NOTIFY_CHANGE_CREATION |
+                                       FILE_NOTIFY_CHANGE_EA,
+                                       FILE_ACTION_MODIFIED );*/
             FsRtlNotifyFullReportChange(
                 Vcb->NotifySync, &(Vcb->NextNotifyIRP), (PSTRING)&LocalPath,
                 HardLinkTargetNameOffset, NULL, NULL,
@@ -3210,4 +3212,4 @@ UDFHardLink(
 
     return RC;
 } // end UDFHardLink()
-#endif // UDF_ALLOW_HARD_LINKS
+#endif //UDF_ALLOW_HARD_LINKS

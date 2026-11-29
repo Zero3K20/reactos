@@ -1,18 +1,19 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: Fastio.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Contains code to handle the various "fast-io" calls.
- *
- *************************************************************************/
+*
+* File: Fastio.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Contains code to handle the various "fast-io" calls.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -20,21 +21,21 @@
 #define UDF_BUG_CHECK_ID UDF_FILE_FAST_IO
 
 /*************************************************************************
- *
- * Function: UDFFastIoCheckIfPossible()
- *
- * Description:
- *   To fast-io or not to fast-io, that is the question ...
- *   This routine helps the I/O Manager determine whether the FSD wishes
- *   to permit fast-io on a specific file stream.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: TRUE/FALSE
- *
- *************************************************************************/
+*
+* Function: UDFFastIoCheckIfPossible()
+*
+* Description:
+*   To fast-io or not to fast-io, that is the question ...
+*   This routine helps the I/O Manager determine whether the FSD wishes
+*   to permit fast-io on a specific file stream.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: TRUE/FALSE
+*
+*************************************************************************/
 BOOLEAN
 NTAPI
 UDFFastIoCheckIfPossible(
@@ -124,20 +125,20 @@ UDFIsFastIoPossible(IN PFCB Fcb)
 } // end UDFIsFastIoPossible()
 
 /*************************************************************************
- *
- * Function: UDFFastIoQueryBasicInfo()
- *
- * Description:
- *   Bypass the traditional IRP method to perform a query basic
- *   information operation.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: TRUE/FALSE
- *
- *************************************************************************/
+*
+* Function: UDFFastIoQueryBasicInfo()
+*
+* Description:
+*   Bypass the traditional IRP method to perform a query basic
+*   information operation.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: TRUE/FALSE
+*
+*************************************************************************/
 BOOLEAN
 NTAPI
 UDFFastIoQueryBasicInfo(
@@ -221,20 +222,20 @@ UDFFastIoQueryBasicInfo(
 } // end UDFFastIoQueryBasicInfo()
 
 /*************************************************************************
- *
- * Function: UDFFastIoQueryStdInfo()
- *
- * Description:
- *   Bypass the traditional IRP method to perform a query standard
- *   information operation.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: TRUE/FALSE
- *
- *************************************************************************/
+*
+* Function: UDFFastIoQueryStdInfo()
+*
+* Description:
+*   Bypass the traditional IRP method to perform a query standard
+*   information operation.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: TRUE/FALSE
+*
+*************************************************************************/
 BOOLEAN
 NTAPI
 UDFFastIoQueryStdInfo(
@@ -353,20 +354,20 @@ UDFFilterCallbackAcquireForCreateSection(
 }
 
 /*************************************************************************
- *
- * Function: UDFFastIoRelCreateSec()
- *
- * Description:
- *   Not really a fast-io operation. Used by the VMM to release FSD resources
- *   after processing a file map (create section object) request.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFFastIoRelCreateSec()
+*
+* Description:
+*   Not really a fast-io operation. Used by the VMM to release FSD resources
+*   after processing a file map (create section object) request.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 VOID NTAPI
 UDFFastIoRelCreateSec(IN PFILE_OBJECT FileObject)
 {
@@ -381,23 +382,23 @@ UDFFastIoRelCreateSec(IN PFILE_OBJECT FileObject)
 } // end UDFFastIoRelCreateSec()
 
 /*************************************************************************
- *
- * Function: UDFAcqLazyWrite()
- *
- * Description:
- *   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
- *   resources before performing a delayed write (write behind/lazy write)
- *   operation.
- *   NOTE: this function really must succeed since the Cache Manager will
- *           typically ignore failure and continue on ...
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: TRUE/FALSE (Cache Manager does not tolerate FALSE well)
- *
- *************************************************************************/
+*
+* Function: UDFAcqLazyWrite()
+*
+* Description:
+*   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
+*   resources before performing a delayed write (write behind/lazy write)
+*   operation.
+*   NOTE: this function really must succeed since the Cache Manager will
+*           typically ignore failure and continue on ...
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: TRUE/FALSE (Cache Manager does not tolerate FALSE well)
+*
+*************************************************************************/
 BOOLEAN NTAPI
 UDFAcqLazyWrite(IN PVOID Context, IN BOOLEAN Wait)
 {
@@ -436,21 +437,21 @@ UDFAcqLazyWrite(IN PVOID Context, IN BOOLEAN Wait)
 } // end UDFAcqLazyWrite()
 
 /*************************************************************************
- *
- * Function: UDFRelLazyWrite()
- *
- * Description:
- *   Not really a fast-io operation. Used by the NT Cache Mgr to release FSD
- *   resources after performing a delayed write (write behind/lazy write)
- *   operation.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFRelLazyWrite()
+*
+* Description:
+*   Not really a fast-io operation. Used by the NT Cache Mgr to release FSD
+*   resources after performing a delayed write (write behind/lazy write)
+*   operation.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 VOID NTAPI
 UDFRelLazyWrite(IN PVOID Context)
 {
@@ -474,22 +475,22 @@ UDFRelLazyWrite(IN PVOID Context)
 } // end UDFRelLazyWrite()
 
 /*************************************************************************
- *
- * Function: UDFAcqReadAhead()
- *
- * Description:
- *   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
- *   resources before performing a read-ahead operation.
- *   NOTE: this function really must succeed since the Cache Manager will
- *           typically ignore failure and continue on ...
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: TRUE/FALSE (Cache Manager does not tolerate FALSE well)
- *
- *************************************************************************/
+*
+* Function: UDFAcqReadAhead()
+*
+* Description:
+*   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
+*   resources before performing a read-ahead operation.
+*   NOTE: this function really must succeed since the Cache Manager will
+*           typically ignore failure and continue on ...
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: TRUE/FALSE (Cache Manager does not tolerate FALSE well)
+*
+*************************************************************************/
 BOOLEAN
 NTAPI
 UDFAcqReadAhead(IN PVOID Context, IN BOOLEAN Wait)
@@ -515,20 +516,20 @@ UDFAcqReadAhead(IN PVOID Context, IN BOOLEAN Wait)
 } // end UDFAcqReadAhead()
 
 /*************************************************************************
- *
- * Function: UDFRelReadAhead()
- *
- * Description:
- *   Not really a fast-io operation. Used by the NT Cache Mgr to release FSD
- *   resources after performing a read-ahead operation.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFRelReadAhead()
+*
+* Description:
+*   Not really a fast-io operation. Used by the NT Cache Mgr to release FSD
+*   resources after performing a read-ahead operation.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 VOID NTAPI
 UDFRelReadAhead(IN PVOID Context)
 {
@@ -550,20 +551,20 @@ UDFRelReadAhead(IN PVOID Context)
 } // end UDFRelReadAhead()
 
 /*************************************************************************
- *
- * Function: UDFFastIoQueryNetInfo()
- *
- * Description:
- *   Get information requested by a redirector across the network. This call
- *   will originate from the LAN Manager server.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: TRUE/FALSE
- *
- *************************************************************************/
+*
+* Function: UDFFastIoQueryNetInfo()
+*
+* Description:
+*   Get information requested by a redirector across the network. This call
+*   will originate from the LAN Manager server.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: TRUE/FALSE
+*
+*************************************************************************/
 BOOLEAN
 NTAPI
 UDFFastIoQueryNetInfo(
@@ -644,19 +645,19 @@ UDFFastIoQueryNetInfo(
 } // end UDFFastIoQueryNetInfo()
 
 /*************************************************************************
- *
- * Function: UDFFastIoMdlRead()
- *
- * Description:
- *   Bypass the traditional IRP method to perform a MDL read operation.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: TRUE/FALSE
- *
- *************************************************************************/
+*
+* Function: UDFFastIoMdlRead()
+*
+* Description:
+*   Bypass the traditional IRP method to perform a MDL read operation.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: TRUE/FALSE
+*
+*************************************************************************/
 /*BOOLEAN UDFFastIoMdlRead(
 IN PFILE_OBJECT             FileObject,
 IN PLARGE_INTEGER           FileOffset,
@@ -698,21 +699,21 @@ IN PDEVICE_OBJECT           DeviceObject)
 }*/
 
 /*************************************************************************
- *
- * Function: UDFFastIoMdlReadComplete()
- *
- * Description:
- *   Bypass the traditional IRP method to inform the NT Cache Manager and the
- *   FSD that the caller no longer requires the data locked in the system cache
- *   or the MDL to stay around anymore ..
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: TRUE/FALSE
- *
- *************************************************************************/
+*
+* Function: UDFFastIoMdlReadComplete()
+*
+* Description:
+*   Bypass the traditional IRP method to inform the NT Cache Manager and the
+*   FSD that the caller no longer requires the data locked in the system cache
+*   or the MDL to stay around anymore ..
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: TRUE/FALSE
+*
+*************************************************************************/
 /*BOOLEAN UDFFastIoMdlReadComplete(
 IN PFILE_OBJECT             FileObject,
 OUT PMDL                            MdlChain,
@@ -749,19 +750,19 @@ IN PDEVICE_OBJECT               DeviceObject)
 }*/
 
 /*************************************************************************
- *
- * Function: UDFFastIoPrepareMdlWrite()
- *
- * Description:
- *   Bypass the traditional IRP method to prepare for a MDL write operation.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: TRUE/FALSE
- *
- *************************************************************************/
+*
+* Function: UDFFastIoPrepareMdlWrite()
+*
+* Description:
+*   Bypass the traditional IRP method to prepare for a MDL write operation.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: TRUE/FALSE
+*
+*************************************************************************/
 /*BOOLEAN
 UDFFastIoPrepareMdlWrite(
     IN PFILE_OBJECT      FileObject,
@@ -804,21 +805,21 @@ UDFFastIoPrepareMdlWrite(
 }*/
 
 /*************************************************************************
- *
- * Function: UDFFastIoMdlWriteComplete()
- *
- * Description:
- *   Bypass the traditional IRP method to inform the NT Cache Manager and the
- *   FSD that the caller has updated the contents of the MDL. This data can
- *   now be asynchronously written out to secondary storage by the Cache Mgr.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: TRUE/FALSE
- *
- *************************************************************************/
+*
+* Function: UDFFastIoMdlWriteComplete()
+*
+* Description:
+*   Bypass the traditional IRP method to inform the NT Cache Manager and the
+*   FSD that the caller has updated the contents of the MDL. This data can
+*   now be asynchronously written out to secondary storage by the Cache Mgr.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: TRUE/FALSE
+*
+*************************************************************************/
 /*BOOLEAN UDFFastIoMdlWriteComplete(
 IN PFILE_OBJECT             FileObject,
 IN PLARGE_INTEGER               FileOffset,
@@ -856,20 +857,20 @@ IN PDEVICE_OBJECT               DeviceObject)
 }*/
 
 /*************************************************************************
- *
- * Function: UDFFastIoAcqModWrite()
- *
- * Description:
- *   Not really a fast-io operation. Used by the VMM to acquire FSD resources
- *   before initiating a write operation via the Modified Page/Block Writer.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error (__try not to return an error, will 'ya ? :-)
- *
- *************************************************************************/
+*
+* Function: UDFFastIoAcqModWrite()
+*
+* Description:
+*   Not really a fast-io operation. Used by the VMM to acquire FSD resources
+*   before initiating a write operation via the Modified Page/Block Writer.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error (__try not to return an error, will 'ya ? :-)
+*
+*************************************************************************/
 NTSTATUS
 NTAPI
 UDFFastIoAcqModWrite(
@@ -925,21 +926,21 @@ UDFFastIoAcqModWrite(
 } // end UDFFastIoAcqModWrite()
 
 /*************************************************************************
- *
- * Function: UDFFastIoAcqCcFlush()
- *
- * Description:
- *   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
- *   resources before performing a CcFlush() operation on a specific file
- *   stream.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFFastIoAcqCcFlush()
+*
+* Description:
+*   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
+*   resources before performing a CcFlush() operation on a specific file
+*   stream.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 NTAPI
 UDFFastIoAcqCcFlush(IN PFILE_OBJECT FileObject, IN PDEVICE_OBJECT DeviceObject)
@@ -981,21 +982,21 @@ UDFFastIoAcqCcFlush(IN PFILE_OBJECT FileObject, IN PDEVICE_OBJECT DeviceObject)
 } // end UDFFastIoAcqCcFlush()
 
 /*************************************************************************
- *
- * Function: UDFFastIoRelCcFlush()
- *
- * Description:
- *   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
- *   resources before performing a CcFlush() operation on a specific file
- *   stream.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFFastIoRelCcFlush()
+*
+* Description:
+*   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
+*   resources before performing a CcFlush() operation on a specific file
+*   stream.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 NTAPI
 UDFFastIoRelCcFlush(IN PFILE_OBJECT FileObject, IN PDEVICE_OBJECT DeviceObject)

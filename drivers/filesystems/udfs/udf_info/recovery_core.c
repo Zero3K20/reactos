@@ -2554,7 +2554,7 @@ ReadRecoveryDescriptors(
                 return UdfsRecoveryProbeValidLayout;
             default:
                 /* In particular, do not silently ignore a VDS continuation and
-                 * validate a different descriptor set from the ordinary mount. */
+             * validate a different descriptor set from the ordinary mount. */
                 return UdfsRecoveryProbeUnsupported;
         }
     }
@@ -3487,8 +3487,8 @@ GraphCanRecover(const UDFS_RECOVERY_PROBE *probe)
                probe->ReferencedFreeMetadataBlocks == 1 &&
                probe->FirstReferencedFreeMetadataLbn == probe->DirectoryLinkFixChildLbn)))) &&
            /* Allocated blocks that nothing refers to are left by creates,
-            * extends and copy-on-write checkpoints cut off by power loss. The
-            * repair frees physical ones; metadata ones stay allocated. */
+         * extends and copy-on-write checkpoints cut off by power loss. The
+         * repair frees physical ones; metadata ones stay allocated. */
            ((!probe->UnownedPhysicalBlocks && !probe->UnownedMetadataBlocks) ||
             GraphCanRollbackPhysicalOrphans(probe) ||
             (!probe->FidSplitCount && !probe->MirrorDirectorySplitCount &&

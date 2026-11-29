@@ -1,19 +1,20 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 
 /*************************************************************************
- *
- * File: Flush.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Contains code to handle the "Flush Buffers" dispatch entry point.
- *
- *************************************************************************/
+*
+* File: Flush.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Contains code to handle the "Flush Buffers" dispatch entry point.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -78,22 +79,22 @@ UDFRememberFlushStatus(PIO_STATUS_BLOCK IoStatus, NTSTATUS Status)
 }
 
 /*************************************************************************
- *
- * Function: UDFCommonFlush()
- *
- * Description:
- *   The actual work is performed here. This routine may be invoked in one'
- *   of the two possible contexts:
- *   (a) in the context of a system worker thread
- *   (b) in the context of the original caller
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFCommonFlush()
+*
+* Description:
+*   The actual work is performed here. This routine may be invoked in one'
+*   of the two possible contexts:
+*   (a) in the context of a system worker thread
+*   (b) in the context of the original caller
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
 {
@@ -335,19 +336,19 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
 } // end UDFCommonFlush()
 
 /*************************************************************************
- *
- * Function: UDFFlushAFile()
- *
- * Description:
- *   Tell the Cache Manager to perform a flush.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFFlushAFile()
+*
+* Description:
+*   Tell the Cache Manager to perform a flush.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 ULONG
 UDFFlushAFile(
     IN PIRP_CONTEXT IrpContext,
@@ -463,32 +464,32 @@ UDFFlushAFile(
     _SEH2_END;
 
     /*    if (PurgeCache) {
-            _SEH2_TRY {
-                MmPrint(("    CcPurgeCacheSection()\n"));
-                CcPurgeCacheSection( &(Fcb->NTRequiredFCB->SectionObject), NULL, 0, FALSE );
-            } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-                BrutePoint();
-            } _SEH2_END;
-        }*/
+        _SEH2_TRY {
+            MmPrint(("    CcPurgeCacheSection()\n"));
+            CcPurgeCacheSection( &(Fcb->NTRequiredFCB->SectionObject), NULL, 0, FALSE );
+        } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+            BrutePoint();
+        } _SEH2_END;
+    }*/
 
     return ret_val;
 } // end UDFFlushAFile()
 
 /*************************************************************************
- *
- * Function: UDFFlushADirectory()
- *
- * Description:
- *   Tell the Cache Manager to perform a flush for all files
- *   in current directory & all subdirectories and flush all metadata
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFFlushADirectory()
+*
+* Description:
+*   Tell the Cache Manager to perform a flush for all files
+*   in current directory & all subdirectories and flush all metadata
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 ULONG
 UDFFlushADirectory(
     IN PIRP_CONTEXT IrpContext,
@@ -598,20 +599,20 @@ SkipFlushDir:
 } // end UDFFlushADirectory()
 
 /*************************************************************************
- *
- * Function: UDFFlushLogicalVolume()
- *
- * Description:
- *   Flush everything beginning from root directory.
- *   Vcb must be previously acquired exclusively.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFFlushLogicalVolume()
+*
+* Description:
+*   Flush everything beginning from root directory.
+*   Vcb must be previously acquired exclusively.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 NTSTATUS
 UDFFlushVolume(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN ULONG FlushFlags)
 {
@@ -721,19 +722,19 @@ UDFFlushVolume(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN ULONG FlushFlags)
 } // end UDFFlushLogicalVolume()
 
 /*************************************************************************
- *
- * Function: UDFFlushCompletion()
- *
- * Description:
- *   Eat up any bad errors.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFFlushCompletion()
+*
+* Description:
+*   Eat up any bad errors.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 NTSTATUS
 NTAPI
 UDFFlushCompletion(PDEVICE_OBJECT PtrDeviceObject, PIRP Irp, PVOID Context)

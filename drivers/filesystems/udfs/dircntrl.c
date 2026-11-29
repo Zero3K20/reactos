@@ -1,18 +1,19 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: DirCntrl.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Contains code to handle the "directory control" dispatch entry point.
- *
- *************************************************************************/
+*
+* File: DirCntrl.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Contains code to handle the "directory control" dispatch entry point.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -58,22 +59,22 @@ UDFNotifyChangeDirectory(
     PCCB Ccb);
 
 /*************************************************************************
- *
- * Function: UDFCommonDirControl()
- *
- * Description:
- *   The actual work is performed here. This routine may be invoked in one'
- *   of the two possible contexts:
- *   (a) in the context of a system worker thread
- *   (b) in the context of the original caller
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFCommonDirControl()
+*
+* Description:
+*   The actual work is performed here. This routine may be invoked in one'
+*   of the two possible contexts:
+*   (a) in the context of a system worker thread
+*   (b) in the context of the original caller
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 NTAPI
 UDFCommonDirControl(PIRP_CONTEXT IrpContext, PIRP Irp)
@@ -140,16 +141,16 @@ UDFCommonDirControl(PIRP_CONTEXT IrpContext, PIRP Irp)
 } // end UDFCommonDirControl()
 
 /*************************************************************************
- *
- * Function: UDFInitializeEnumeration()
- *
- * Description:
- *   Initialize the state for a directory enumeration.  This sets up the
- *   search pattern in the CCB and determines the starting position.
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFInitializeEnumeration()
+*
+* Description:
+*   Initialize the state for a directory enumeration.  This sets up the
+*   search pattern in the CCB and determines the starting position.
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 UDFInitializeEnumeration(
     IN PIRP_CONTEXT IrpContext,
@@ -347,19 +348,19 @@ UDFInitializeEnumeration(
 } // end UDFInitializeEnumeration()
 
 /*************************************************************************
- *
- * Function: UDFQueryDirectory()
- *
- * Description:
- *   Query directory request.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFQueryDirectory()
+*
+* Description:
+*   Query directory request.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 NTAPI
 UDFQueryDirectory(
@@ -692,7 +693,8 @@ UDFQueryDirectory(
 
                 Information = NextEntry + BaseLength + FileNameBytes;
 
-                //  ((..._INFORMATION)(PointerToPreviousEntryInBuffer))->NextEntryOffset = NextEntry - LastEntry;
+                // ((..._INFORMATION)(PointerToPreviousEntryInBuffer))
+                //     ->NextEntryOffset = NextEntry - LastEntry;
                 *((PULONG)(UserBuffer + LastEntry)) = NextEntry - LastEntry;
                 //  Set up our variables for the next dirent.
                 FirstTimeQuery = FALSE;
@@ -815,19 +817,19 @@ UDFFindNextMatch(
 } // end UDFFindNextMatch()
 
 /*************************************************************************
- *
- * Function: UDFNotifyChangeDirectory()
- *
- * Description:
- *   Handle the notify request.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFNotifyChangeDirectory()
+*
+* Description:
+*   Handle the notify request.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 NTAPI
 UDFNotifyChangeDirectory(

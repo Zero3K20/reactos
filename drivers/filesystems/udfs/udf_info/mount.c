@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -856,7 +857,7 @@ UDFUpdateSparingTable(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
     // update it with data from another one
     RelocMap = Vcb->SparingTable;
     // sort sparing table
-    // merged = FALSE;
+    //merged = FALSE;
     do
     {
         sorted = FALSE;
@@ -867,7 +868,7 @@ UDFUpdateSparingTable(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
                 XCHG_DD(RelocMap[i - 1].origLocation, RelocMap[i].origLocation);
             swp_loc:
                 XCHG_DD(RelocMap[i - 1].mappedLocation, RelocMap[i].mappedLocation);
-                // merged = TRUE;
+                //merged = TRUE;
                 sorted = TRUE;
             }
             else if (
@@ -962,21 +963,21 @@ UDFUpdateSparingTable(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
                 }
             }
             /*
-                        merged = FALSE;
-                        NewRelocMap = (PSPARING_MAP)(SparTable+1);
-                        for(n=0; n<SparTable->reallocationTableLen; n++) {
-                            for(m=0; m<Vcb->SparingCount; m++) {
-                                if (RelocMap[m].mappedLocation == NewRelocMap[n].mappedLocation) {
-                                    if (RelocMap[m].origLocation != NewRelocMap[n].origLocation) {
-                                        UDFPrint(("  update @%x (%x) -> @%x (%x)\n",
-                                            NewRelocMap[m].origLocation, NewRelocMap[m].mappedLocation,
-                                            RelocMap[m].origLocation, RelocMap[m].mappedLocation));
-                                        merged = TRUE;
-                                    }
-                                }
-                            }
+            merged = FALSE;
+            NewRelocMap = (PSPARING_MAP)(SparTable+1);
+            for(n=0; n<SparTable->reallocationTableLen; n++) {
+                for(m=0; m<Vcb->SparingCount; m++) {
+                    if (RelocMap[m].mappedLocation == NewRelocMap[n].mappedLocation) {
+                        if (RelocMap[m].origLocation != NewRelocMap[n].origLocation) {
+                            UDFPrint(("  update @%x (%x) -> @%x (%x)\n",
+                                NewRelocMap[m].origLocation, NewRelocMap[m].mappedLocation,
+                                RelocMap[m].origLocation, RelocMap[m].mappedLocation));
+                            merged = TRUE;
                         }
-            */
+                    }
+                }
+            }
+*/
             //            if (merged) {
             UDFPrint(("UDF: record updated\n"));
             SIZE_T WrittenBytes;
@@ -1078,7 +1079,7 @@ Err_SetVI:
         MyFreePool__(lvd);
 
 #undef CUR_IDENT_SZ
-    // #endif //0
+    //#endif //0
 
     return status;
 } // end UDFUpdateLogicalVol()
@@ -1111,29 +1112,29 @@ UDFUpdateVDS(
     }
 
     /*
-        // update USD (if any)
-        for (i=0; i<VDS_POS_LENGTH; i++) {
-            if (vds[i].block) {
-                status = UDFReadTagged(Vcb, Buf, vds[i].block, vds[i].block, &ident);
-                if (NT_SUCCESS(status) && (i == VDS_POS_PARTITION_DESC)) {
-                    // load partition descriptor(s)
-                    int8*  Buf2 = (int8*)DbgAllocatePool(NonPagedPool,Vcb->BlockSize);
-                    if (!Buf2) {
-                        DbgFreePool(Buf);
-                        return STATUS_INSUFFICIENT_RESOURCES;
-                    }
-                    for (j=vds[i].block+1; j<vds[VDS_POS_TERMINATING_DESC].block; j++) {
-                        UDFReadTagged(Vcb,Buf2, j, j, &ident);
-                        if (ident == TID_UNALLOC_SPACE_DESC)
-                            // This implememtation doesn't support USD ;) recording
-                            // So, we'll make'em blank, but record all bitmaps
-                            UDFUpdateUSpaceDesc(Vcb,Buf2);
-                    }
-                    DbgFreePool(Buf2);
-                    break;
+    // update USD (if any)
+    for (i=0; i<VDS_POS_LENGTH; i++) {
+        if (vds[i].block) {
+            status = UDFReadTagged(Vcb, Buf, vds[i].block, vds[i].block, &ident);
+            if (NT_SUCCESS(status) && (i == VDS_POS_PARTITION_DESC)) {
+                // load partition descriptor(s)
+                int8*  Buf2 = (int8*)DbgAllocatePool(NonPagedPool,Vcb->BlockSize);
+                if (!Buf2) {
+                    DbgFreePool(Buf);
+                    return STATUS_INSUFFICIENT_RESOURCES;
                 }
+                for (j=vds[i].block+1; j<vds[VDS_POS_TERMINATING_DESC].block; j++) {
+                    UDFReadTagged(Vcb,Buf2, j, j, &ident);
+                    if (ident == TID_UNALLOC_SPACE_DESC)
+                        // This implememtation doesn't support USD ;) recording
+                        // So, we'll make'em blank, but record all bitmaps
+                        UDFUpdateUSpaceDesc(Vcb,Buf2);
+                }
+                DbgFreePool(Buf2);
+                break;
             }
-        }*/
+        }
+    }*/
     for (i = 0; i < VDS_POS_LENGTH; i++)
     {
         if (vds[i].block)
@@ -1333,7 +1334,7 @@ UDFUpdateNonAllocated(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
     // Bitmap is LBN-indexed (0..PartitionLen)
     pend = min(plen, Vcb->FSBM_BitCount);
 
-    // BrutePoint();
+    //BrutePoint();
     for (i = 0; i < pend; i++)
     {
         if (!UDFGetBadBit(bad_bm, i))
@@ -1527,7 +1528,7 @@ UDFUmount__(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT PBOOLEAN CloseDeferred)
 
     Vcb->VolIdentChanged = FALSE;
 
-    // skip_update_bitmap:
+    //skip_update_bitmap:
 
 release_bitmap:
     UDFReleaseResource(&(Vcb->BitMapResource1));
@@ -2267,16 +2268,16 @@ UDFLoadBogusLogicalVol(PDEVICE_OBJECT DeviceObject, PVCB Vcb, int8 *Buf, lb_addr
     Vcb->Partitions[0].PartitionNum = 0;
 
     /* } else if (CDR)
-                    if ()
-                        UDFPrint(("Found VAT 1.50\n"));
-                        Vcb->Partitions[i].PartitionType = UDF_VIRTUAL_MAP15;
-                    } else
-                        UDFPrint(("Found VAT 2.00\n"));
-                        Vcb->Partitions[i].PartitionType = UDF_VIRTUAL_MAP20;
-                    }
+                if ()
+                    UDFPrint(("Found VAT 1.50\n"));
+                    Vcb->Partitions[i].PartitionType = UDF_VIRTUAL_MAP15;
+                } else
+                    UDFPrint(("Found VAT 2.00\n"));
+                    Vcb->Partitions[i].PartitionType = UDF_VIRTUAL_MAP20;
                 }
-        }
-    */
+            }
+    }
+*/
     if (fileset)
     {
         // remember FileSet location
@@ -2366,11 +2367,11 @@ UDFAddXSpaceBitmap(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 RefPartNum
         }
         DbgFreePool(tmp);
         /*    } else if ((bm->extLength >> 30) == EXTENT_NOT_RECORDED_ALLOCATED) {
-                i=Vcb->Partitions[RefPartNum].PartitionRoot;
-                lim = i + Vcb->Partitions[RefPartNum].PartitionLen;
-                for(;i<lim;i++) {
-                    UDFSetUsedBit(Vcb->FSBM_Bitmap, i);
-                }*/
+        i=Vcb->Partitions[RefPartNum].PartitionRoot;
+        lim = i + Vcb->Partitions[RefPartNum].PartitionLen;
+        for(;i<lim;i++) {
+            UDFSetUsedBit(Vcb->FSBM_Bitmap, i);
+        }*/
     }
     return STATUS_SUCCESS;
 } // end UDFAddXSpaceBitmap()
@@ -2433,49 +2434,50 @@ UDFVerifyXSpaceBitmap(
                     IrpContext, Vcb, FALSE, ((uint64)lba) << Vcb->SectorShift, Length, FALSE, tmp)))
             goto err_vfyxsbm_1;
 
-        //        lim = min(i + ((lim2 = ((PSPACE_BITMAP_DESC)tmp)->numOfBits) << Vcb->LB2B_Bits), Vcb->FSBM_BitCount);
+        // lim = min(i + ((lim2 = ((PSPACE_BITMAP_DESC)tmp)->numOfBits) <<
+        //                Vcb->LB2B_Bits), Vcb->FSBM_BitCount);
         //        tmp_bm = tmp + sizeof(SPACE_BITMAP_DESC);
         //        j = 0;
         /*        for(;(l = UDFGetBitmapLen((uint32*)tmp_bm, j, lim2)) && (i<lim);) {
-                    // expand LBlocks to Sectors...
-                    l2 = l << Vcb->LB2B_Bits;
-                    // ...and mark them
-                    if (bm_type == UDF_FSPACE_BM) {
-                        bit_set = UDFGetFreeBit(tmp_bm, j);
-                        for(k=0;(k<l2) && (i<lim);k++) {
-                            if (bit_set) {
-                                // FREE block
-                                UDFSetFreeBit(Vcb->FSBM_Bitmap, i);
-                                UDFSetFreeBitOwner(Vcb, i);
-                                UDFSetZeroBit(Vcb->ZSBM_Bitmap, i);
-                            } else {
-                                // USED block
-                                UDFClrZeroBit(Vcb->ZSBM_Bitmap, i);
-                            }
-                            i++;
-                        }
+            // expand LBlocks to Sectors...
+            l2 = l << Vcb->LB2B_Bits;
+            // ...and mark them
+            if (bm_type == UDF_FSPACE_BM) {
+                bit_set = UDFGetFreeBit(tmp_bm, j);
+                for(k=0;(k<l2) && (i<lim);k++) {
+                    if (bit_set) {
+                        // FREE block
+                        UDFSetFreeBit(Vcb->FSBM_Bitmap, i);
+                        UDFSetFreeBitOwner(Vcb, i);
+                        UDFSetZeroBit(Vcb->ZSBM_Bitmap, i);
                     } else {
-                        bit_set = UDFGetZeroBit(tmp_bm, j);
-                        for(k=0;(k<l2) && (i<lim);k++) {
-                            if (bit_set) {
-                                // ZERO block
-                                UDFSetZeroBit(Vcb->ZSBM_Bitmap, i);
-                            } else {
-                                // DATA block
-                                UDFClrZeroBit(Vcb->ZSBM_Bitmap, i);
-                            }
-                            i++;
-                        }
+                        // USED block
+                        UDFClrZeroBit(Vcb->ZSBM_Bitmap, i);
                     }
-                    j += l;
-                }*/
+                    i++;
+                }
+            } else {
+                bit_set = UDFGetZeroBit(tmp_bm, j);
+                for(k=0;(k<l2) && (i<lim);k++) {
+                    if (bit_set) {
+                        // ZERO block
+                        UDFSetZeroBit(Vcb->ZSBM_Bitmap, i);
+                    } else {
+                        // DATA block
+                        UDFClrZeroBit(Vcb->ZSBM_Bitmap, i);
+                    }
+                    i++;
+                }
+            }
+            j += l;
+        }*/
         DbgFreePool(tmp);
         /*    } else if ((bm->extLength >> 30) == EXTENT_NOT_RECORDED_ALLOCATED) {
-                i=Vcb->Partitions[RefPartNum].PartitionRoot;
-                lim = i + Vcb->Partitions[RefPartNum].PartitionLen;
-                for(;i<lim;i++) {
-                    UDFSetUsedBit(Vcb->FSBM_Bitmap, i);
-                }*/
+        i=Vcb->Partitions[RefPartNum].PartitionRoot;
+        lim = i + Vcb->Partitions[RefPartNum].PartitionLen;
+        for(;i<lim;i++) {
+            UDFSetUsedBit(Vcb->FSBM_Bitmap, i);
+        }*/
     }
     return STATUS_SUCCESS;
 } // end UDFVerifyXSpaceBitmap()
@@ -2512,7 +2514,9 @@ UDFDelXSpaceBitmap(
             MyFreePool__(tmp);
             return status;
         }
-        if (!NT_SUCCESS(status = UDFReadData(Vcb, FALSE, ((uint64)j)<<Vcb->BlockSizeBits, Length, FALSE, tmp))) {
+        if (!NT_SUCCESS(status = UDFReadData(
+                Vcb, FALSE, ((uint64)j) << Vcb->BlockSizeBits,
+                Length, FALSE, tmp))) {
             MyFreePool__(tmp);
             return status;
         }
@@ -2700,7 +2704,7 @@ UDFBuildFreeSpaceBitmap(
             goto free_fsbm;
         }
         RtlFillMemory(Vcb->FSBM_Bitmap_owners, Vcb->FSBM_BitCount * sizeof(uint32), 0xff);
-#endif // UDF_TRACK_ONDISK_ALLOCATION_OWNERS
+#endif //UDF_TRACK_ONDISK_ALLOCATION_OWNERS
     }
     // read info for partition header (if any)
     if (phd)
@@ -2868,7 +2872,8 @@ UDFLoadPartDesc(PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
             if (p->accessType == PARTITION_ACCESS_WO)
             {
                 Vcb->CDR_Mode = TRUE;
-                //                Vcb->Partitions[i].PartitionLen = Vcb->LastPossibleLBA - p->partitionStartingLocation;
+                // Vcb->Partitions[i].PartitionLen =
+                //     Vcb->LastPossibleLBA - p->partitionStartingLocation;
             }
             else if (p->accessType < PARTITION_ACCESS_WO)
             {
@@ -3012,7 +3017,7 @@ UDFLoadPartDesc(PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
                 }
 
                 RC = UDFBuildFreeSpaceBitmap(IrpContext, Vcb, i, phd, 0);
-                // Vcb->Modified = FALSE;
+                //Vcb->Modified = FALSE;
                 UDFPreClrModified(Vcb);
                 UDFClrModified(Vcb);
                 if (!NT_SUCCESS(RC))
@@ -3097,7 +3102,8 @@ UDFVerifyPartDesc(IN PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
             {
                 if (Vcb->CDR_Mode != TRUE)
                     return STATUS_DISK_CORRUPT_ERROR;
-                //                Vcb->Partitions[i].PartitionLen = Vcb->LastPossibleLBA - p->partitionStartingLocation;
+                // Vcb->Partitions[i].PartitionLen =
+                //     Vcb->LastPossibleLBA - p->partitionStartingLocation;
             }
             else if (p->accessType < PARTITION_ACCESS_WO)
             {
@@ -3146,9 +3152,9 @@ UDFVerifyPartDesc(IN PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
                     UDFPrint(("freedSpaceBitmap (part %d)\n", i));
                 }
                 RC = UDFVerifyFreeSpaceBitmap(IrpContext, Vcb, i, phd, 0);
-                // Vcb->Modified = FALSE;
-                // UDFPreClrModified(Vcb);
-                // UDFClrModified(Vcb);
+                //Vcb->Modified = FALSE;
+                //UDFPreClrModified(Vcb);
+                //UDFClrModified(Vcb);
                 if (!NT_SUCCESS(RC))
                     return RC;
 
@@ -3156,11 +3162,11 @@ UDFVerifyPartDesc(IN PIRP_CONTEXT IrpContext, PVCB Vcb, int8 *Buf)
                     (Vcb->Partitions[i].PartitionType == UDF_VIRTUAL_MAP20))
                 {
                     /*                    RC = UDFLoadVAT(Vcb, i);
-                                        if (!NT_SUCCESS(RC))
-                                            return RC;
-                                        WCacheFlushAll__(&(Vcb->FastCache), Vcb);
-                                        WCacheSetMode__(&(Vcb->FastCache), WCACHE_MODE_R);
-                                        Vcb->LastModifiedTrack = 0;*/
+                    if (!NT_SUCCESS(RC))
+                        return RC;
+                    WCacheFlushAll__(&(Vcb->FastCache), Vcb);
+                    WCacheSetMode__(&(Vcb->FastCache), WCACHE_MODE_R);
+                    Vcb->LastModifiedTrack = 0;*/
                 }
             }
         }
@@ -3854,10 +3860,10 @@ UDFLoadSparingTable(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PSPARABLE_PARTIT
             }
 
             /*
-                        RtlCopyMemory((int8*)(RelocMap+Vcb->SparingCount),
-                                      (int8*)(SparTable+1), NewSize);
-                        Vcb->SparingCount += NewSize/sizeof(SPARING_ENTRY);
-            */
+            RtlCopyMemory((int8*)(RelocMap+Vcb->SparingCount),
+                          (int8*)(SparTable+1), NewSize);
+            Vcb->SparingCount += NewSize/sizeof(SPARING_ENTRY);
+*/
             if (Vcb->SparingTableCount >= MAX_SPARING_TABLE_LOCATIONS)
             {
                 UDFPrint(("    too many Sparing Tables\n"));

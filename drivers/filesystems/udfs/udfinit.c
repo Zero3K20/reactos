@@ -1,20 +1,21 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: UDFinit.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *     This file contains the initialization code for the kernel mode
- *     UDF FSD module. The DriverEntry() routine is called by the I/O
- *     sub-system to initialize the FSD.
- *
- *************************************************************************/
+*
+* File: UDFinit.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*     This file contains the initialization code for the kernel mode
+*     UDF FSD module. The DriverEntry() routine is called by the I/O
+*     sub-system to initialize the FSD.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -32,22 +33,22 @@ UDFCreateFsDeviceObject(
     PDEVICE_OBJECT *DeviceObject);
 
 /*************************************************************************
- *
- * Function: DriverEntry()
- *
- * Description:
- *   This routine is the standard entry point for all kernel mode drivers.
- *   The routine is invoked at IRQL PASSIVE_LEVEL in the context of a
- *   system worker thread.
- *   All FSD specific data structures etc. are initialized here.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error (will cause driver to be unloaded).
- *
- *************************************************************************/
+*
+* Function: DriverEntry()
+*
+* Description:
+*   This routine is the standard entry point for all kernel mode drivers.
+*   The routine is invoked at IRQL PASSIVE_LEVEL in the context of a
+*   system worker thread.
+*   All FSD specific data structures etc. are initialized here.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error (will cause driver to be unloaded).
+*
+*************************************************************************/
 NTSTATUS
 NTAPI
 DriverEntry(
@@ -80,7 +81,7 @@ DriverEntry(
             // keep a ptr to the driver object sent to us by the I/O Mgr
             UdfData.DriverObject = DriverObject;
 
-            // SeEnableAccessToExports();
+            //SeEnableAccessToExports();
 
             // initialize the mounted logical volume list head
             InitializeListHead(&(UdfData.VcbQueue));
@@ -162,13 +163,13 @@ DriverEntry(
             ExInitializePagedLookasideList(
                 &UdfData.UDFFcbIndexLookasideList, NULL, NULL,
                 POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
-                sizeof(struct FCB), // TODO:
+                sizeof(struct FCB), //TODO:
                 TAG_FCB_NONPAGED, 0);
 
             ExInitializePagedLookasideList(
                 &UdfData.UDFFcbDataLookasideList, NULL, NULL,
                 POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
-                sizeof(struct FCB), // TODO:
+                sizeof(struct FCB), //TODO:
                 TAG_FCB_NONPAGED, 0);
 
             ExInitializePagedLookasideList(
@@ -275,20 +276,20 @@ DriverEntry(
 } // end DriverEntry()
 
 /*************************************************************************
- *
- * Function: UDFInitializeFunctionPointers()
- *
- * Description:
- *   Initialize the IRP... function pointer array in the driver object
- *   structure. Also initialize the fast-io function ptr array ...
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFInitializeFunctionPointers()
+*
+* Description:
+*   Initialize the IRP... function pointer array in the driver object
+*   structure. Also initialize the fast-io function ptr array ...
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 VOID NTAPI
 UDFInitializeFunctionPointers(PDRIVER_OBJECT DriverObject // created by the I/O sub-system
 )
@@ -376,10 +377,10 @@ UDFInitializeFunctionPointers(PDRIVER_OBJECT DriverObject // created by the I/O 
 
     /*    // MDL functionality
 
-        PtrFastIoDispatch->MdlRead                  = UDFFastIoMdlRead;
-        PtrFastIoDispatch->MdlReadComplete          = UDFFastIoMdlReadComplete;
-        PtrFastIoDispatch->PrepareMdlWrite          = UDFFastIoPrepareMdlWrite;
-        PtrFastIoDispatch->MdlWriteComplete         = UDFFastIoMdlWriteComplete;*/
+    PtrFastIoDispatch->MdlRead                  = UDFFastIoMdlRead;
+    PtrFastIoDispatch->MdlReadComplete          = UDFFastIoMdlReadComplete;
+    PtrFastIoDispatch->PrepareMdlWrite          = UDFFastIoPrepareMdlWrite;
+    PtrFastIoDispatch->MdlWriteComplete         = UDFFastIoMdlWriteComplete;*/
 
     // last but not least, initialize the Cache Manager callback functions
     //  which are used in CcInitializeCacheMap()

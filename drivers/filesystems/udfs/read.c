@@ -1,18 +1,19 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: Read.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Contains code to handle the "Read" dispatch entry point.
- *
- *************************************************************************/
+*
+* File: Read.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Contains code to handle the "Read" dispatch entry point.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -36,22 +37,22 @@
     }
 
 /*************************************************************************
- *
- * Function: UDFCommonRead()
- *
- * Description:
- *   The actual work is performed here. This routine may be invoked in one
- *   of the two possible contexts:
- *   (a) in the context of a system worker thread
- *   (b) in the context of the original caller
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFCommonRead()
+*
+* Description:
+*   The actual work is performed here. This routine may be invoked in one
+*   of the two possible contexts:
+*   (a) in the context of a system worker thread
+*   (b) in the context of the original caller
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 UDFCommonRead(PIRP_CONTEXT IrpContext, PIRP Irp)
 {
@@ -744,22 +745,22 @@ UDFCommonRead(PIRP_CONTEXT IrpContext, PIRP Irp)
 
 #ifdef UDF_DBG
 ULONG LockBufferCounter = 0;
-#endif // UDF_DBG
+#endif //UDF_DBG
 
 /*************************************************************************
- *
- * Function: UDFMapUserBuffer()
- *
- * Description:
- *   Obtain a pointer to the caller's buffer.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFMapUserBuffer()
+*
+* Description:
+*   Obtain a pointer to the caller's buffer.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 PVOID
 UDFMapUserBuffer(PIRP Irp)
 {
@@ -789,19 +790,19 @@ UDFMapUserBuffer(PIRP Irp)
 } // end UDFMapUserBuffer()
 
 /*************************************************************************
- *
- * Function: UDFLockUserBuffer()
- *
- * Description:
- *   Obtain a MDL that describes the buffer. Lock pages for I/O
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFLockUserBuffer()
+*
+* Description:
+*   Obtain a MDL that describes the buffer. Lock pages for I/O
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 UDFLockUserBuffer(PIRP_CONTEXT IrpContext, ULONG BufferLength, LOCK_OPERATION LockOperation)
 {
@@ -857,19 +858,19 @@ UDFLockUserBuffer(PIRP_CONTEXT IrpContext, ULONG BufferLength, LOCK_OPERATION Lo
 } // end UDFLockUserBuffer()
 
 /*************************************************************************
- *
- * Function: UDFUnlockCallersBuffer()
- *
- * Description:
- *   Obtain a MDL that describes the buffer. Lock pages for I/O
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: STATUS_SUCCESS/Error
- *
- *************************************************************************/
+*
+* Function: UDFUnlockCallersBuffer()
+*
+* Description:
+*   Obtain a MDL that describes the buffer. Lock pages for I/O
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: STATUS_SUCCESS/Error
+*
+*************************************************************************/
 NTSTATUS
 UDFUnlockCallersBuffer(PIRP_CONTEXT IrpContext, PIRP Irp, PVOID SystemBuffer)
 {
@@ -900,19 +901,19 @@ UDFUnlockCallersBuffer(PIRP_CONTEXT IrpContext, PIRP Irp, PVOID SystemBuffer)
 } // end UDFUnlockCallersBuffer()
 
 /*************************************************************************
- *
- * Function: UDFCompleteMdl()
- *
- * Description:
- *   Tell Cache Manager to release MDL (and possibly flush).
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None.
- *
- *************************************************************************/
+*
+* Function: UDFCompleteMdl()
+*
+* Description:
+*   Tell Cache Manager to release MDL (and possibly flush).
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None.
+*
+*************************************************************************/
 
 NTSTATUS
 UDFCompleteMdl(PIRP_CONTEXT IrpContext, PIRP Irp)

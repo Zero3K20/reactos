@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -29,29 +30,29 @@
 #define UDFFreeIoContext(IO) ExFreePoolWithTag((IO), 0)
 
 /*************************************************************************
- *
- * Function: UDFExceptionFilter()
- *
- * Description:
- *   This routines allows the driver to determine whether the exception
- *   is an "allowed" exception i.e. one we should not-so-quietly consume
- *   ourselves, or one which should be propagated onwards in which case
- *   we will most likely bring down the machine.
- *
- *   This routine employs the services of FsRtlIsNtstatusExpected(). This
- *   routine returns a BOOLEAN result. A RC of FALSE will cause us to return
- *   EXCEPTION_CONTINUE_SEARCH which will probably cause a panic.
- *   The FsRtl.. routine returns FALSE iff exception values are (currently) :
- *       STATUS_DATATYPE_MISALIGNMENT    ||  STATUS_ACCESS_VIOLATION ||
- *       STATUS_ILLEGAL_INSTRUCTION  ||  STATUS_INSTRUCTION_MISALIGNMENT
- *
- * Expected Interrupt Level (for execution) :
- *
- *  ?
- *
- * Return Value: EXCEPTION_EXECUTE_HANDLER/EXECEPTION_CONTINUE_SEARCH
- *
- *************************************************************************/
+*
+* Function: UDFExceptionFilter()
+*
+* Description:
+*   This routines allows the driver to determine whether the exception
+*   is an "allowed" exception i.e. one we should not-so-quietly consume
+*   ourselves, or one which should be propagated onwards in which case
+*   we will most likely bring down the machine.
+*
+*   This routine employs the services of FsRtlIsNtstatusExpected(). This
+*   routine returns a BOOLEAN result. A RC of FALSE will cause us to return
+*   EXCEPTION_CONTINUE_SEARCH which will probably cause a panic.
+*   The FsRtl.. routine returns FALSE iff exception values are (currently) :
+*       STATUS_DATATYPE_MISALIGNMENT    ||  STATUS_ACCESS_VIOLATION ||
+*       STATUS_ILLEGAL_INSTRUCTION  ||  STATUS_INSTRUCTION_MISALIGNMENT
+*
+* Expected Interrupt Level (for execution) :
+*
+*  ?
+*
+* Return Value: EXCEPTION_EXECUTE_HANDLER/EXECEPTION_CONTINUE_SEARCH
+*
+*************************************************************************/
 LONG
 UDFExceptionFilter(PIRP_CONTEXT IrpContext, PEXCEPTION_POINTERS ExceptionPointer)
 {
@@ -90,7 +91,7 @@ UDFExceptionFilter(PIRP_CONTEXT IrpContext, PEXCEPTION_POINTERS ExceptionPointer
         {
             // we are not ok, propagate this exception.
             //  NOTE: we will bring down the machine ...
-            // ReturnCode = EXCEPTION_CONTINUE_SEARCH;
+            //ReturnCode = EXCEPTION_CONTINUE_SEARCH;
             BrutePoint();
         }
     }
@@ -99,25 +100,25 @@ UDFExceptionFilter(PIRP_CONTEXT IrpContext, PEXCEPTION_POINTERS ExceptionPointer
 } // end UDFExceptionFilter()
 
 /*************************************************************************
- *
- * Function: UDFExceptionHandler()
- *
- * Description:
- *   One of the routines in the FSD or in the modules we invoked encountered
- *   an exception. We have decided that we will "handle" the exception.
- *   Therefore we will prevent the machine from a panic ...
- *   You can do pretty much anything you choose to in your commercial
- *   driver at this point to ensure a graceful exit. In the UDF
- *   driver, We shall simply free up the IrpContext (if any), set the
- *   error code in the IRP and complete the IRP at this time ...
- *
- * Expected Interrupt Level (for execution) :
- *
- *  ?
- *
- * Return Value: Error code
- *
- *************************************************************************/
+*
+* Function: UDFExceptionHandler()
+*
+* Description:
+*   One of the routines in the FSD or in the modules we invoked encountered
+*   an exception. We have decided that we will "handle" the exception.
+*   Therefore we will prevent the machine from a panic ...
+*   You can do pretty much anything you choose to in your commercial
+*   driver at this point to ensure a graceful exit. In the UDF
+*   driver, We shall simply free up the IrpContext (if any), set the
+*   error code in the IRP and complete the IRP at this time ...
+*
+* Expected Interrupt Level (for execution) :
+*
+*  ?
+*
+* Return Value: Error code
+*
+*************************************************************************/
 _Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFProcessException(
     _In_opt_ PIRP_CONTEXT IrpContext,
     _Inout_ PIRP Irp,
@@ -340,20 +341,20 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS UDFProcessException(
 } // end UDFExceptionHandler()
 
 /*************************************************************************
- *
- * Function: UDFAllocateObjectName()
- *
- * Description:
- *   Allocate a new ObjectName structure to represent an open on-disk object.
- *   Also initialize the ObjectName structure to NULL.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: A pointer to the ObjectName structure OR NULL.
- *
- *************************************************************************/
+*
+* Function: UDFAllocateObjectName()
+*
+* Description:
+*   Allocate a new ObjectName structure to represent an open on-disk object.
+*   Also initialize the ObjectName structure to NULL.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: A pointer to the ObjectName structure OR NULL.
+*
+*************************************************************************/
 PtrUDFObjectName
 UDFAllocateObjectName(VOID)
 {
@@ -378,19 +379,19 @@ UDFAllocateObjectName(VOID)
 } // end UDFAllocateObjectName()
 
 /*************************************************************************
- *
- * Function: UDFReleaseObjectName()
- *
- * Description:
- *   Deallocate a previously allocated structure.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFReleaseObjectName()
+*
+* Description:
+*   Deallocate a previously allocated structure.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 VOID
 UDFReleaseObjectName(PtrUDFObjectName ObjectName)
 {
@@ -402,20 +403,20 @@ UDFReleaseObjectName(PtrUDFObjectName ObjectName)
 } // end UDFReleaseObjectName()
 
 /*************************************************************************
- *
- * Function: UDFCreateCcb()
- *
- * Description:
- *   Allocate a new CCB structure to represent an open on-disk object.
- *   Also initialize the CCB structure to NULL.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: A pointer to the CCB structure OR NULL.
- *
- *************************************************************************/
+*
+* Function: UDFCreateCcb()
+*
+* Description:
+*   Allocate a new CCB structure to represent an open on-disk object.
+*   Also initialize the CCB structure to NULL.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: A pointer to the CCB structure OR NULL.
+*
+*************************************************************************/
 PCCB
 UDFCreateCcb()
 {
@@ -439,22 +440,22 @@ UDFCreateCcb()
 } // end UDFCreateCcb()
 
 /*************************************************************************
- *
- * Function: UDFCreateIrpContext()
- *
- * Description:
- *   The UDF FSD creates an IRP context for each request received. This
- *   routine simply allocates (and initializes to NULL) a UDFIrpContext
- *   structure.
- *   Most of the fields in the context structure are then initialized here.
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: A pointer to the IrpContext structure OR NULL.
- *
- *************************************************************************/
+*
+* Function: UDFCreateIrpContext()
+*
+* Description:
+*   The UDF FSD creates an IRP context for each request received. This
+*   routine simply allocates (and initializes to NULL) a UDFIrpContext
+*   structure.
+*   Most of the fields in the context structure are then initialized here.
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: A pointer to the IrpContext structure OR NULL.
+*
+*************************************************************************/
 _Ret_maybenull_ PIRP_CONTEXT
 UDFCreateIrpContext(_In_ PIRP Irp, _In_ BOOLEAN Wait)
 {
@@ -757,11 +758,11 @@ Return Value:
             if ((IrpContext->TeardownFcb != NULL) && *(IrpContext->TeardownFcb) != NULL)
             {
 
-                // TODO: Impl
+                //TODO: Impl
                 ASSERT(FALSE);
-                RemovedFcb = FALSE; // TODO: temp init
+                RemovedFcb = FALSE; //TODO: temp init
 
-                // UDFTeardownStructures( IrpContext, *(IrpContext->TeardownFcb), &RemovedFcb );
+                //UDFTeardownStructures( IrpContext, *(IrpContext->TeardownFcb), &RemovedFcb );
 
                 if (!RemovedFcb)
                 {
@@ -827,20 +828,20 @@ Return Value:
 }
 
 /*************************************************************************
- *
- * Function: UDFAddToWorkque()
- *
- * Description:
- *   Queue up a request for deferred processing (in the context of a system
- *   worker thread). The caller must have locked the user buffer (if required)
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFAddToWorkque()
+*
+* Description:
+*   Queue up a request for deferred processing (in the context of a system
+*   worker thread). The caller must have locked the user buffer (if required)
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 VOID
 UDFAddToWorkque(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
 {
@@ -943,22 +944,22 @@ Return Value:
 }
 
 /*************************************************************************
- *
- * Function: UDFFspDispatch()
- *
- * Description:
- *   The common dispatch routine invoked in the context of a system worker
- *   thread. All we do here is pretty much case off the major function
- *   code and invoke the appropriate FSD dispatch routine for further
- *   processing.
- *
- * Expected Interrupt Level (for execution) :
- *
- *   IRQL PASSIVE_LEVEL
- *
- * Return Value: None
- *
- *************************************************************************/
+*
+* Function: UDFFspDispatch()
+*
+* Description:
+*   The common dispatch routine invoked in the context of a system worker
+*   thread. All we do here is pretty much case off the major function
+*   code and invoke the appropriate FSD dispatch routine for further
+*   processing.
+*
+* Expected Interrupt Level (for execution) :
+*
+*   IRQL PASSIVE_LEVEL
+*
+* Return Value: None
+*
+*************************************************************************/
 VOID NTAPI
 UDFFspDispatch(IN PVOID Context // actually is a pointer to IRPContext structure
 )
@@ -1277,7 +1278,8 @@ UDFReadRegKeys(PVCB Vcb, BOOLEAN Update, BOOLEAN UseCfg)
     UDFUpdateCompatOption(
         Vcb, Update, UseCfg, UDF_ALLOW_UPDATE_TIMES_ACCS_UCHG_DIR,
         UDF_VCB_IC_UPDATE_UCHG_DIR_ACCESS_TIME, FALSE);
-    // Should we read LONG_ADs with invalid PartitionReferenceNumber (generated by Nero Instant Burner)
+    // Should we read LONG_ADs with invalid PartitionReferenceNumber
+    // (generated by Nero Instant Burner)?
     UDFUpdateCompatOption(
         Vcb, Update, UseCfg, UDF_INSTANT_COMPAT_ALLOC_DESCS, UDF_VCB_IC_INSTANT_COMPAT_ALLOC_DESCS,
         TRUE);
@@ -1476,7 +1478,7 @@ UDFAcquireResourceExclusiveWithCheck(IN PERESOURCE Resource)
     else if (ReAcqRes == 2)
     {
         UDFPrint(("UDFAcquireResourceExclusiveWithCheck: !!! Shared !!!\n"));
-        // BrutePoint();
+        //BrutePoint();
     }
     else
     {
@@ -1496,7 +1498,7 @@ UDFAcquireResourceSharedWithCheck(IN PERESOURCE Resource)
     {
         UDFPrint(("UDFAcquireResourceSharedWithCheck: ReAcqRes, %x\n", ReAcqRes));
         /*    } else {
-                BrutePoint();*/
+        BrutePoint();*/
     }
 
     if (ReAcqRes == 2)
@@ -1506,7 +1508,7 @@ UDFAcquireResourceSharedWithCheck(IN PERESOURCE Resource)
     else if (ReAcqRes == 1)
     {
         UDFPrint(("UDFAcquireResourceSharedWithCheck: Exclusive\n"));
-        // BrutePoint();
+        //BrutePoint();
     }
     else
     {

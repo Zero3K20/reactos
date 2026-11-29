@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -9,7 +10,7 @@
 //
 //--------------------------------------------------------------------------
 
-// #include "product.h"
+//#include "product.h"
 
 #define VER_STR_CHKUDF "0.2"
 #define VER_BIN_CHKUDF 0, 2, 0

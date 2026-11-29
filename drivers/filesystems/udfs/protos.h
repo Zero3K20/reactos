@@ -1,18 +1,19 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: protos.h
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Contains the prototypes for functions in UDF FSD.
- *
- *************************************************************************/
+*
+* File: protos.h
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Contains the prototypes for functions in UDF FSD.
+*
+*************************************************************************/
 
 #ifndef _UDF_PROTOS_H_
 #define _UDF_PROTOS_H_
@@ -57,8 +58,8 @@ TYPE_OF_OPEN
 UDFFastDecodeFileObject(_In_ PFILE_OBJECT FileObject, _Out_ PFCB *Fcb);
 
 /*************************************************************************
- * Prototypes for the file create.cpp
- *************************************************************************/
+* Prototypes for the file create.cpp
+*************************************************************************/
 extern NTSTATUS NTAPI
 UDFCreate(
     IN PDEVICE_OBJECT DeviceObject, // the logical volume device object
@@ -90,8 +91,8 @@ UDFInitializeFCB(
 );
 
 /*************************************************************************
- * Prototypes for the file cleanup.cpp
- *************************************************************************/
+* Prototypes for the file cleanup.cpp
+*************************************************************************/
 extern NTSTATUS NTAPI
 UDFCleanup(
     PDEVICE_OBJECT DeviceObject, // the logical volume device object
@@ -101,8 +102,8 @@ extern NTSTATUS
 UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp);
 
 /*************************************************************************
- * Prototypes for the file close.cpp
- *************************************************************************/
+* Prototypes for the file close.cpp
+*************************************************************************/
 extern NTSTATUS NTAPI
 UDFClose(
     PDEVICE_OBJECT DeviceObject, // the logical volume device object
@@ -128,15 +129,15 @@ UDFFspClose(_In_opt_ PVCB Vcb);
 NTSTATUS
 UDFFspCloseForFlush(_In_ PVCB Vcb);
 
-// extern VOID UDFRemoveFromDelayedQueue(PtrUDFFCB Fcb);
+//extern VOID UDFRemoveFromDelayedQueue(PtrUDFFCB Fcb);
 #define UDFRemoveFromDelayedQueue(Fcb) UDFCloseAllDelayedInDir((Fcb)->Vcb, (Fcb)->FileInfo)
 
 #define UDFRemoveFromSystemDelayedQueue(Fcb)                                                       \
     UDFCloseAllSystemDelayedInDir((Fcb)->Vcb, (Fcb)->FileInfo)
 
 /*************************************************************************
- * Prototypes for the file dircntrl.cpp
- *************************************************************************/
+* Prototypes for the file dircntrl.cpp
+*************************************************************************/
 extern NTSTATUS NTAPI
 UDFDirControl(
     PDEVICE_OBJECT DeviceObject, // the logical volume device object
@@ -146,8 +147,8 @@ extern NTSTATUS NTAPI
 UDFCommonDirControl(PIRP_CONTEXT IrpContext, PIRP Irp);
 
 /*************************************************************************
- * Prototypes for the file devcntrl.cpp
- *************************************************************************/
+* Prototypes for the file devcntrl.cpp
+*************************************************************************/
 extern NTSTATUS NTAPI
 UDFDeviceControl(
     PDEVICE_OBJECT DeviceObject, // the logical volume device object
@@ -163,8 +164,8 @@ extern NTSTATUS NTAPI
 UDFHandleQueryPath(PVOID BufferPointer);
 
 /*************************************************************************
- * Prototypes for the file fastio.cpp
- *************************************************************************/
+* Prototypes for the file fastio.cpp
+*************************************************************************/
 extern BOOLEAN NTAPI
 UDFFastIoCheckIfPossible(
     IN PFILE_OBJECT FileObject,
@@ -300,8 +301,8 @@ UDFFastIoCopyWrite(
     IN PDEVICE_OBJECT DeviceObject);
 
 /*************************************************************************
- * Prototypes for the file fileinfo.cpp
- *************************************************************************/
+* Prototypes for the file fileinfo.cpp
+*************************************************************************/
 
 extern NTSTATUS
 UDFCommonQueryInfo(PIRP_CONTEXT IrpContext, PIRP Irp);
@@ -446,8 +447,8 @@ UDFHardLink(
     IN PFILE_LINK_INFORMATION PtrBuffer);
 
 /*************************************************************************
- * Prototypes for the file flush.cpp
- *************************************************************************/
+* Prototypes for the file flush.cpp
+*************************************************************************/
 extern NTSTATUS NTAPI
 UDFFlushBuffers(
     PDEVICE_OBJECT DeviceObject, // the logical volume device object
@@ -485,8 +486,8 @@ extern VOID
 UDFFlushTryBreak(IN PVCB Vcb);
 
 /*************************************************************************
- * Prototypes for the file fscntrl.cpp
- *************************************************************************/
+* Prototypes for the file fscntrl.cpp
+*************************************************************************/
 
 extern NTSTATUS NTAPI
 UDFFSControl(PDEVICE_OBJECT DeviceObject, PIRP Irp);
@@ -552,8 +553,8 @@ NTSTATUS
 UDFCommonPnp(IN PIRP_CONTEXT IrpContext, IN PIRP Irp);
 
 /*************************************************************************
- * Prototypes for the file LockCtrl.cpp
- *************************************************************************/
+* Prototypes for the file LockCtrl.cpp
+*************************************************************************/
 
 extern NTSTATUS NTAPI
 UDFLockControl(
@@ -603,8 +604,8 @@ UDFFastUnlockAllByKey(
     _In_ PDEVICE_OBJECT DeviceObject);
 
 /*************************************************************************
- * Prototypes for the file misc.cpp
- *************************************************************************/
+* Prototypes for the file misc.cpp
+*************************************************************************/
 
 _IRQL_requires_max_(APC_LEVEL) __drv_dispatchType(DRIVER_DISPATCH) __drv_dispatchType(IRP_MJ_CREATE)
     __drv_dispatchType(IRP_MJ_CLOSE) __drv_dispatchType(IRP_MJ_READ)
@@ -816,21 +817,21 @@ _When_(RaiseOnError || return, _At_(Fcb->FileLock, _Post_notnull_))
         _In_ BOOLEAN RaiseOnError);
 
 /*************************************************************************
- * Prototypes for the file NameSup.cpp
- *************************************************************************/
+* Prototypes for the file NameSup.cpp
+*************************************************************************/
 
 #include "namesup.h"
 
 /*************************************************************************
- * Prototypes for the file Pnp.cpp
- *************************************************************************/
+* Prototypes for the file Pnp.cpp
+*************************************************************************/
 NTSTATUS
 NTAPI
 UDFPnp(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp);
 
 /*************************************************************************
- * Prototypes for the file read.cpp
- *************************************************************************/
+* Prototypes for the file read.cpp
+*************************************************************************/
 extern NTSTATUS NTAPI
 UDFRead(
     PDEVICE_OBJECT DeviceObject, // the logical volume device object
@@ -873,15 +874,15 @@ UDFSetAccessRights(
     USHORT ShareAccess);
 
 /*************************************************************************
- * Prototypes for the file Shutdown.cpp
- *************************************************************************/
+* Prototypes for the file Shutdown.cpp
+*************************************************************************/
 
 NTSTATUS
 UDFCommonShutdown(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp);
 
 /*************************************************************************
- * Prototypes for the file UDFinit.cpp
- *************************************************************************/
+* Prototypes for the file UDFinit.cpp
+*************************************************************************/
 NTSTATUS NTAPI
 DriverEntry(
     PDRIVER_OBJECT DriverObject,   // created by the I/O sub-system
@@ -891,8 +892,8 @@ extern VOID NTAPI
 UDFInitializeFunctionPointers(PDRIVER_OBJECT DriverObject); // created by the I/O sub-system
 
 /*************************************************************************
- * Prototypes for the file verify.cpp
- *************************************************************************/
+* Prototypes for the file verify.cpp
+*************************************************************************/
 
 VOID
 UDFVerifyVcb(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb);
@@ -916,8 +917,8 @@ NTSTATUS
 UDFCompareVcb(IN PIRP_CONTEXT IrpContext, IN PVCB OldVcb, IN PVCB NewVcb, IN BOOLEAN PhysicalOnly);
 
 /*************************************************************************
- * Prototypes for the file VolInfo.cpp
- *************************************************************************/
+* Prototypes for the file VolInfo.cpp
+*************************************************************************/
 extern NTSTATUS NTAPI
 UDFQueryVolInfo(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 
@@ -932,8 +933,8 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
     UDFCommonSetVolInfo(PIRP_CONTEXT IrpContext, PIRP Irp);
 
 /*************************************************************************
- * Prototypes for the file write.cpp
- *************************************************************************/
+* Prototypes for the file write.cpp
+*************************************************************************/
 extern NTSTATUS NTAPI
 UDFWrite(
     PDEVICE_OBJECT DeviceObject, // the logical volume device object
@@ -952,9 +953,9 @@ UDFPurgeCacheEx_(
     PFCB Fcb,
     LONGLONG Offset,
     LONGLONG Length,
-    // #ifndef ALLOW_SPARSE
+    //#ifndef ALLOW_SPARSE
     BOOLEAN CanWait,
-    // #endif ALLOW_SPARSE
+    //#endif ALLOW_SPARSE
     PVCB Vcb,
     PFILE_OBJECT FileObject);
 
@@ -977,7 +978,7 @@ UDFClrModified(IN PVCB Vcb);
     UDFPurgeCacheEx_(Fcb, Offset, Length, CanWait, Vcb, FileObject)
 #define UDFPurgeCacheEx(Fcb, Offset, Length, CanWait, Vcb, FileObject)                             \
     UDFPurgeCacheEx_(Fcb, Offset, Length, CanWait, Vcb, FileObject)
-// #endif //ALLOW_SPARSE
+//#endif //ALLOW_SPARSE
 
 BOOLEAN
 UDFZeroData(

@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -534,8 +535,8 @@ UDFPerformVerify(IN PIRP_CONTEXT IrpContext, IN PIRP Irp, IN PDEVICE_OBJECT Devi
 
             // Bug?
             /*            if (UDFIsRawDevice(RC)) {
-                            RC = STATUS_WRONG_VOLUME;
-                        }*/
+                RC = STATUS_WRONG_VOLUME;
+            }*/
 
             //  If the verify operation completed it will return
             //  either STATUS_SUCCESS or STATUS_WRONG_VOLUME, exactly.
@@ -760,8 +761,8 @@ UDFDismountVcb(PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN FlushBeforeDismo
     ASSERT_EXCLUSIVE_CDDATA;
     ASSERT_EXCLUSIVE_VCB(Vcb);
 
-    // TODO:
-    // UDFLockVcb(IrpContext, Vcb);
+    //TODO:
+    //UDFLockVcb(IrpContext, Vcb);
 
     //  We should only take this path once.
     ASSERT(Vcb->VcbCondition != VcbDismountInProgress);
@@ -897,7 +898,7 @@ UDFCompareVcb(IN PIRP_CONTEXT IrpContext, IN PVCB OldVcb, IN PVCB NewVcb, IN BOO
 NTSTATUS
 UDFVerifyFcbOperation(IN PIRP_CONTEXT IrpContext OPTIONAL, IN PFCB Fcb, IN PCCB Ccb)
 {
-    // TODO: impl
+    //TODO: impl
     return STATUS_SUCCESS;
 }
 

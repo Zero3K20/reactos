@@ -1,5 +1,6 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
@@ -69,22 +70,22 @@ UDFCanDeferNewFileDataCleanup(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO 
 }
 
 /*************************************************************************
- *
- * Function: UDFCommonCleanup()
- *
- * Description:
- *   The actual work is performed here. This routine may be invoked in one'
- *   of the two possible contexts:
- *   (a) in the context of a system worker thread
- *   (b) in the context of the original caller
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: Does not matter!
- *
- *************************************************************************/
+*
+* Function: UDFCommonCleanup()
+*
+* Description:
+*   The actual work is performed here. This routine may be invoked in one'
+*   of the two possible contexts:
+*   (a) in the context of a system worker thread
+*   (b) in the context of the original caller
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: Does not matter!
+*
+*************************************************************************/
 NTSTATUS
 UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp)
 {
@@ -555,7 +556,7 @@ UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp)
                     CcPurgeCacheSection(&Fcb->FcbNonpaged->SegmentObject, NULL, 0, FALSE);
                 }
                 /*                MmPrint(("    CcPurgeCacheSection()\n"));
-                                CcPurgeCacheSection(&Fcb->SectionObject, NULL, 0, FALSE);*/
+                CcPurgeCacheSection(&Fcb->SectionObject, NULL, 0, FALSE);*/
             }
             // we needn't Flush here. It will be done in UDFCloseFile__
         }
@@ -608,7 +609,7 @@ UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp)
                 else if (FileObject->Flags & FO_FILE_SIZE_CHANGED)
                 {
 
-                    ASize = // UDFGetFileAllocationSize(Vcb, NextFileInfo);
+                    ASize = //UDFGetFileAllocationSize(Vcb, NextFileInfo);
                         Fcb->Header.AllocationSize.QuadPart;
                     UDFSetFileSizeInDirNdx(Vcb, NextFileInfo, &ASize);
 

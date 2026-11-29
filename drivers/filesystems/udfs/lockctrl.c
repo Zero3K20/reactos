@@ -1,18 +1,19 @@
 ////////////////////////////////////////////////////////////////////
-// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software, 1999-2013. Kiev, Ukraine
+// Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
+// (1999-2013), Kiev, Ukraine
 // All rights reserved
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
- *
- * File: LockCtrl.cpp.cpp
- *
- * Module: UDF File System Driver (Kernel mode execution only)
- *
- * Description:
- *   Contains code to handle the "byte-range locking" dispatch entry point.
- *
- *************************************************************************/
+*
+* File: LockCtrl.cpp.cpp
+*
+* Module: UDF File System Driver (Kernel mode execution only)
+*
+* Description:
+*   Contains code to handle the "byte-range locking" dispatch entry point.
+*
+*************************************************************************/
 
 #include "udffs.h"
 
@@ -20,20 +21,20 @@
 #define UDF_BUG_CHECK_ID UDF_FILE_SHUTDOWN
 
 /*************************************************************************
- *
- * Function: UDFCommonLockControl()
- *
- * Description:
- *  This is the common routine for doing Lock control operations called
- *  by both the fsd and fsp threads
- *
- * Expected Interrupt Level (for execution) :
- *
- *  IRQL_PASSIVE_LEVEL
- *
- * Return Value: Irrelevant
- *
- *************************************************************************/
+*
+* Function: UDFCommonLockControl()
+*
+* Description:
+*  This is the common routine for doing Lock control operations called
+*  by both the fsd and fsp threads
+*
+* Expected Interrupt Level (for execution) :
+*
+*  IRQL_PASSIVE_LEVEL
+*
+* Return Value: Irrelevant
+*
+*************************************************************************/
 NTSTATUS
 NTAPI
 UDFCommonLockControl(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
@@ -88,10 +89,10 @@ UDFCommonLockControl(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
 
         // Set the flag indicating if Fast I/O is possible
 
-        // TODO: impl
-        // UDFLockFcb(IrpContext, Fcb);
+        //TODO: impl
+        //UDFLockFcb(IrpContext, Fcb);
         Fcb->Header.IsFastIoPossible = UDFIsFastIoPossible(Fcb);
-        // UDFUnlockFcb(IrpContext, Fcb);
+        //UDFUnlockFcb(IrpContext, Fcb);
 
     try_exit:
         NOTHING;
@@ -304,7 +305,7 @@ UDFFastUnlockSingle(
         //  Set the flag indicating if Fast I/O is possible
         Fcb->Header.IsFastIoPossible = UDFIsFastIoPossible(Fcb);
 
-        // try_exit:  NOTHING;
+        //try_exit:  NOTHING;
     }
     _SEH2_FINALLY
     {
@@ -399,7 +400,7 @@ UDFFastUnlockAll(
 
         Fcb->Header.IsFastIoPossible = UDFIsFastIoPossible(Fcb);
 
-        // try_exit:  NOTHING;
+        //try_exit:  NOTHING;
     }
     _SEH2_FINALLY
     {
@@ -495,7 +496,7 @@ UDFFastUnlockAllByKey(
 
         Fcb->Header.IsFastIoPossible = UDFIsFastIoPossible(Fcb);
 
-        // try_exit:  NOTHING;
+        //try_exit:  NOTHING;
     }
     _SEH2_FINALLY
     {

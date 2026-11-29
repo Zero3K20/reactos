@@ -1,5 +1,5 @@
-#include "udf_info/recovery_core.h"
 #include "udffs.h"
+#include "udf_info/recovery_core.h"
 #include <ntstrsafe.h>
 
 NTKERNELAPI BOOLEAN NTAPI InbvCheckDisplayOwnership(VOID);
@@ -433,15 +433,13 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
     }
     UDFPrint(
         ("UDFS recovery: %lu referenced-free physical, %lu referenced-free metadata, %lu unowned "
-         "physical blocks; %lu "
-         "bitmap sectors\n",
+         "physical blocks; %lu bitmap sectors\n",
          (ULONG)before.ReferencedFreePhysicalBlocks, (ULONG)before.ReferencedFreeMetadataBlocks,
          (ULONG)before.UnownedPhysicalBlocks, (ULONG)plan->BitmapEditCount));
     if (before.UnownedPhysicalBlocks)
     {
         UDFPrint(("UDFS recovery: rolling back unlinked allocations after full FE/namespace check; "
-                  "incomplete new file "
-                  "is not recovered\n"));
+                  "incomplete new file is not recovered\n"));
     }
     else
     {
