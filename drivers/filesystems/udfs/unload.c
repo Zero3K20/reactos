@@ -5,13 +5,10 @@
 ////////////////////////////////////////////////////////////////////
 #include "udffs.h"
 
-VOID
-NTAPI
-UDFDriverUnload(
-    IN PDRIVER_OBJECT DriverObject
-    )
+VOID NTAPI
+UDFDriverUnload(IN PDRIVER_OBJECT DriverObject)
 {
-//    UNICODE_STRING uniWin32NameString;
+    //    UNICODE_STRING uniWin32NameString;
     LARGE_INTEGER delay;
 
     //
@@ -22,32 +19,28 @@ UDFDriverUnload(
     // significant amount of work here deallocating stuff.
     //
 
-    UDFPrint( ("UDF: Unloading!!\n") );
+    UDFPrint(("UDF: Unloading!!\n"));
 
     // prevent mount oparations
     UdfData.Flags |= UDF_DATA_FLAGS_SHUTDOWN;
 
     // wait for all volumes to be dismounted
-    delay.QuadPart = 10*1000*1000*10;
-    while(TRUE) {
+    delay.QuadPart = 10 * 1000 * 1000 * 10;
+    while (TRUE)
+    {
         UDFPrint(("Poll...\n"));
         KeDelayExecutionThread(KernelMode, FALSE, &delay);
     }
 
     // Create counted string version of our Win32 device name.
 
-
-//    RtlInitUnicodeString( &uniWin32NameString, DOS_DEVICE_NAME );
-
+    //    RtlInitUnicodeString( &uniWin32NameString, DOS_DEVICE_NAME );
 
     // Delete the link from our device name to a name in the Win32 namespace.
 
-
-//    IoDeleteSymbolicLink( &uniWin32NameString );
-
+    //    IoDeleteSymbolicLink( &uniWin32NameString );
 
     // Finally delete our device object
 
-
-//    IoDeleteDevice( DriverObject->DeviceObject );
+    //    IoDeleteDevice( DriverObject->DeviceObject );
 }

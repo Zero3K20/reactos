@@ -7,16 +7,16 @@
 #ifndef _PLATFORM_SPECIFIC_H_
 #define _PLATFORM_SPECIFIC_H_
 
-typedef char                int8;
-typedef short               int16;
-typedef long                int32;
-typedef long long           int64;
+typedef char int8;
+typedef short int16;
+typedef long int32;
+typedef long long int64;
 
-typedef unsigned char       uint8;
-typedef unsigned short      uint16;
-typedef unsigned long       uint32;
-typedef unsigned long long  uint64;
+typedef unsigned char uint8;
+typedef unsigned short uint16;
+typedef unsigned long uint32;
+typedef unsigned long long uint64;
 
-typedef uint32              lba_t;
+typedef uint32 lba_t;
 
-#endif  // _PLATFORM_SPECIFIC_H_
+#endif // _PLATFORM_SPECIFIC_H_

@@ -17,15 +17,13 @@
 
 */
 
-#include            "udffs.h"
+#include "udffs.h"
 
 // define the file specific bug-check id
-#define         UDF_BUG_CHECK_ID    UDF_FILE_VERIFY_FS_CONTROL
+#define UDF_BUG_CHECK_ID UDF_FILE_VERIFY_FS_CONTROL
 
 BOOLEAN
-UDFMarkDevForVerifyIfVcbMounted(
-    IN PVCB Vcb
-    )
+UDFMarkDevForVerifyIfVcbMounted(IN PVCB Vcb)
 
 /*++
 
@@ -50,20 +48,23 @@ Return Value:
 
     IoAcquireVpbSpinLock(&SavedIrql);
 
-#pragma prefast(suppress: 28175, "this is a filesystem driver, touching the size member is allowed")
-    if (Vcb->Vpb == Vcb->Vpb->RealDevice->Vpb) {
+#pragma prefast(                                                                                   \
+    suppress : 28175, "this is a filesystem driver, touching the size member is allowed")
+    if (Vcb->Vpb == Vcb->Vpb->RealDevice->Vpb)
+    {
 
         SetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
         Marked = TRUE;
     }
-    else {
+    else
+    {
 
         //  Flag this to avoid the VPB spinlock in future passes.
 
         SetFlag(Vcb->VcbState, VCB_STATE_VPB_NOT_ON_DEVICE);
     }
 
-    IoReleaseVpbSpinLock( SavedIrql );
+    IoReleaseVpbSpinLock(SavedIrql);
 
     return Marked;
 }
@@ -80,10 +81,7 @@ Arguments:
 */
 
 VOID
-UDFVerifyVcb(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb
-    )
+UDFVerifyVcb(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
 {
     NTSTATUS Status = STATUS_SUCCESS;
     IO_STATUS_BLOCK Iosb;
@@ -91,17 +89,19 @@ UDFVerifyVcb(
     BOOLEAN ForceVerify = FALSE;
     BOOLEAN DevMarkedForVerify;
 
-    ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->VcbResource) ||
-           ExIsResourceAcquiredSharedLite(&Vcb->VcbResource));
+    ASSERT(
+        ExIsResourceAcquiredExclusiveLite(&Vcb->VcbResource) ||
+        ExIsResourceAcquiredSharedLite(&Vcb->VcbResource));
 
     // Fail immediately if the volume is in the progress of being dismounted
     // or has been marked invalid.
 
-    if ((Vcb->VcbCondition == VcbInvalid) ||
-       ((Vcb->VcbCondition == VcbDismountInProgress) && 
-       (IrpContext->MajorFunction != IRP_MJ_CREATE))) {
+    if ((Vcb->VcbCondition == VcbInvalid) || ((Vcb->VcbCondition == VcbDismountInProgress) &&
+                                              (IrpContext->MajorFunction != IRP_MJ_CREATE)))
+    {
 
-        if (FlagOn(Vcb->VcbState, VCB_STATE_DISMOUNT_IN_PROGRESS)) {
+        if (FlagOn(Vcb->VcbState, VCB_STATE_DISMOUNT_IN_PROGRESS))
+        {
 
             UDFRaiseStatus(IrpContext, STATUS_VOLUME_DISMOUNTED);
         }
@@ -110,27 +110,27 @@ UDFVerifyVcb(
     }
 
     //  Capture the real device verify state.
-    
+
     DevMarkedForVerify = UDFRealDevNeedsVerify(Vcb->Vpb->RealDevice);
 
-    if (FlagOn(Vcb->VcbState, VCB_STATE_REMOVABLE_MEDIA) && !DevMarkedForVerify) {
+    if (FlagOn(Vcb->VcbState, VCB_STATE_REMOVABLE_MEDIA) && !DevMarkedForVerify)
+    {
 
         //  If the media is removable and the verify volume flag in the
         //  device object is not set then we want to ping the device
         //  to see if it needs to be verified.
 
-        if (Vcb->VcbCondition != VcbMountInProgress) {
+        if (Vcb->VcbCondition != VcbMountInProgress)
+        {
 
             Status = UDFPerformDevIoCtrl(
-                                (Vcb->Vpb->RealDevice->DeviceType == FILE_DEVICE_CD_ROM ?
-                                IOCTL_CDROM_CHECK_VERIFY : IOCTL_DISK_CHECK_VERIFY),
-                                Vcb->TargetDeviceObject,
-                                NULL, 0,
-                                &MediaChangeCount, sizeof(ULONG),
-                                FALSE, &Iosb);
+                (Vcb->Vpb->RealDevice->DeviceType == FILE_DEVICE_CD_ROM ? IOCTL_CDROM_CHECK_VERIFY
+                                                                        : IOCTL_DISK_CHECK_VERIFY),
+                Vcb->TargetDeviceObject, NULL, 0, &MediaChangeCount, sizeof(ULONG), FALSE, &Iosb);
 
-            if (Iosb.Information != sizeof(ULONG)) {
-        
+            if (Iosb.Information != sizeof(ULONG))
+            {
+
                 //  Be safe about the count in case the driver didn't fill it in
 
                 MediaChangeCount = 0;
@@ -143,22 +143,20 @@ UDFVerifyVcb(
             // 2. The device has returned verify required (=> DO_VERIFY_VOL flag is
             //    set, but could be due to hardware condition)
             // 3. Media change count doesn't match the one in the Vcb
-            
-            if (((Vcb->VcbCondition == VcbMounted) &&
-                 UDFIsRawDevice(Status)) 
-                ||
-                (Status == STATUS_VERIFY_REQUIRED)
-                ||
-                (NT_SUCCESS(Status) &&
-                 (Vcb->MediaChangeCount != MediaChangeCount))) {
+
+            if (((Vcb->VcbCondition == VcbMounted) && UDFIsRawDevice(Status)) ||
+                (Status == STATUS_VERIFY_REQUIRED) ||
+                (NT_SUCCESS(Status) && (Vcb->MediaChangeCount != MediaChangeCount)))
+            {
 
                 //  If we are currently the volume on the device then it is our
                 //  responsibility to set the verify flag.  If we're not on the device,
                 //  then we shouldn't touch the flag.
 
-                if (!FlagOn(Vcb->VcbState, VCB_STATE_VPB_NOT_ON_DEVICE)) {
+                if (!FlagOn(Vcb->VcbState, VCB_STATE_VPB_NOT_ON_DEVICE))
+                {
 
-                     DevMarkedForVerify = UDFMarkDevForVerifyIfVcbMounted(Vcb);
+                    DevMarkedForVerify = UDFMarkDevForVerifyIfVcbMounted(Vcb);
                 }
 
                 ForceVerify = TRUE;
@@ -171,7 +169,7 @@ UDFVerifyVcb(
 
         // This is the 4th verify case.
 
-        // We ALWAYS force CREATE requests on unmounted volumes through the 
+        // We ALWAYS force CREATE requests on unmounted volumes through the
         // verify path.  These requests could have been in limbo between
         // IoCheckMountedVpb and us when a verify/mount took place and caused
         // a completely different fs/volume to be mounted.  In this case the
@@ -181,9 +179,10 @@ UDFVerifyVcb(
         // since they were directed at the 'drive',  not our volume.
 
         if (NT_SUCCESS(Status) && !ForceVerify && !DevMarkedForVerify &&
-            (IrpContext->MajorFunction == IRP_MJ_CREATE))  {
+            (IrpContext->MajorFunction == IRP_MJ_CREATE))
+        {
 
-            PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation( IrpContext->Irp);
+            PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(IrpContext->Irp);
 
             ForceVerify = (IrpSp->FileObject->RelatedFileObject == NULL) &&
                           ((Vcb->VcbCondition == VcbDismountInProgress) ||
@@ -198,12 +197,13 @@ UDFVerifyVcb(
 
     // Raise the verify / error if neccessary.
 
-    if (ForceVerify || DevMarkedForVerify || !NT_SUCCESS( Status)) {
+    if (ForceVerify || DevMarkedForVerify || !NT_SUCCESS(Status))
+    {
 
-        IoSetHardErrorOrVerifyDevice( IrpContext->Irp,
-                                      Vcb->Vpb->RealDevice );
+        IoSetHardErrorOrVerifyDevice(IrpContext->Irp, Vcb->Vpb->RealDevice);
 
-        if (ForceVerify || DevMarkedForVerify) {
+        if (ForceVerify || DevMarkedForVerify)
+        {
             Status = STATUS_VERIFY_REQUIRED;
         }
 
@@ -213,31 +213,34 @@ UDFVerifyVcb(
     // Based on the condition of the Vcb we'll either return to our
     // caller or raise an error condition
 
-    switch (Vcb->VcbCondition) {
+    switch (Vcb->VcbCondition)
+    {
 
-    case VcbNotMounted:
+        case VcbNotMounted:
 
-        IoSetHardErrorOrVerifyDevice(IrpContext->Irp, Vcb->Vpb->RealDevice);
+            IoSetHardErrorOrVerifyDevice(IrpContext->Irp, Vcb->Vpb->RealDevice);
 
-        UDFRaiseStatus(IrpContext, STATUS_WRONG_VOLUME);
-        break;
+            UDFRaiseStatus(IrpContext, STATUS_WRONG_VOLUME);
+            break;
 
-    case VcbInvalid:
-    case VcbDismountInProgress:
+        case VcbInvalid:
+        case VcbDismountInProgress:
 
-        if (FlagOn(Vcb->VcbState, VCB_STATE_DISMOUNT_IN_PROGRESS)) {
+            if (FlagOn(Vcb->VcbState, VCB_STATE_DISMOUNT_IN_PROGRESS))
+            {
 
-            UDFRaiseStatus(IrpContext, STATUS_VOLUME_DISMOUNTED);
+                UDFRaiseStatus(IrpContext, STATUS_VOLUME_DISMOUNTED);
+            }
+            else
+            {
 
-        } else {
+                UDFRaiseStatus(IrpContext, STATUS_FILE_INVALID);
+            }
+            break;
 
-            UDFRaiseStatus(IrpContext, STATUS_FILE_INVALID);
-        }
-        break;
-
-    case VcbMounted:
-    case VcbMountInProgress:
-        break;
+        case VcbMounted:
+        case VcbMountInProgress:
+            break;
     }
 } // end UDFVerifyVcb()
 
@@ -256,12 +259,9 @@ Return Value:
 
 --*/
 NTSTATUS
-UDFVerifyVolume(
-    IN PIRP_CONTEXT IrpContext,
-    IN PIRP Irp
-    )
+UDFVerifyVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
 {
-    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation( Irp );
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
     PVPB Vpb = IrpSp->Parameters.VerifyVolume.Vpb;
     PVCB Vcb = &((PVOLUME_DEVICE_OBJECT)IrpSp->Parameters.VerifyVolume.DeviceObject)->Vcb;
     PVCB NewVcb = NULL;
@@ -274,10 +274,11 @@ UDFVerifyVolume(
 
     // We check that we are talking to a Cdrom or HDD device.
 
-    ASSERT(Vpb->RealDevice->DeviceType == FILE_DEVICE_CD_ROM ||
-           Vpb->RealDevice->DeviceType == FILE_DEVICE_DISK);
+    ASSERT(
+        Vpb->RealDevice->DeviceType == FILE_DEVICE_CD_ROM ||
+        Vpb->RealDevice->DeviceType == FILE_DEVICE_DISK);
 
-    ASSERT(FlagOn( IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT));
+    ASSERT(FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT));
 
     // Update the real device in the IrpContext from the Vpb.  There was no available
     // file object when the IrpContext was created.
@@ -289,13 +290,14 @@ UDFVerifyVolume(
 
     UDFAcquireUdfData(IrpContext);
 
-    _SEH2_TRY {
+    _SEH2_TRY
+    {
 
         UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
         ReleaseVcb = TRUE;
 
-        if (Vcb->VcbCondition == VcbDismountInProgress ||
-            Vcb->VcbCondition == VcbInvalid) {
+        if (Vcb->VcbCondition == VcbDismountInProgress || Vcb->VcbCondition == VcbInvalid)
+        {
 
             try_return(Status = STATUS_WRONG_VOLUME);
         }
@@ -305,31 +307,28 @@ UDFVerifyVolume(
         // so complete the verify irp with success.  Otherwise reenable
         // the real device and get to work.
 
-        if (!FlagOn(Vpb->RealDevice->Flags, DO_VERIFY_VOLUME)) {
+        if (!FlagOn(Vpb->RealDevice->Flags, DO_VERIFY_VOLUME))
+        {
 
             UDFPrint(("UDFVerifyVolume: RealDevice has already been verified\n"));
             try_return(Status = STATUS_SUCCESS);
         }
- 
+
         // Verify that there is a disk here.
 
-        Status = UDFPerformDevIoCtrl((Vpb->RealDevice->DeviceType == FILE_DEVICE_CD_ROM ?
-                            IOCTL_CDROM_CHECK_VERIFY :
-                            IOCTL_DISK_CHECK_VERIFY),
-                            Vcb->TargetDeviceObject,
-                            NULL,
-                            0,
-                            &MediaChangeCount,
-                            sizeof(ULONG),
-                            TRUE,
-                            &Iosb);
+        Status = UDFPerformDevIoCtrl(
+            (Vpb->RealDevice->DeviceType == FILE_DEVICE_CD_ROM ? IOCTL_CDROM_CHECK_VERIFY
+                                                               : IOCTL_DISK_CHECK_VERIFY),
+            Vcb->TargetDeviceObject, NULL, 0, &MediaChangeCount, sizeof(ULONG), TRUE, &Iosb);
 
-        if (!NT_SUCCESS(Status)) {
+        if (!NT_SUCCESS(Status))
+        {
 
             // If we will allow a raw mount then return WRONG_VOLUME to
             // allow the volume to be mounted by raw.
 
-            if (FlagOn(IrpSp->Flags, SL_ALLOW_RAW_MOUNT)) {
+            if (FlagOn(IrpSp->Flags, SL_ALLOW_RAW_MOUNT))
+            {
 
                 UDFPrint(("UDFVerifyVolume: STATUS_WRONG_VOLUME (1)\n"));
                 Status = STATUS_WRONG_VOLUME;
@@ -338,7 +337,8 @@ UDFVerifyVolume(
             try_return(Status);
         }
 
-        if (Iosb.Information != sizeof(ULONG)) {
+        if (Iosb.Information != sizeof(ULONG))
+        {
 
             // Be safe about the count in case the driver didn't fill it in
             MediaChangeCount = 0;
@@ -346,12 +346,12 @@ UDFVerifyVolume(
 
         // Verify that the device actually saw a change. If the driver does not
         // support the MCC, then we must verify the volume in any case.
-        if (MediaChangeCount == 0 ||
-            (Vcb->MediaChangeCount != MediaChangeCount)) {
+        if (MediaChangeCount == 0 || (Vcb->MediaChangeCount != MediaChangeCount))
+        {
 
             UDFPrint(("UDFVerifyVolume: compare\n"));
 
-            NewVcb = (PVCB)MyAllocatePool__(NonPagedPool,sizeof(struct VCB));
+            NewVcb = (PVCB)MyAllocatePool__(NonPagedPool, sizeof(struct VCB));
             if (!NewVcb)
                 try_return(Status = STATUS_INSUFFICIENT_RESOURCES);
             RtlZeroMemory(NewVcb, sizeof(struct VCB));
@@ -361,32 +361,37 @@ UDFVerifyVolume(
 
             // Set the removable media flag based on the real device's
             // characteristics
-            if (Vpb->RealDevice->Characteristics & FILE_REMOVABLE_MEDIA) {
+            if (Vpb->RealDevice->Characteristics & FILE_REMOVABLE_MEDIA)
+            {
 
                 SetFlag(NewVcb->VcbState, VCB_STATE_REMOVABLE_MEDIA);
             }
 
-            Status = UDFGetDiskInfo(IrpContext, NewVcb->TargetDeviceObject,NewVcb);
-            if (!NT_SUCCESS(Status)) try_return(Status);
+            Status = UDFGetDiskInfo(IrpContext, NewVcb->TargetDeviceObject, NewVcb);
+            if (!NT_SUCCESS(Status))
+                try_return(Status);
             // Prevent modification attempts durring Verify
-            NewVcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY |
-                                VCB_STATE_MEDIA_WRITE_PROTECT;
+            NewVcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY | VCB_STATE_MEDIA_WRITE_PROTECT;
             // Compare physical parameters (phase 1)
             UDFPrint(("UDFVerifyVolume: Modified=%d\n", Vcb->Modified));
             Status = UDFCompareVcb(IrpContext, Vcb, NewVcb, TRUE);
-            if (!NT_SUCCESS(Status)) try_return(Status);
+            if (!NT_SUCCESS(Status))
+                try_return(Status);
 
-            Status = UDFGetDiskInfoAndVerify(IrpContext, NewVcb->TargetDeviceObject,NewVcb);
+            Status = UDFGetDiskInfoAndVerify(IrpContext, NewVcb->TargetDeviceObject, NewVcb);
             UDFPrint(("  NewVcb->NSRDesc=%x\n", NewVcb->NSRDesc));
-            if (!NT_SUCCESS(Status)) {
+            if (!NT_SUCCESS(Status))
+            {
                 if ((Vcb->VcbState & UDF_VCB_FLAGS_RAW_DISK) &&
-                   (NewVcb->VcbState & UDF_VCB_FLAGS_RAW_DISK) &&
-                   !(NewVcb->NSRDesc & VRS_ISO9660_FOUND)) {
+                    (NewVcb->VcbState & UDF_VCB_FLAGS_RAW_DISK) &&
+                    !(NewVcb->NSRDesc & VRS_ISO9660_FOUND))
+                {
                     UDFPrint(("UDFVerifyVolume: both are RAW -> remount\n", Vcb->Modified));
                     Status = STATUS_SUCCESS;
                     goto skip_logical_check;
                 }
-                if (Status == STATUS_UNRECOGNIZED_VOLUME) {
+                if (Status == STATUS_UNRECOGNIZED_VOLUME)
+                {
                     try_return(Status = STATUS_WRONG_VOLUME);
                 }
                 try_return(Status);
@@ -396,56 +401,62 @@ UDFVerifyVolume(
             // Compare logical parameters (phase 2)
             UDFPrint(("UDFVerifyVolume: Modified=%d\n", Vcb->Modified));
             Status = UDFCompareVcb(IrpContext, Vcb, NewVcb, FALSE);
-            if (!NT_SUCCESS(Status)) try_return(Status);
+            if (!NT_SUCCESS(Status))
+                try_return(Status);
 
-skip_logical_check:;
-
+        skip_logical_check:;
         }
 
         UDFPrint(("UDFVerifyVolume: compared\n"));
         UDFPrint(("UDFVerifyVolume: Modified=%d\n", Vcb->Modified));
-        if (!(Vcb->VcbState & VCB_STATE_LOCKED)) {
+        if (!(Vcb->VcbState & VCB_STATE_LOCKED))
+        {
             UDFPrint(("UDFVerifyVolume: set UDF_VCB_FLAGS_VOLUME_MOUNTED\n"));
             Vcb->VcbCondition = VcbMounted;
         }
-        ClearFlag( Vpb->RealDevice->Flags, DO_VERIFY_VOLUME );
+        ClearFlag(Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
 
-try_exit: NOTHING;
-
-    } _SEH2_FINALLY {
+    try_exit:
+        NOTHING;
+    }
+    _SEH2_FINALLY
+    {
 
         // Update the media change count to note that we have verified the volume
         // at this value
         Vcb->MediaChangeCount = MediaChangeCount;
 
         // If we got the wrong volume, mark the Vcb as not mounted.
-        if (Status == STATUS_WRONG_VOLUME) {
+        if (Status == STATUS_WRONG_VOLUME)
+        {
             UDFPrint(("UDFVerifyVolume: clear UDF_VCB_FLAGS_VOLUME_MOUNTED\n"));
             Vcb->VcbCondition = VcbNotMounted;
-        } else
-        if (NT_SUCCESS(Status) &&
-            Vcb->VcbCondition == VcbMounted) {
-
-
+        }
+        else if (NT_SUCCESS(Status) && Vcb->VcbCondition == VcbMounted)
+        {
         }
 
-        if (NewVcb) {
+        if (NewVcb)
+        {
             // Release internal cache
             UDFPrint(("UDFVerifyVolume: delete NewVcb\n"));
             UDFCleanupVCB(NewVcb);
             MyFreePool__(NewVcb);
         }
 
-        if (ReleaseVcb) {
+        if (ReleaseVcb)
+        {
 
             UDFReleaseVcb(IrpContext, Vcb);
         }
-        else {
+        else
+        {
             _Analysis_assume_lock_not_held_(Vcb->VcbResource);
         }
 
         UDFReleaseUdfData(IrpContext);
-    } _SEH2_END;
+    }
+    _SEH2_END;
 
     // Complete the request if no exception.
 
@@ -469,11 +480,7 @@ Arguments:
 
 */
 NTSTATUS
-UDFPerformVerify(
-    IN PIRP_CONTEXT IrpContext,
-    IN PIRP Irp,
-    IN PDEVICE_OBJECT DeviceToVerify
-    )
+UDFPerformVerify(IN PIRP_CONTEXT IrpContext, IN PIRP Irp, IN PDEVICE_OBJECT DeviceToVerify)
 {
 
     PVCB Vcb;
@@ -481,8 +488,10 @@ UDFPerformVerify(
     PIO_STACK_LOCATION IrpSp;
 
     UDFPrint(("UDFPerformVerify:\n"));
-    if (!IrpContext) return STATUS_INVALID_PARAMETER;
-    if (!Irp) return STATUS_INVALID_PARAMETER;
+    if (!IrpContext)
+        return STATUS_INVALID_PARAMETER;
+    if (!Irp)
+        return STATUS_INVALID_PARAMETER;
 
     //  Check if this Irp has a status of Verify required and if it does
     //  then call the I/O system to do a verify.
@@ -491,8 +500,9 @@ UDFPerformVerify(
     //  itself.  Trying a recursive mount will cause a deadlock with
     //  the DeviceObject->DeviceLock.
     if ((IrpContext->MajorFunction == IRP_MJ_FILE_SYSTEM_CONTROL) &&
-       ((IrpContext->MinorFunction == IRP_MN_MOUNT_VOLUME) ||
-        (IrpContext->MinorFunction == IRP_MN_VERIFY_VOLUME))) {
+        ((IrpContext->MinorFunction == IRP_MN_MOUNT_VOLUME) ||
+         (IrpContext->MinorFunction == IRP_MN_VERIFY_VOLUME)))
+    {
 
         return UDFFsdPostRequest(IrpContext, Irp);
     }
@@ -504,9 +514,7 @@ UDFPerformVerify(
 
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
-    Vcb = &CONTAINING_RECORD(IrpSp->DeviceObject,
-                             struct VOLUME_DEVICE_OBJECT,
-                             DeviceObject)->Vcb;
+    Vcb = &CONTAINING_RECORD(IrpSp->DeviceObject, struct VOLUME_DEVICE_OBJECT, DeviceObject)->Vcb;
 
     ASSERT_VCB(Vcb);
 
@@ -514,18 +522,20 @@ UDFPerformVerify(
     //  Check if the volume still thinks it needs to be verified,
     //  if it doesn't then we can skip doing a verify because someone
     //  else beat us to it.
-    _SEH2_TRY {
+    _SEH2_TRY
+    {
 
-        if (DeviceToVerify->Flags & DO_VERIFY_VOLUME) {
+        if (DeviceToVerify->Flags & DO_VERIFY_VOLUME)
+        {
 
             //  If the IopMount in IoVerifyVolume did something, and
             //  this is an absolute open, force a reparse.
-            RC = IoVerifyVolume( DeviceToVerify, FALSE );
+            RC = IoVerifyVolume(DeviceToVerify, FALSE);
 
             // Bug?
-/*            if (UDFIsRawDevice(RC)) {
-                RC = STATUS_WRONG_VOLUME;
-            }*/
+            /*            if (UDFIsRawDevice(RC)) {
+                            RC = STATUS_WRONG_VOLUME;
+                        }*/
 
             //  If the verify operation completed it will return
             //  either STATUS_SUCCESS or STATUS_WRONG_VOLUME, exactly.
@@ -534,8 +544,8 @@ UDFPerformVerify(
             //  processing, it will return that error.  If we got
             //  STATUS_WRONG_VOLUME from the verify, and our volume
             //  is now mounted, commute the status to STATUS_SUCCESS.
-            if ((RC == STATUS_WRONG_VOLUME) &&
-                (Vcb->VcbCondition == VcbMounted)) {
+            if ((RC == STATUS_WRONG_VOLUME) && (Vcb->VcbCondition == VcbMounted))
+            {
                 RC = STATUS_SUCCESS;
             }
 
@@ -545,9 +555,10 @@ UDFPerformVerify(
             //  the Reparse path.
 
             //  If the device might need to go away then call our dismount routine.
-            if (Vcb->VcbCondition == VcbDismountInProgress ||
-                Vcb->VcbCondition == VcbInvalid ||
-              ((Vcb->VcbCondition == VcbNotMounted) && (Vcb->VcbReference <= Vcb->VcbResidualReference))) {
+            if (Vcb->VcbCondition == VcbDismountInProgress || Vcb->VcbCondition == VcbInvalid ||
+                ((Vcb->VcbCondition == VcbNotMounted) &&
+                 (Vcb->VcbReference <= Vcb->VcbResidualReference)))
+            {
 
                 UDFPrint(("UDFPerformVerify: UDFCheckForDismount\n"));
                 UDFAcquireUdfData(IrpContext);
@@ -559,7 +570,8 @@ UDFPerformVerify(
             //  request with a REPARSE status.
             if ((IrpContext->MajorFunction == IRP_MJ_CREATE) &&
                 (IrpSp->FileObject->RelatedFileObject == NULL) &&
-                ((RC == STATUS_SUCCESS) || (RC == STATUS_WRONG_VOLUME)) ) {
+                ((RC == STATUS_SUCCESS) || (RC == STATUS_WRONG_VOLUME)))
+            {
 
                 UDFPrint(("UDFPerformVerify: IO_REMOUNT\n"));
 
@@ -571,32 +583,38 @@ UDFPerformVerify(
                 Irp = NULL;
                 IrpContext = NULL;
 
-            //  If there is still an error to process then call the Io system
-            //  for a popup.
-            } else if ((Irp != NULL) && !NT_SUCCESS( RC )) {
+                //  If there is still an error to process then call the Io system
+                //  for a popup.
+            }
+            else if ((Irp != NULL) && !NT_SUCCESS(RC))
+            {
 
                 UDFPrint(("UDFPerformVerify: check IoIsErrorUserInduced\n"));
                 //  Fill in the device object if required.
-                if (IoIsErrorUserInduced( RC ) ) {
-                    IoSetHardErrorOrVerifyDevice( Irp, DeviceToVerify );
+                if (IoIsErrorUserInduced(RC))
+                {
+                    IoSetHardErrorOrVerifyDevice(Irp, DeviceToVerify);
                 }
                 UDFPrint(("UDFPerformVerify: UDFNormalizeAndRaiseStatus\n"));
-                UDFNormalizeAndRaiseStatus( IrpContext, RC );
+                UDFNormalizeAndRaiseStatus(IrpContext, RC);
             }
         }
 
         //  If there is still an Irp, send it off to an Ex Worker thread.
-        if (IrpContext != NULL) {
+        if (IrpContext != NULL)
+        {
 
             RC = UDFFsdPostRequest(IrpContext, Irp);
         }
-
-    } _SEH2_EXCEPT(UDFExceptionFilter( IrpContext, _SEH2_GetExceptionInformation())) {
+    }
+    _SEH2_EXCEPT(UDFExceptionFilter(IrpContext, _SEH2_GetExceptionInformation()))
+    {
         //  We had some trouble trying to perform the verify or raised
         //  an error ourselves.  So we'll abort the I/O request with
         //  the error status that we get back from the execption code.
-        RC = UDFProcessException( IrpContext, Irp, _SEH2_GetExceptionCode());
-    } _SEH2_END;
+        RC = UDFProcessException(IrpContext, Irp, _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
 
     UDFPrint(("UDFPerformVerify: RC = %x\n", RC));
 
@@ -625,11 +643,7 @@ Arguments:
 
 */
 BOOLEAN
-UDFCheckForDismount(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN BOOLEAN Force
-    )
+UDFCheckForDismount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN Force)
 {
     BOOLEAN UnlockVcb = TRUE;
     BOOLEAN VcbPresent = TRUE;
@@ -654,58 +668,64 @@ UDFCheckForDismount(
     // user reference count has gone to zero or we are being forced
     // to disconnect.  If so start the teardown on the Vcb.
 
-    if (Vcb->VcbCondition != VcbDismountInProgress) {
+    if (Vcb->VcbCondition != VcbDismountInProgress)
+    {
 
-        if (Vcb->VcbUserReference <= Vcb->VcbResidualUserReference || Force) {
+        if (Vcb->VcbUserReference <= Vcb->VcbResidualUserReference || Force)
+        {
 
             UDFUnlockVcb(IrpContext, Vcb);
             UnlockVcb = FALSE;
             VcbPresent = UDFDismountVcb(IrpContext, Vcb, Force == FALSE);
         }
 
-    //  If the teardown is underway and there are absolutely no references
-    //  remaining then delete the Vcb.  References here include the
-    //  references in the Vcb and Vpb.
+        //  If the teardown is underway and there are absolutely no references
+        //  remaining then delete the Vcb.  References here include the
+        //  references in the Vcb and Vpb.
+    }
+    else if (Vcb->VcbReference == 0)
+    {
 
-    } else if (Vcb->VcbReference == 0) {
-
-        IoAcquireVpbSpinLock( &SavedIrql );
+        IoAcquireVpbSpinLock(&SavedIrql);
 
         //  If there are no file objects and no reference counts in the
         //  Vpb we can delete the Vcb.  Don't forget that we have the
         //  last reference in the Vpb.
 
-        if (Vcb->Vpb->ReferenceCount == 1) {
+        if (Vcb->Vpb->ReferenceCount == 1)
+        {
 
             IoReleaseVpbSpinLock(SavedIrql);
             UDFUnlockVcb(IrpContext, Vcb);
             UnlockVcb = FALSE;
             UDFDeleteVCB(IrpContext, Vcb);
             VcbPresent = FALSE;
+        }
+        else
+        {
 
-        } else {
-
-            IoReleaseVpbSpinLock( SavedIrql );
+            IoReleaseVpbSpinLock(SavedIrql);
         }
     }
 
     // Unlock the Vcb if still held.
 
-    if (UnlockVcb) {
+    if (UnlockVcb)
+    {
 
         UDFUnlockVcb(IrpContext, Vcb);
     }
 
     // Release any resources still acquired.
 
-    if (VcbPresent) {
+    if (VcbPresent)
+    {
 
         UDFReleaseVcb(IrpContext, Vcb);
     }
 
     return VcbPresent;
 } // end UDFCheckForDismount()
-
 
 /*
 
@@ -729,11 +749,7 @@ Return Value:
 
 */
 BOOLEAN
-UDFDismountVcb(
-    PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
-    IN BOOLEAN FlushBeforeDismount
-    )
+UDFDismountVcb(PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN FlushBeforeDismount)
 {
     PVPB OldVpb;
     BOOLEAN VcbPresent = TRUE;
@@ -744,8 +760,8 @@ UDFDismountVcb(
     ASSERT_EXCLUSIVE_CDDATA;
     ASSERT_EXCLUSIVE_VCB(Vcb);
 
-    //TODO:
-    //UDFLockVcb(IrpContext, Vcb);
+    // TODO:
+    // UDFLockVcb(IrpContext, Vcb);
 
     //  We should only take this path once.
     ASSERT(Vcb->VcbCondition != VcbDismountInProgress);
@@ -775,21 +791,24 @@ UDFDismountVcb(
     //  want to return the Vpb to the IO system to use for the next
     //  mount request.
 
-#pragma prefast(suppress: 28175, "this is a filesystem driver, touching the vpb is allowed")
-    if (OldVpb->RealDevice->Vpb == OldVpb) {
+#pragma prefast(suppress : 28175, "this is a filesystem driver, touching the vpb is allowed")
+    if (OldVpb->RealDevice->Vpb == OldVpb)
+    {
 
         //  If not the final reference then swap out the Vpb.
-        if (!FinalReference) {
+        if (!FinalReference)
+        {
 
             ASSERT(Vcb->SwapVpb != NULL);
 
-            ASSERT( Vcb->SwapVpb != NULL );
+            ASSERT(Vcb->SwapVpb != NULL);
 
             Vcb->SwapVpb->Type = IO_TYPE_VPB;
-            Vcb->SwapVpb->Size = sizeof( VPB );
+            Vcb->SwapVpb->Size = sizeof(VPB);
             Vcb->SwapVpb->RealDevice = OldVpb->RealDevice;
 
-#pragma prefast(suppress: 28175, "this is a filesystem driver, touching the size member is allowed")
+#pragma prefast(                                                                                   \
+    suppress : 28175, "this is a filesystem driver, touching the size member is allowed")
             Vcb->SwapVpb->RealDevice->Vpb = Vcb->SwapVpb;
 
             Vcb->SwapVpb->Flags = FlagOn(OldVpb->Flags, VPB_REMOVE_PENDING);
@@ -799,10 +818,12 @@ UDFDismountVcb(
             // Indicate we used up the swap.
             Vcb->SwapVpb = NULL;
 
-        //  We want to leave the Vpb for the IO system.  Mark it
-        //  as being not mounted.  Go ahead and delete the Vcb as
-        //  well.
-        } else {
+            //  We want to leave the Vpb for the IO system.  Mark it
+            //  as being not mounted.  Go ahead and delete the Vcb as
+            //  well.
+        }
+        else
+        {
 
             //  Make sure to remove the last reference on the Vpb.
 
@@ -820,9 +841,11 @@ UDFDismountVcb(
             VcbPresent = FALSE;
         }
 
-    //  Someone has already swapped in a new Vpb.  If this is the final reference
-    //  then the file system is responsible for deleting the Vpb.
-    } else if (FinalReference) {
+        //  Someone has already swapped in a new Vpb.  If this is the final reference
+        //  then the file system is responsible for deleting the Vpb.
+    }
+    else if (FinalReference)
+    {
 
         //  Make sure to remove the last reference on the Vpb.
         OldVpb->ReferenceCount--;
@@ -831,10 +854,12 @@ UDFDismountVcb(
         UDFDeleteVCB(IrpContext, Vcb);
         VcbPresent = FALSE;
 
-    //  The current Vpb is no longer the Vpb for the device (the IO system
-    //  has already allocated a new one).  We leave our reference in the
-    //  Vpb and will be responsible for deleting it at a later time.
-    } else {
+        //  The current Vpb is no longer the Vpb for the device (the IO system
+        //  has already allocated a new one).  We leave our reference in the
+        //  Vpb and will be responsible for deleting it at a later time.
+    }
+    else
+    {
 
         IoReleaseVpbSpinLock(SavedIrql);
     }
@@ -843,27 +868,24 @@ UDFDismountVcb(
     return VcbPresent;
 } // end UDFDismountVcb()
 
-
 NTSTATUS
-UDFCompareVcb(
-    IN PIRP_CONTEXT IrpContext,
-    IN PVCB OldVcb,
-    IN PVCB NewVcb,
-    IN BOOLEAN PhysicalOnly
-    )
+UDFCompareVcb(IN PIRP_CONTEXT IrpContext, IN PVCB OldVcb, IN PVCB NewVcb, IN BOOLEAN PhysicalOnly)
 {
     PAGED_CODE();
 
-    ASSERT_IRP_CONTEXT( IrpContext );
+    ASSERT_IRP_CONTEXT(IrpContext);
 
-    if (OldVcb->PartitionMaps != NewVcb->PartitionMaps) {
+    if (OldVcb->PartitionMaps != NewVcb->PartitionMaps)
+    {
 
         return STATUS_WRONG_VOLUME;
     }
 
-    for (USHORT RefPartNum = 0; RefPartNum < OldVcb->PartitionMaps; ++RefPartNum) {
+    for (USHORT RefPartNum = 0; RefPartNum < OldVcb->PartitionMaps; ++RefPartNum)
+    {
 
-        if (OldVcb->Partitions != NewVcb->Partitions) {
+        if (OldVcb->Partitions != NewVcb->Partitions)
+        {
 
             return STATUS_WRONG_VOLUME;
         }
@@ -873,20 +895,14 @@ UDFCompareVcb(
 } // end UDFCompareVcb()
 
 NTSTATUS
-UDFVerifyFcbOperation (
-    IN PIRP_CONTEXT IrpContext OPTIONAL,
-    IN PFCB Fcb,
-    IN PCCB Ccb
-    )
+UDFVerifyFcbOperation(IN PIRP_CONTEXT IrpContext OPTIONAL, IN PFCB Fcb, IN PCCB Ccb)
 {
-    //TODO: impl
+    // TODO: impl
     return STATUS_SUCCESS;
 }
 
 BOOLEAN
-CdMarkDevForVerifyIfVcbMounted (
-    _Inout_ PVCB Vcb
-    )
+CdMarkDevForVerifyIfVcbMounted(_Inout_ PVCB Vcb)
 
 /*++
 
@@ -910,25 +926,26 @@ Return Value:
     BOOLEAN Marked = FALSE;
     KIRQL SavedIrql;
 
-    IoAcquireVpbSpinLock( &SavedIrql );
+    IoAcquireVpbSpinLock(&SavedIrql);
 
-#pragma prefast(suppress: 28175, "this is a filesystem driver, touching the vpb is allowed")
-    if (Vcb->Vpb->RealDevice->Vpb == Vcb->Vpb)  {
+#pragma prefast(suppress : 28175, "this is a filesystem driver, touching the vpb is allowed")
+    if (Vcb->Vpb->RealDevice->Vpb == Vcb->Vpb)
+    {
 
         UDFMarkRealDevForVerify(Vcb->Vpb->RealDevice);
         Marked = TRUE;
     }
-    else {
+    else
+    {
 
         //
         //  Flag this to avoid the VPB spinlock in future passes.
         //
-        
+
         SetFlag(Vcb->VcbState, VCB_STATE_VPB_NOT_ON_DEVICE);
     }
-    
+
     IoReleaseVpbSpinLock(SavedIrql);
 
     return Marked;
 }
-

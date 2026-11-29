@@ -1,19 +1,16 @@
 #include "udffs.h"
 
 //  The Bug check file id for this module
-#define BugCheckFileId                   (CDFS_BUG_CHECK_FILOBSUP)
+#define BugCheckFileId (CDFS_BUG_CHECK_FILOBSUP)
 
-#define TYPE_OF_OPEN_MASK               (0x00000007)
+#define TYPE_OF_OPEN_MASK (0x00000007)
 
 _When_(TypeOfOpen == UnopenedFileObject, _At_(Fcb, _In_opt_))
-_When_(TypeOfOpen != UnopenedFileObject, _At_(Fcb, _In_))
-VOID
-UDFSetFileObject (
-    _Inout_ PFILE_OBJECT FileObject,
-    _In_ TYPE_OF_OPEN TypeOfOpen,
-    PFCB Fcb,
-    _In_opt_ PCCB Ccb
-    )
+    _When_(TypeOfOpen != UnopenedFileObject, _At_(Fcb, _In_)) VOID UDFSetFileObject(
+        _Inout_ PFILE_OBJECT FileObject,
+        _In_ TYPE_OF_OPEN TypeOfOpen,
+        PFCB Fcb,
+        _In_opt_ PCCB Ccb)
 
 /*++
 
@@ -45,22 +42,22 @@ Return Value:
     // We only have values 0 to 7 available so make sure we didn't
     // inadvertantly add a new type.
 
-    NT_ASSERTMSG( "FileObject types exceed available bits\n", BeyondValidType <= 8 );
+    NT_ASSERTMSG("FileObject types exceed available bits\n", BeyondValidType <= 8);
 
     // Setting a file object to type UnopenedFileObject means just
     // clearing all of the context fields.  All the other input
 
-    if (TypeOfOpen == UnopenedFileObject) {
+    if (TypeOfOpen == UnopenedFileObject)
+    {
 
-        FileObject->FsContext =
-        FileObject->FsContext2 = NULL;
+        FileObject->FsContext = FileObject->FsContext2 = NULL;
 
         return;
     }
 
     // Check that the 3 low-order bits of the Ccb are clear.
 
-    NT_ASSERTMSG( "Ccb is not quad-aligned\n", !FlagOn( ((ULONG_PTR) Ccb), TYPE_OF_OPEN_MASK ));
+    NT_ASSERTMSG("Ccb is not quad-aligned\n", !FlagOn(((ULONG_PTR)Ccb), TYPE_OF_OPEN_MASK));
 
     // We will or the type of open into the low order bits of FsContext2
     // along with the Ccb value.
@@ -69,7 +66,7 @@ Return Value:
     FileObject->FsContext = Fcb;
     FileObject->FsContext2 = Ccb;
 
-    FileObject->FsContext2 = (VOID*)((ULONG_PTR)FileObject->FsContext2 | TypeOfOpen);
+    FileObject->FsContext2 = (VOID *)((ULONG_PTR)FileObject->FsContext2 | TypeOfOpen);
 
     // Set the Vpb field in the file object.
 
@@ -79,15 +76,10 @@ Return Value:
 }
 
 _When_(return == UnopenedFileObject, _At_(*Fcb, _Post_null_))
-_When_(return != UnopenedFileObject, _At_(Fcb, _Outptr_))
-_When_(return == UnopenedFileObject, _At_(*Ccb, _Post_null_))
-_When_(return != UnopenedFileObject, _At_(Ccb, _Outptr_))
-TYPE_OF_OPEN
-UDFDecodeFileObject(
-    _In_ PFILE_OBJECT FileObject,
-    PFCB *Fcb,
-    PCCB *Ccb
-    )
+    _When_(return != UnopenedFileObject, _At_(Fcb, _Outptr_))
+        _When_(return == UnopenedFileObject, _At_(*Ccb, _Post_null_))
+            _When_(return != UnopenedFileObject, _At_(Ccb, _Outptr_)) TYPE_OF_OPEN
+    UDFDecodeFileObject(_In_ PFILE_OBJECT FileObject, PFCB *Fcb, PCCB *Ccb)
 
 /*++
 
@@ -118,15 +110,16 @@ Return Value:
     //  If this is an unopened file object then return NULL for the
     //  Fcb/Ccb.  Don't trust any other values in the file object.
 
-    TypeOfOpen = (TYPE_OF_OPEN) FlagOn( (ULONG_PTR) FileObject->FsContext2,
-                                        TYPE_OF_OPEN_MASK );
+    TypeOfOpen = (TYPE_OF_OPEN)FlagOn((ULONG_PTR)FileObject->FsContext2, TYPE_OF_OPEN_MASK);
 
-    if (TypeOfOpen == UnopenedFileObject) {
+    if (TypeOfOpen == UnopenedFileObject)
+    {
 
         *Fcb = NULL;
         *Ccb = NULL;
-
-    } else {
+    }
+    else
+    {
 
         //
         //  The Fcb is pointed to by the FsContext field.  The Ccb is in
@@ -144,10 +137,7 @@ Return Value:
 }
 
 TYPE_OF_OPEN
-UDFFastDecodeFileObject(
-    _In_ PFILE_OBJECT FileObject,
-    _Out_ PFCB *Fcb
-    )
+UDFFastDecodeFileObject(_In_ PFILE_OBJECT FileObject, _Out_ PFCB *Fcb)
 
 /*++
 
@@ -180,9 +170,5 @@ Return Value:
 
     *Fcb = (PFCB)FileObject->FsContext;
 
-    return (TYPE_OF_OPEN)
-            FlagOn( (ULONG_PTR) FileObject->FsContext2, TYPE_OF_OPEN_MASK );
+    return (TYPE_OF_OPEN)FlagOn((ULONG_PTR)FileObject->FsContext2, TYPE_OF_OPEN_MASK);
 }
-
-
-

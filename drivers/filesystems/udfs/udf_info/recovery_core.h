@@ -4,8 +4,8 @@
 #ifndef UDFS_RECOVERY_CORE_H
 #define UDFS_RECOVERY_CORE_H
 
-#include <stdint.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define UDFS_RECOVERY_SECTOR_SIZE 512U
 #define UDFS_RECOVERY_MAX_EXTENTS 128U
@@ -18,15 +18,20 @@
  * stays near 4 MB. */
 #define UDFS_RECOVERY_MAX_BITMAP_EDITS 4096U
 
-typedef int (*UdfsRecoveryReadSector)(void *context, uint32_t lba,
-                                      uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE]);
+typedef int (*UdfsRecoveryReadSector)(
+    void *context,
+    uint32_t lba,
+    uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE]);
 typedef void *(*UdfsRecoveryAllocate)(void *context, size_t bytes);
 typedef void (*UdfsRecoveryFree)(void *context, void *buffer);
-typedef int (*UdfsRecoveryWriteSector)(void *context, uint32_t lba,
-                                       const uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE]);
+typedef int (*UdfsRecoveryWriteSector)(
+    void *context,
+    uint32_t lba,
+    const uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE]);
 typedef int (*UdfsRecoveryFlush)(void *context);
 
-typedef struct _UDFS_RECOVERY_READER {
+typedef struct _UDFS_RECOVERY_READER
+{
     UdfsRecoveryReadSector ReadSector;
     UdfsRecoveryAllocate Allocate;
     UdfsRecoveryFree Free;
@@ -36,7 +41,8 @@ typedef struct _UDFS_RECOVERY_READER {
     UdfsRecoveryFlush Flush;
 } UDFS_RECOVERY_READER;
 
-typedef enum _UDFS_RECOVERY_PROBE_STATUS {
+typedef enum _UDFS_RECOVERY_PROBE_STATUS
+{
     UdfsRecoveryProbeValidLayout = 0,
     UdfsRecoveryProbeInvalidInput,
     UdfsRecoveryProbeIoError,
@@ -47,7 +53,8 @@ typedef enum _UDFS_RECOVERY_PROBE_STATUS {
     UdfsRecoveryProbeUnsupported
 } UDFS_RECOVERY_PROBE_STATUS;
 
-typedef struct _UDFS_RECOVERY_PROBE {
+typedef struct _UDFS_RECOVERY_PROBE
+{
     UDFS_RECOVERY_PROBE_STATUS Status;
     uint32_t FailureLba;
     uint32_t AnchorLba;
@@ -149,7 +156,8 @@ typedef struct _UDFS_RECOVERY_PROBE {
     uint8_t WritableMountAuthorized;
 } UDFS_RECOVERY_PROBE;
 
-typedef struct _UDFS_RECOVERY_SECTOR_EDIT {
+typedef struct _UDFS_RECOVERY_SECTOR_EDIT
+{
     uint32_t Lba;
     uint8_t Before[UDFS_RECOVERY_SECTOR_SIZE];
     uint8_t After[UDFS_RECOVERY_SECTOR_SIZE];
@@ -157,9 +165,10 @@ typedef struct _UDFS_RECOVERY_SECTOR_EDIT {
 
 /* Planning is read-only. These bytes must never be written until a separate
  * caller establishes exclusive access, durable ordering and retry semantics. */
-typedef struct _UDFS_RECOVERY_REPAIR_PLAN {
+typedef struct _UDFS_RECOVERY_REPAIR_PLAN
+{
     uint32_t BitmapEditCount;
-    uint32_t LastBitmapEdit;    /* lookup hint: blocks arrive in order */
+    uint32_t LastBitmapEdit; /* lookup hint: blocks arrive in order */
     UDFS_RECOVERY_SECTOR_EDIT BitmapEdits[UDFS_RECOVERY_MAX_BITMAP_EDITS];
     uint32_t FeEditCount;
     UDFS_RECOVERY_SECTOR_EDIT FeEdits[2];
@@ -185,8 +194,7 @@ typedef struct _UDFS_RECOVERY_REPAIR_PLAN {
 } UDFS_RECOVERY_REPAIR_PLAN;
 
 UDFS_RECOVERY_PROBE_STATUS
-UdfsRecoveryProbeLayout(const UDFS_RECOVERY_READER *reader,
-                        UDFS_RECOVERY_PROBE *result);
+UdfsRecoveryProbeLayout(const UDFS_RECOVERY_READER *reader, UDFS_RECOVERY_PROBE *result);
 
 /* Cheap read-only discriminator for the supported duplicated-metadata class.
  * ReadSector, Allocate and Free are required; the driver supplies nonpaged
@@ -194,18 +202,19 @@ UdfsRecoveryProbeLayout(const UDFS_RECOVERY_READER *reader,
  * ValidLayout returns an integrity type of 0 (OPEN) or 1 (CLOSED). All other
  * results require the existing mount policy and authorize no repair. */
 UDFS_RECOVERY_PROBE_STATUS
-UdfsRecoveryPeekIntegrity(const UDFS_RECOVERY_READER *reader,
-                          uint8_t *integrityType);
+UdfsRecoveryPeekIntegrity(const UDFS_RECOVERY_READER *reader, uint8_t *integrityType);
 
 UDFS_RECOVERY_PROBE_STATUS
-UdfsRecoveryPrepareRepair(const UDFS_RECOVERY_READER *reader,
-                          const UDFS_RECOVERY_PROBE *probe,
-                          const uint8_t recordingTime[12],
-                          UDFS_RECOVERY_REPAIR_PLAN *plan);
+UdfsRecoveryPrepareRepair(
+    const UDFS_RECOVERY_READER *reader,
+    const UDFS_RECOVERY_PROBE *probe,
+    const uint8_t recordingTime[12],
+    UDFS_RECOVERY_REPAIR_PLAN *plan);
 
 UDFS_RECOVERY_PROBE_STATUS
-UdfsRecoveryApplyRepair(const UDFS_RECOVERY_READER *reader,
-                        const UDFS_RECOVERY_REPAIR_PLAN *plan,
-                        UDFS_RECOVERY_PROBE *after);
+UdfsRecoveryApplyRepair(
+    const UDFS_RECOVERY_READER *reader,
+    const UDFS_RECOVERY_REPAIR_PLAN *plan,
+    UDFS_RECOVERY_PROBE *after);
 
 #endif

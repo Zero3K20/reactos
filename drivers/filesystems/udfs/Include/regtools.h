@@ -8,28 +8,17 @@
 #define __MULTIENV_REG_TOOLS__H__
 
 #ifndef WIN_32_MODE
-#define HKEY  HANDLE
-#endif //WIN_32_MODE
+#define HKEY HANDLE
+#endif // WIN_32_MODE
 
 NTSTATUS
-RegTGetKeyHandle(
-    IN HKEY hRootKey,
-    IN PCWSTR KeyName,
-    OUT HKEY* hKey
-    );
+RegTGetKeyHandle(IN HKEY hRootKey, IN PCWSTR KeyName, OUT HKEY *hKey);
 
 VOID
-RegTCloseKeyHandle(
-    IN HKEY hKey
-    );
+RegTCloseKeyHandle(IN HKEY hKey);
 
 BOOLEAN
-RegTGetDwordValue(
-    IN HKEY hRootKey,
-    IN PCWSTR RegistryPath,
-    IN PCWSTR Name,
-    IN PULONG pUlong
-    );
+RegTGetDwordValue(IN HKEY hRootKey, IN PCWSTR RegistryPath, IN PCWSTR Name, IN PULONG pUlong);
 
 BOOLEAN
 RegTGetStringValue(
@@ -37,7 +26,6 @@ RegTGetStringValue(
     IN PCWSTR RegistryPath,
     IN PCWSTR Name,
     IN PWCHAR pStr,
-    IN ULONG MaxLen
-    );
+    IN ULONG MaxLen);
 
 #endif //__MULTIENV_REG_TOOLS__H__

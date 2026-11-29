@@ -9,36 +9,24 @@
 #ifndef WIN_32_MODE
 
 NTSTATUS
-RegTGetKeyHandle(
-    IN HKEY hRootKey,
-    IN PCWSTR KeyName,
-    OUT HKEY* hKey
-    )
+RegTGetKeyHandle(IN HKEY hRootKey, IN PCWSTR KeyName, OUT HKEY *hKey)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING NameString;
     NTSTATUS status;
 
-    //UDFPrint(("RegTGetKeyHandle: h=%x, %S\n", hRootKey, KeyName));
+    // UDFPrint(("RegTGetKeyHandle: h=%x, %S\n", hRootKey, KeyName));
 
     RtlInitUnicodeString(&NameString, KeyName);
 
     InitializeObjectAttributes(
-        &ObjectAttributes,
-        &NameString,
-        OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
-        hRootKey,
-        NULL
-        );
+        &ObjectAttributes, &NameString, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, hRootKey, NULL);
 
-    status = ZwOpenKey(
-                hKey,
-                KEY_WRITE | KEY_READ,
-                &ObjectAttributes
-                );
+    status = ZwOpenKey(hKey, KEY_WRITE | KEY_READ, &ObjectAttributes);
 
-    if (!NT_SUCCESS(status)) {
-        //UDFPrint(("    status %x\n", status));
+    if (!NT_SUCCESS(status))
+    {
+        // UDFPrint(("    status %x\n", status));
         *hKey = NULL;
     }
 
@@ -46,36 +34,25 @@ RegTGetKeyHandle(
 } // end RegTGetKeyHandle()
 
 VOID
-RegTCloseKeyHandle(
-    IN HKEY hKey
-)
+RegTCloseKeyHandle(IN HKEY hKey)
 {
     ZwClose(hKey);
 } // end RegTCloseKeyHandle()
 
-#else //WIN_32_MODE
+#else // WIN_32_MODE
 
 NTSTATUS
-RegTGetKeyHandle(
-    IN HKEY hRootKey,
-    IN PWCHAR KeyName,
-    OUT HKEY* hKey
-    )
+RegTGetKeyHandle(IN HKEY hRootKey, IN PWCHAR KeyName, OUT HKEY *hKey)
 {
     LONG status;
 
     if (!hRootKey)
         hRootKey = HKEY_LOCAL_MACHINE;
 
-    status = RegOpenKeyExW(
-                hRootKey,
-                KeyName,
-                0,
-                KEY_WRITE | KEY_READ,
-                hKey
-                );
+    status = RegOpenKeyExW(hRootKey, KeyName, 0, KEY_WRITE | KEY_READ, hKey);
 
-    if (status != ERROR_SUCCESS) {
+    if (status != ERROR_SUCCESS)
+    {
         *hKey = NULL;
     }
 
@@ -83,30 +60,24 @@ RegTGetKeyHandle(
 } // end RegTGetKeyHandle()
 
 VOID
-RegTCloseKeyHandle(
-    IN HKEY hKey
-)
+RegTCloseKeyHandle(IN HKEY hKey)
 {
-    if (!hKey) {
+    if (!hKey)
+    {
         return;
     }
     RegCloseKey(hKey);
 } // end RegTCloseKeyHandle()
 
-#endif //WIN_32_MODE
+#endif // WIN_32_MODE
 
 BOOLEAN
-RegTGetDwordValue(
-    IN HKEY hRootKey,
-    IN PCWSTR RegistryPath,
-    IN PCWSTR Name,
-    IN PULONG pUlong
-    )
+RegTGetDwordValue(IN HKEY hRootKey, IN PCWSTR RegistryPath, IN PCWSTR Name, IN PULONG pUlong)
 {
 #ifndef WIN_32_MODE
     UNICODE_STRING NameString;
     PKEY_VALUE_PARTIAL_INFORMATION ValInfo;
-#endif //WIN_32_MODE
+#endif // WIN_32_MODE
     ULONG len;
     NTSTATUS status;
     HKEY hKey;
@@ -116,33 +87,37 @@ RegTGetDwordValue(
 #ifdef WIN_32_MODE
     if (!hRootKey)
         hRootKey = HKEY_LOCAL_MACHINE;
-#endif //WIN_32_MODE
+#endif // WIN_32_MODE
 
-    if (RegistryPath && RegistryPath[0]) {
+    if (RegistryPath && RegistryPath[0])
+    {
         status = RegTGetKeyHandle(hRootKey, RegistryPath, &hKey);
 #ifdef WIN_32_MODE
         if (status != ERROR_SUCCESS)
-#else //WIN_32_MODE
+#else  // WIN_32_MODE
         if (!NT_SUCCESS(status))
-#endif //WIN_32_MODE
+#endif // WIN_32_MODE
             return FALSE;
         free_h = TRUE;
-    } else {
+    }
+    else
+    {
         hKey = hRootKey;
     }
     if (!hKey)
         return FALSE;
 
 #ifndef WIN_32_MODE
-/*
-    UDFPrint(("h=%x|%S, %S (%x)\n",
-        hRootKey, RegistryPath, Name, *pUlong));
-*/
+    /*
+        UDFPrint(("h=%x|%S, %S (%x)\n",
+            hRootKey, RegistryPath, Name, *pUlong));
+    */
     len = sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG) + 0x20;
-    ValInfo = (PKEY_VALUE_PARTIAL_INFORMATION)
-        MyAllocatePool__(NonPagedPool, len);
-    if (!ValInfo) {
-        if (free_h) {
+    ValInfo = (PKEY_VALUE_PARTIAL_INFORMATION)MyAllocatePool__(NonPagedPool, len);
+    if (!ValInfo)
+    {
+        if (free_h)
+        {
             RegTCloseKeyHandle(hKey);
         }
         return FALSE;
@@ -150,36 +125,36 @@ RegTGetDwordValue(
 
     RtlInitUnicodeString(&NameString, Name);
 
-    status = ZwQueryValueKey(hKey,
-                             &NameString,
-                             KeyValuePartialInformation,
-                             ValInfo,
-                             len,
-                             &len);
-    if (NT_SUCCESS(status) &&
-       ValInfo->DataLength == sizeof(ULONG)) {
+    status = ZwQueryValueKey(hKey, &NameString, KeyValuePartialInformation, ValInfo, len, &len);
+    if (NT_SUCCESS(status) && ValInfo->DataLength == sizeof(ULONG))
+    {
         RtlCopyMemory(pUlong, ValInfo->Data, sizeof(ULONG));
         retval = TRUE;
-        //UDFPrint(("  -> %x\n",*pUlong));
-    } else {
-        //UDFPrint(("  err %x\n",status));
+        // UDFPrint(("  -> %x\n",*pUlong));
+    }
+    else
+    {
+        // UDFPrint(("  err %x\n",status));
     }
 
     MyFreePool__(ValInfo);
-#else //WIN_32_MODE
+#else  // WIN_32_MODE
     len = sizeof(ULONG);
     if (ERROR_SUCCESS == RegQueryValueExW(
-        hKey,               // handle of key to query
-        Name,            // address of name of value to query
-        0,                  // reserved
-        NULL,            // address of buffer for value type
-        (BYTE *)pUlong,    // address of data buffer
-        &len          // address of data buffer size
-        ) && len == sizeof(ULONG)) {
+                             hKey,           // handle of key to query
+                             Name,           // address of name of value to query
+                             0,              // reserved
+                             NULL,           // address of buffer for value type
+                             (BYTE *)pUlong, // address of data buffer
+                             &len            // address of data buffer size
+                             ) &&
+        len == sizeof(ULONG))
+    {
         retval = TRUE;
     }
-#endif //WIN_32_MODE
-    if (free_h) {
+#endif // WIN_32_MODE
+    if (free_h)
+    {
         RegTCloseKeyHandle(hKey);
     }
     return retval;
@@ -191,13 +166,12 @@ RegTGetStringValue(
     IN PCWSTR RegistryPath,
     IN PCWSTR Name,
     IN PWCHAR pStr,
-    IN ULONG MaxLen
-    )
+    IN ULONG MaxLen)
 {
 #ifndef WIN_32_MODE
     UNICODE_STRING NameString;
     PKEY_VALUE_PARTIAL_INFORMATION ValInfo;
-#endif //USER_MODE
+#endif // USER_MODE
     ULONG len;
     NTSTATUS status;
     HKEY hKey;
@@ -207,18 +181,21 @@ RegTGetStringValue(
 #ifdef WIN_32_MODE
     if (!hRootKey)
         hRootKey = HKEY_LOCAL_MACHINE;
-#endif //WIN_32_MODE
+#endif // WIN_32_MODE
 
-    if (RegistryPath && RegistryPath[0]) {
+    if (RegistryPath && RegistryPath[0])
+    {
         status = RegTGetKeyHandle(hRootKey, RegistryPath, &hKey);
 #ifdef WIN_32_MODE
         if (status != ERROR_SUCCESS)
-#else //WIN_32_MODE
+#else  // WIN_32_MODE
         if (!NT_SUCCESS(status))
-#endif //WIN_32_MODE
+#endif // WIN_32_MODE
             return FALSE;
         free_h = TRUE;
-    } else {
+    }
+    else
+    {
         hKey = hRootKey;
     }
     if (!hKey)
@@ -227,10 +204,11 @@ RegTGetStringValue(
     pStr[0] = 0;
 #ifndef WIN_32_MODE
     len = sizeof(KEY_VALUE_PARTIAL_INFORMATION) + MaxLen + 0x20;
-    ValInfo = (PKEY_VALUE_PARTIAL_INFORMATION)
-        MyAllocatePool__(NonPagedPool, len);
-    if (!ValInfo) {
-        if (free_h) {
+    ValInfo = (PKEY_VALUE_PARTIAL_INFORMATION)MyAllocatePool__(NonPagedPool, len);
+    if (!ValInfo)
+    {
+        if (free_h)
+        {
             RegTCloseKeyHandle(hKey);
         }
         return FALSE;
@@ -238,40 +216,40 @@ RegTGetStringValue(
 
     RtlInitUnicodeString(&NameString, Name);
 
-    status = ZwQueryValueKey(hKey,
-                             &NameString,
-                             KeyValuePartialInformation,
-                             ValInfo,
-                             len,
-                             &len);
-    if (NT_SUCCESS(status) &&
-       ValInfo->DataLength) {
-        RtlCopyMemory(pStr, ValInfo->Data, min(ValInfo->DataLength, MaxLen) );
-        if (pStr[(ValInfo->DataLength)/sizeof(WCHAR)-1]) {
-            pStr[(ValInfo->DataLength)/sizeof(WCHAR)-1] = 0;
+    status = ZwQueryValueKey(hKey, &NameString, KeyValuePartialInformation, ValInfo, len, &len);
+    if (NT_SUCCESS(status) && ValInfo->DataLength)
+    {
+        RtlCopyMemory(pStr, ValInfo->Data, min(ValInfo->DataLength, MaxLen));
+        if (pStr[(ValInfo->DataLength) / sizeof(WCHAR) - 1])
+        {
+            pStr[(ValInfo->DataLength) / sizeof(WCHAR) - 1] = 0;
         }
         retval = TRUE;
     }
 
     MyFreePool__(ValInfo);
-#else //WIN_32_MODE
+#else  // WIN_32_MODE
     len = MaxLen;
     if (ERROR_SUCCESS == RegQueryValueExW(
-        hKey,               // handle of key to query
-        Name,            // address of name of value to query
-        0,                  // reserved
-        NULL,            // address of buffer for value type
-        (BYTE *)pStr,    // address of data buffer
-        &len             // address of data buffer size
-        ) && len) {
-        if (pStr[len-1]) {
-            pStr[len-1] = 0;
+                             hKey,         // handle of key to query
+                             Name,         // address of name of value to query
+                             0,            // reserved
+                             NULL,         // address of buffer for value type
+                             (BYTE *)pStr, // address of data buffer
+                             &len          // address of data buffer size
+                             ) &&
+        len)
+    {
+        if (pStr[len - 1])
+        {
+            pStr[len - 1] = 0;
         }
         retval = TRUE;
     }
-#endif //WIN_32_MODE
+#endif // WIN_32_MODE
 
-    if (free_h) {
+    if (free_h)
+    {
         RegTCloseKeyHandle(hKey);
     }
     return retval;

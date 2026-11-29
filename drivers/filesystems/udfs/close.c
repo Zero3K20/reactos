@@ -4,81 +4,73 @@
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
-*
-* File: Close.cpp
-*
-* Module: UDF File System Driver (Kernel mode execution only)
-*
-* Description:
-*   Contains code to handle the "Close" dispatch entry point.
-*
-*************************************************************************/
+ *
+ * File: Close.cpp
+ *
+ * Module: UDF File System Driver (Kernel mode execution only)
+ *
+ * Description:
+ *   Contains code to handle the "Close" dispatch entry point.
+ *
+ *************************************************************************/
 
-#include            "udffs.h"
+#include "udffs.h"
 
 // define the file specific bug-check id
-#define         UDF_BUG_CHECK_ID                UDF_FILE_CLOSE
+#define UDF_BUG_CHECK_ID UDF_FILE_CLOSE
 
-typedef BOOLEAN      (*PCHECK_TREE_ITEM) (IN PUDF_FILE_INFO   FileInfo);
+typedef BOOLEAN (*PCHECK_TREE_ITEM)(IN PUDF_FILE_INFO FileInfo);
 #define TREE_ITEM_LIST_GRAN 32
 
-_Requires_lock_held_(_Global_critical_region_)
-BOOLEAN
-UDFCommonClosePrivate(
+_Requires_lock_held_(_Global_critical_region_) BOOLEAN UDFCommonClosePrivate(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PVCB Vcb,
     _In_ PFCB Fcb,
     _In_ ULONG UserReference,
-    _In_ BOOLEAN FromFsd
-    );
+    _In_ BOOLEAN FromFsd);
 
 VOID
 UDFQueueClose(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PFCB Fcb,
     _In_ ULONG UserReference,
-    _In_ BOOLEAN DelayedClose
-    );
+    _In_ BOOLEAN DelayedClose);
 
-#define UDFCreateIrpContextLite(IC)  \
+#define UDFCreateIrpContextLite(IC)                                                                \
     ExAllocatePoolWithTag(NonPagedPool, sizeof(struct IRP_CONTEXT_LITE), TAG_IRP_CONTEXT_LITE)
 
-#define UDFFreeIrpContextLite(ICL)  \
-    {                               \
-        PVOID Pool = (PVOID)ICL;    \
-        UDFFreePool(&Pool);         \
+#define UDFFreeIrpContextLite(ICL)                                                                 \
+    {                                                                                              \
+        PVOID Pool = (PVOID)ICL;                                                                   \
+        UDFFreePool(&Pool);                                                                        \
     }
 
 /*************************************************************************
-*
-* Function: UDFCommonClose()
-*
-* Description:
-*   The actual work is performed here. This routine may be invoked in one'
-*   of the two possible contexts:
-*   (a) in the context of a system worker thread
-*   (b) in the context of the original caller
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: must be STATUS_SUCCESS
-*
-*************************************************************************/
-_Requires_lock_held_(_Global_critical_region_)
-NTSTATUS
-UDFCommonClose(
-    PIRP_CONTEXT IrpContext,
-    PIRP Irp
-    )
+ *
+ * Function: UDFCommonClose()
+ *
+ * Description:
+ *   The actual work is performed here. This routine may be invoked in one'
+ *   of the two possible contexts:
+ *   (a) in the context of a system worker thread
+ *   (b) in the context of the original caller
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: must be STATUS_SUCCESS
+ *
+ *************************************************************************/
+_Requires_lock_held_(_Global_critical_region_) NTSTATUS
+    UDFCommonClose(PIRP_CONTEXT IrpContext, PIRP Irp)
 {
-    NTSTATUS                RC = STATUS_SUCCESS;
-    PFILE_OBJECT            FileObject = IoGetCurrentIrpStackLocation(Irp)->FileObject;
-    PFCB                    Fcb = NULL;
-    PCCB                    Ccb = NULL;
-    PVCB                    Vcb = NULL;
-    TYPE_OF_OPEN            TypeOfOpen;
+    NTSTATUS RC = STATUS_SUCCESS;
+    PFILE_OBJECT FileObject = IoGetCurrentIrpStackLocation(Irp)->FileObject;
+    PFCB Fcb = NULL;
+    PCCB Ccb = NULL;
+    PVCB Vcb = NULL;
+    TYPE_OF_OPEN TypeOfOpen;
     ULONG UserReference = 0;
     BOOLEAN PotentialVcbTeardown = FALSE;
 
@@ -90,21 +82,21 @@ UDFCommonClose(
     // If we were called with our file system device object instead of a
     // volume device object, just complete this request with STATUS_SUCCESS.
 
-    if (IrpContext->Vcb == NULL) {
+    if (IrpContext->Vcb == NULL)
+    {
 
-        UDFCompleteRequest( IrpContext, Irp, STATUS_SUCCESS );
+        UDFCompleteRequest(IrpContext, Irp, STATUS_SUCCESS);
         return STATUS_SUCCESS;
     }
 
     // Decode the file object to get the type of open and Fcb/Ccb.
 
-    TypeOfOpen = UDFDecodeFileObject(IoGetCurrentIrpStackLocation(Irp)->FileObject,
-                                     &Fcb,
-                                     &Ccb);
+    TypeOfOpen = UDFDecodeFileObject(IoGetCurrentIrpStackLocation(Irp)->FileObject, &Fcb, &Ccb);
 
     // No work to do for unopened file objects.
 
-    if (TypeOfOpen == UnopenedFileObject) {
+    if (TypeOfOpen == UnopenedFileObject)
+    {
 
         UDFCompleteRequest(IrpContext, Irp, STATUS_SUCCESS);
 
@@ -118,7 +110,8 @@ UDFCommonClose(
     ASSERT_VCB(Vcb);
     SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_METADATA_WRITER);
 
-    if (Irp) {
+    if (Irp)
+    {
 
         UserReference = 1;
         // we can release CCB in any case
@@ -126,26 +119,27 @@ UDFCommonClose(
         FileObject->FsContext2 = NULL;
     }
 
-    _SEH2_TRY {
+    _SEH2_TRY
+    {
 
         // check if this is the last Close (no more Handles)
         // and try to Delay it....
-        if ((Fcb->FcbState & UDF_FCB_DELAY_CLOSE) &&
-            (Vcb->VcbCondition == VcbMounted) &&
+        if ((Fcb->FcbState & UDF_FCB_DELAY_CLOSE) && (Vcb->VcbCondition == VcbMounted) &&
             (Fcb->FcbState & UDF_FCB_DELETED) == 0 &&
             //(Fcb->FcbCondition == FcbGood) &&
             (Fcb->FcbReference == 1) &&
-            ((TypeOfOpen == UserFileOpen) ||
-             (TypeOfOpen == UserDirectoryOpen))) {
+            ((TypeOfOpen == UserFileOpen) || (TypeOfOpen == UserDirectoryOpen)))
+        {
 
             UDFQueueClose(IrpContext, Fcb, UserReference, TRUE);
 
             IrpContext = NULL;
 
-        // Otherwise try to process this close.  Post to the async close queue
-        // if we can't acquire all of the resources.
-
-        } else {
+            // Otherwise try to process this close.  Post to the async close queue
+            // if we can't acquire all of the resources.
+        }
+        else
+        {
 
             // Decrement reference counts
             // These were incremented in UDFCompleteFcbOpen.
@@ -153,7 +147,8 @@ UDFCommonClose(
             // Keep this close's reference until the FCB resource is held.
             // Another close or volume purge can otherwise see the last
             // reference disappear and free the FCB before teardown starts.
-            if (Fcb != Vcb->VolumeDasdFcb) {
+            if (Fcb != Vcb->VolumeDasdFcb)
+            {
                 UDFAcquireFcbExclusive(IrpContext, Fcb, FALSE);
             }
 
@@ -164,34 +159,37 @@ UDFCommonClose(
             Vcb->VcbReference--;
             Vcb->VcbUserReference--;
 
-            if (Fcb == Vcb->VolumeDasdFcb) {
+            if (Fcb == Vcb->VolumeDasdFcb)
+            {
 
                 AdPrint(("UDF: Closing volume\n"));
-                AdPrint(("UDF: ReferenceCount:  %x\n",Fcb->FcbReference));
+                AdPrint(("UDF: ReferenceCount:  %x\n", Fcb->FcbReference));
 
                 ASSERT(Fcb == Fcb->Vcb->VolumeDasdFcb);
                 UDFUnlockVcb(IrpContext, Vcb);
 
-                if (Vcb->VcbCleanup > 0) {
+                if (Vcb->VcbCleanup > 0)
+                {
                     try_return(RC = STATUS_SUCCESS);
                 }
 
-                if ((Vcb->VcbCleanup == 0) &&
-                    (Vcb->VcbCondition != VcbMounted))  {
+                if ((Vcb->VcbCleanup == 0) && (Vcb->VcbCondition != VcbMounted))
+                {
 
                     // Possible dismount.  Acquire CdData to synchronise with the remount path
                     // before looking at the vcb condition again.
 
                     UDFAcquireUdfData(IrpContext);
 
-                    if ((Vcb->VcbCleanup == 0) &&
-                        (Vcb->VcbCondition != VcbMounted) &&
+                    if ((Vcb->VcbCleanup == 0) && (Vcb->VcbCondition != VcbMounted) &&
                         (Vcb->VcbCondition != VcbMountInProgress) &&
-                        FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_TOP_LEVEL_UDFS))  {
+                        FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_TOP_LEVEL_UDFS))
+                    {
 
                         PotentialVcbTeardown = TRUE;
                     }
-                    else {
+                    else
+                    {
 
                         // We can't dismount this volume now,  there are other references or
                         // it's just been remounted.
@@ -199,7 +197,8 @@ UDFCommonClose(
 
                     //  Drop the global lock if we don't need it anymore.
 
-                    if (!PotentialVcbTeardown) {
+                    if (!PotentialVcbTeardown)
+                    {
 
                         UDFReleaseUdfData(IrpContext);
                     }
@@ -217,23 +216,27 @@ UDFCommonClose(
                 BOOLEAN RemovedFcb = FALSE;
                 // LCB-based teardown: walks ParentLcbQueue to find and remove LCBs
                 UDFTeardownStructures(IrpContext, Fcb, FALSE, &RemovedFcb);
-                if (!RemovedFcb) {
+                if (!RemovedFcb)
+                {
                     UDFReleaseFcb(IrpContext, Fcb);
                 }
             }
         }
 
-try_exit: NOTHING;
-
-    } _SEH2_FINALLY {
-
-    } _SEH2_END; // end of "__finally" processing
+    try_exit:
+        NOTHING;
+    }
+    _SEH2_FINALLY
+    {
+    }
+    _SEH2_END; // end of "__finally" processing
 
     // Always complete this request with STATUS_SUCCESS.
 
     UDFCompleteRequest(IrpContext, Irp, STATUS_SUCCESS);
 
-    if (PotentialVcbTeardown) {
+    if (PotentialVcbTeardown)
+    {
 
         UDFReleaseUdfData(IrpContext);
     }
@@ -244,9 +247,7 @@ try_exit: NOTHING;
 } // end UDFCommonClose()
 
 PIRP_CONTEXT
-UDFRemoveClose(
-    _In_opt_ PVCB Vcb
-    )
+UDFRemoveClose(_In_opt_ PVCB Vcb)
 
 /*++
 
@@ -287,18 +288,18 @@ Return Value:
 
     Entry = UdfData.AsyncCloseQueue.Flink;
 
-    while (Entry != &UdfData.AsyncCloseQueue) {
+    while (Entry != &UdfData.AsyncCloseQueue)
+    {
 
         // Extract the IrpContext.
 
-        NextIrpContext = CONTAINING_RECORD(Entry,
-                                           struct IRP_CONTEXT,
-                                           WorkQueueItem.List);
+        NextIrpContext = CONTAINING_RECORD(Entry, struct IRP_CONTEXT, WorkQueueItem.List);
 
         // If no Vcb was specified or this Vcb is for our volume
         // then perform the close.
 
-        if (!ARGUMENT_PRESENT(Vcb) || (NextIrpContext->Vcb == Vcb)) {
+        if (!ARGUMENT_PRESENT(Vcb) || (NextIrpContext->Vcb == Vcb))
+        {
 
             RemoveEntryList(Entry);
             UdfData.AsyncCloseCount -= 1;
@@ -319,24 +320,25 @@ Return Value:
     //  a Vcb or the delayed close operation is active.
 
     if ((IrpContext == NULL) &&
-        (ARGUMENT_PRESENT( Vcb ) ||
-        (UdfData.ReduceDelayedClose &&
-        (UdfData.DelayedCloseCount > UdfData.MinDelayedCloseCount)))) {
+        (ARGUMENT_PRESENT(Vcb) || (UdfData.ReduceDelayedClose &&
+                                   (UdfData.DelayedCloseCount > UdfData.MinDelayedCloseCount))))
+    {
 
         Entry = UdfData.DelayedCloseQueue.Flink;
 
-        while (Entry != &UdfData.DelayedCloseQueue) {
+        while (Entry != &UdfData.DelayedCloseQueue)
+        {
 
             // Extract the IrpContext.
 
-            NextIrpContextLite = CONTAINING_RECORD( Entry,
-                                                    struct IRP_CONTEXT_LITE,
-                                                    DelayedCloseLinks );
+            NextIrpContextLite =
+                CONTAINING_RECORD(Entry, struct IRP_CONTEXT_LITE, DelayedCloseLinks);
 
             //  If no Vcb was specified or this Vcb is for our volume
             //  then perform the close.
 
-            if (!ARGUMENT_PRESENT(Vcb) || (NextIrpContextLite->Fcb->Vcb == Vcb)) {
+            if (!ARGUMENT_PRESENT(Vcb) || (NextIrpContextLite->Fcb->Vcb == Vcb))
+            {
 
                 RemoveEntryList(Entry);
                 UdfData.DelayedCloseCount -= 1;
@@ -357,7 +359,8 @@ Return Value:
     // If the Vcb wasn't specified and we couldn't find an entry
     // then turn off the Fsp thread.
 
-    if (!ARGUMENT_PRESENT( Vcb ) && (IrpContext == NULL)) {
+    if (!ARGUMENT_PRESENT(Vcb) && (IrpContext == NULL))
+    {
 
         UdfData.FspCloseActive = FALSE;
         UdfData.ReduceDelayedClose = FALSE;
@@ -371,10 +374,7 @@ Return Value:
 }
 
 VOID
-UDFInitializeStackIrpContext(
-    _Out_ PIRP_CONTEXT IrpContext,
-    _In_ PIRP_CONTEXT_LITE IrpContextLite
-    )
+UDFInitializeStackIrpContext(_Out_ PIRP_CONTEXT IrpContext, _In_ PIRP_CONTEXT_LITE IrpContextLite)
 
 /*++
 
@@ -401,7 +401,7 @@ Return Value:
 
     // Zero and then initialize the structure.
 
-    RtlZeroMemory( IrpContext, sizeof( struct IRP_CONTEXT ));
+    RtlZeroMemory(IrpContext, sizeof(struct IRP_CONTEXT));
 
     // Set the proper node type code and node byte size
 
@@ -410,7 +410,7 @@ Return Value:
 
     // Note that this is from the stack.
 
-    SetFlag( IrpContext->Flags, IRP_CONTEXT_FLAG_ON_STACK );
+    SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_ON_STACK);
 
     // Copy RealDevice for workque algorithms.
 
@@ -431,15 +431,12 @@ Return Value:
     return;
 }
 
-_Requires_lock_held_(_Global_critical_region_)
-BOOLEAN
-UDFCommonClosePrivate(
+_Requires_lock_held_(_Global_critical_region_) BOOLEAN UDFCommonClosePrivate(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PVCB Vcb,
     _In_ PFCB Fcb,
     _In_ ULONG UserReference,
-    _In_ BOOLEAN FromFsd
-)
+    _In_ BOOLEAN FromFsd)
 
 /*++
 
@@ -489,9 +486,11 @@ Return Value:
     // and let our caller know he should post the request to the async
     // queue.
 
-    if (UDFAcquireVcbShared(IrpContext, Vcb, FromFsd)) {
+    if (UDFAcquireVcbShared(IrpContext, Vcb, FromFsd))
+    {
 
-        if (!UDFAcquireFcbExclusive(IrpContext, Fcb, FromFsd)) {
+        if (!UDFAcquireFcbExclusive(IrpContext, Fcb, FromFsd))
+        {
 
             // We couldn't get the Fcb.  Release the Vcb and let our caller
             // know to post this request.
@@ -500,9 +499,10 @@ Return Value:
             return FALSE;
         }
 
-    // We didn't get the Vcb.  Let our caller know to post this request.
-
-    } else {
+        // We didn't get the Vcb.  Let our caller know to post this request.
+    }
+    else
+    {
 
         return FALSE;
     }
@@ -519,11 +519,13 @@ Return Value:
 
     UDFTeardownStructures(IrpContext, Fcb, FALSE, &RemovedFcb);
 
-    if (!RemovedFcb) {
+    if (!RemovedFcb)
+    {
 
         UDFReleaseFcb(IrpContext, Fcb);
     }
-    else {
+    else
+    {
         _Analysis_assume_lock_not_held_(Fcb->FcbNonpaged->FcbResource);
     }
 
@@ -535,12 +537,8 @@ Return Value:
     return TRUE;
 }
 
-
 static VOID
-UDFRunCloseQueue(
-    _In_opt_ PVCB Vcb,
-    BOOLEAN AllowBatch
-    )
+UDFRunCloseQueue(_In_opt_ PVCB Vcb, BOOLEAN AllowBatch)
 
 /*++
 
@@ -583,12 +581,14 @@ Return Value:
 
     // Continue processing until there are no more closes to process.
 
-    while ((IrpContext = UDFRemoveClose(Vcb)) != NULL) {
+    while ((IrpContext = UDFRemoveClose(Vcb)) != NULL)
+    {
 
         // If we don't have an IrpContext then use the one on the stack.
         // Initialize it for this request.
 
-        if (SafeNodeType(IrpContext) != UDF_NODE_TYPE_IRP_CONTEXT) {
+        if (SafeNodeType(IrpContext) != UDF_NODE_TYPE_IRP_CONTEXT)
+        {
 
             // Update the local values from the IrpContextLite.
 
@@ -598,8 +598,7 @@ Return Value:
             // Update the stack irp context with the values from the
             // IrpContextLite.
 
-            UDFInitializeStackIrpContext(&StackIrpContext,
-                                         (PIRP_CONTEXT_LITE)IrpContext);
+            UDFInitializeStackIrpContext(&StackIrpContext, (PIRP_CONTEXT_LITE)IrpContext);
 
             // Free the IrpContextLite.
 
@@ -609,16 +608,17 @@ Return Value:
 
             IrpContext = &StackIrpContext;
 
-        //  Otherwise cleanup the existing IrpContext.
-
-        } else {
+            //  Otherwise cleanup the existing IrpContext.
+        }
+        else
+        {
 
             //  Remember the Fcb and user reference count.
 
-            Fcb = (PFCB) IrpContext->Irp;
+            Fcb = (PFCB)IrpContext->Irp;
             IrpContext->Irp = NULL;
 
-            UserReference = (ULONG) IrpContext->ExceptionStatus;
+            UserReference = (ULONG)IrpContext->ExceptionStatus;
             IrpContext->ExceptionStatus = STATUS_SUCCESS;
         }
 
@@ -627,15 +627,15 @@ Return Value:
         // We have an IrpContext.  Now we need to set the top level thread
         // context.
 
-        SetFlag(IrpContext->Flags, IRP_CONTEXT_FSP_FLAGS |
-                                   IRP_CONTEXT_FLAG_METADATA_WRITER);
+        SetFlag(IrpContext->Flags, IRP_CONTEXT_FSP_FLAGS | IRP_CONTEXT_FLAG_METADATA_WRITER);
 
         //  If we were given a Vcb then there is a request on top of this.
 
-        if (ARGUMENT_PRESENT(Vcb)) {
+        if (ARGUMENT_PRESENT(Vcb))
+        {
 
-            ClearFlag(IrpContext->Flags,
-                      IRP_CONTEXT_FLAG_TOP_LEVEL | IRP_CONTEXT_FLAG_TOP_LEVEL_UDFS);
+            ClearFlag(
+                IrpContext->Flags, IRP_CONTEXT_FLAG_TOP_LEVEL | IRP_CONTEXT_FLAG_TOP_LEVEL_UDFS);
         }
 
         UDFSetThreadContext(IrpContext, &ThreadContext);
@@ -651,36 +651,37 @@ Return Value:
         //  to do here is prevent this routine starving other threads which
         //  may need this Vcb exclusively.
         //
-        //  Note that the check for potential teardown below is unsafe.  We'll 
+        //  Note that the check for potential teardown below is unsafe.  We'll
         //  repeat later within the cddata lock.
 
-        PotentialVcbTeardown = !ARGUMENT_PRESENT( Vcb ) &&
-                               (Fcb->Vcb->VcbCondition != VcbMounted) &&
+        PotentialVcbTeardown = !ARGUMENT_PRESENT(Vcb) && (Fcb->Vcb->VcbCondition != VcbMounted) &&
                                (Fcb->Vcb->VcbCondition != VcbMountInProgress) &&
                                (Fcb->Vcb->VcbCleanup == 0);
 
-        if (PotentialVcbTeardown ||
-            (VcbHoldCount > UdfData.MinDelayedCloseCount) ||
-            (Fcb->Vcb != CurrentVcb)) {
+        if (PotentialVcbTeardown || (VcbHoldCount > UdfData.MinDelayedCloseCount) ||
+            (Fcb->Vcb != CurrentVcb))
+        {
 
-            if (CurrentVcb != NULL) {
+            if (CurrentVcb != NULL)
+            {
 
                 UDFReleaseVcb(IrpContext, CurrentVcb);
             }
 
-            if (PotentialVcbTeardown) {
+            if (PotentialVcbTeardown)
+            {
 
                 UDFAcquireUdfData(IrpContext);
 
                 //  Repeat the checks with global lock held.  The volume could have
                 //  been remounted while we didn't hold the lock.
 
-                PotentialVcbTeardown = !ARGUMENT_PRESENT( Vcb ) &&
-                                       (Fcb->Vcb->VcbCondition != VcbMounted) &&
-                                       (Fcb->Vcb->VcbCondition != VcbMountInProgress) &&
-                                       (Fcb->Vcb->VcbCleanup == 0);
-                                
-                if (!PotentialVcbTeardown)  {
+                PotentialVcbTeardown =
+                    !ARGUMENT_PRESENT(Vcb) && (Fcb->Vcb->VcbCondition != VcbMounted) &&
+                    (Fcb->Vcb->VcbCondition != VcbMountInProgress) && (Fcb->Vcb->VcbCleanup == 0);
+
+                if (!PotentialVcbTeardown)
+                {
 
                     UDFReleaseUdfData(IrpContext);
                 }
@@ -689,15 +690,16 @@ Return Value:
             CurrentVcb = Fcb->Vcb;
 
             _Analysis_assume_(CurrentVcb != NULL);
-            
+
             if (AllowBatch)
                 UDFAcquireVcbExclusive(IrpContext, CurrentVcb, FALSE);
             else
                 UDFAcquireVcbShared(IrpContext, CurrentVcb, FALSE);
 
             VcbHoldCount = 0;
-
-        } else {
+        }
+        else
+        {
 
             VcbHoldCount += 1;
         }
@@ -711,9 +713,10 @@ Return Value:
         //  If the reference count on this Vcb is below our residual reference
         //  then check if we should dismount the volume.
 
-        if (PotentialVcbTeardown) {
+        if (PotentialVcbTeardown)
+        {
 
-            UDFReleaseVcb( IrpContext, CurrentVcb );
+            UDFReleaseVcb(IrpContext, CurrentVcb);
             UDFCheckForDismount(IrpContext, CurrentVcb, FALSE);
 
             CurrentVcb = NULL;
@@ -729,16 +732,15 @@ Return Value:
 
     //  Release any Vcb we may still hold.
 
-    if (CurrentVcb != NULL) {
+    if (CurrentVcb != NULL)
+    {
 
         UDFReleaseVcb(IrpContext, CurrentVcb);
-
     }
 
-#pragma prefast(suppress:26165, "Esp:1153")
+#pragma prefast(suppress : 26165, "Esp:1153")
     FsRtlExitFileSystem();
 }
-
 
 /* Background close has no outer FCB locks. Explicit legacy callers may hold
  * one, so they keep their existing shared-VCB/per-file path. */
@@ -768,8 +770,7 @@ UDFQueueClose(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PFCB Fcb,
     _In_ ULONG UserReference,
-    _In_ BOOLEAN DelayedClose
-    )
+    _In_ BOOLEAN DelayedClose)
 {
     PIRP_CONTEXT_LITE IrpContextLite = NULL;
     BOOLEAN StartWorker = FALSE;
@@ -782,7 +783,8 @@ UDFQueueClose(
     // Start with the delayed queue request.  We can move this to the async
     // queue if there is an allocation failure.
 
-    if (DelayedClose) {
+    if (DelayedClose)
+    {
 
         // Try to allocate non-paged pool for the IRP_CONTEXT_LITE.
 
@@ -801,7 +803,8 @@ UDFQueueClose(
 
     // If we have an IrpContext then put the request on the delayed close queue.
 
-    if (IrpContextLite != NULL) {
+    if (IrpContextLite != NULL)
+    {
 
         // Initialize the IrpContextLite.
 
@@ -814,22 +817,23 @@ UDFQueueClose(
         // Add this to the delayed close list and increment
         // the count.
 
-        UDF_METADATA_COUNT(Fcb->Vcb,36);
+        UDF_METADATA_COUNT(Fcb->Vcb, 36);
         ASSERT(!Fcb->MetadataCloseQueued);
         InterlockedExchange(&Fcb->MetadataCloseQueued, 1);
-        InsertTailList(&UdfData.DelayedCloseQueue,
-                       &IrpContextLite->DelayedCloseLinks);
+        InsertTailList(&UdfData.DelayedCloseQueue, &IrpContextLite->DelayedCloseLinks);
 
         UdfData.DelayedCloseCount += 1;
 
         // If we are above our threshold then start the delayed
         // close operation.
 
-        if (UdfData.DelayedCloseCount > UdfData.MaxDelayedCloseCount) {
+        if (UdfData.DelayedCloseCount > UdfData.MaxDelayedCloseCount)
+        {
 
             UdfData.ReduceDelayedClose = TRUE;
 
-            if (!UdfData.FspCloseActive) {
+            if (!UdfData.FspCloseActive)
+            {
 
                 UdfData.FspCloseActive = TRUE;
                 StartWorker = TRUE;
@@ -844,9 +848,10 @@ UDFQueueClose(
 
         UDFCompleteRequest(IrpContext, NULL, STATUS_SUCCESS);
 
-    // Otherwise drop into the async case below.
-
-    } else {
+        // Otherwise drop into the async case below.
+    }
+    else
+    {
 
         // Store the information about the file object into the IrpContext.
 
@@ -855,15 +860,15 @@ UDFQueueClose(
 
         // Add this to the async close list and increment the count.
 
-        InsertTailList(&UdfData.AsyncCloseQueue,
-                       &IrpContext->WorkQueueItem.List);
+        InsertTailList(&UdfData.AsyncCloseQueue, &IrpContext->WorkQueueItem.List);
 
         UdfData.AsyncCloseCount += 1;
-        UDF_METADATA_COUNT(Fcb->Vcb,37);
+        UDF_METADATA_COUNT(Fcb->Vcb, 37);
 
         // Remember to start the Fsp close thread if not currently started.
 
-        if (!UdfData.FspCloseActive) {
+        if (!UdfData.FspCloseActive)
+        {
 
             UdfData.FspCloseActive = TRUE;
 
@@ -873,16 +878,15 @@ UDFQueueClose(
         //  Unlock the CdData.
 
         UDFUnlockUdfData();
-
     }
 
     // Start the FspClose thread if we need to.
 
-    if (StartWorker) {
+    if (StartWorker)
+    {
 
         ExQueueWorkItem(&UdfData.CloseItem, CriticalWorkQueue);
     }
 
     return;
 } // end UDFQueueDelayedClose()
-

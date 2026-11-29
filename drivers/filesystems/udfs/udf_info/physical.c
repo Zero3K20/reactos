@@ -13,9 +13,8 @@
    Contains code that implement read/write operations for physical device
 */
 
-#include            "udf.h"
+#include "udf.h"
 // define the file specific bug-check id
-#define         UDF_BUG_CHECK_ID        UDF_FILE_PHYSICAL
+#define UDF_BUG_CHECK_ID UDF_FILE_PHYSICAL
 
 #include "Include/phys_lib.c"
-

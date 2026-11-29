@@ -4,51 +4,48 @@
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
-*
-* File: Fastio.cpp
-*
-* Module: UDF File System Driver (Kernel mode execution only)
-*
-* Description:
-*   Contains code to handle the various "fast-io" calls.
-*
-*************************************************************************/
+ *
+ * File: Fastio.cpp
+ *
+ * Module: UDF File System Driver (Kernel mode execution only)
+ *
+ * Description:
+ *   Contains code to handle the various "fast-io" calls.
+ *
+ *************************************************************************/
 
-#include            "udffs.h"
+#include "udffs.h"
 
 // define the file specific bug-check id
-#define         UDF_BUG_CHECK_ID                UDF_FILE_FAST_IO
-
-
+#define UDF_BUG_CHECK_ID UDF_FILE_FAST_IO
 
 /*************************************************************************
-*
-* Function: UDFFastIoCheckIfPossible()
-*
-* Description:
-*   To fast-io or not to fast-io, that is the question ...
-*   This routine helps the I/O Manager determine whether the FSD wishes
-*   to permit fast-io on a specific file stream.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: TRUE/FALSE
-*
-*************************************************************************/
+ *
+ * Function: UDFFastIoCheckIfPossible()
+ *
+ * Description:
+ *   To fast-io or not to fast-io, that is the question ...
+ *   This routine helps the I/O Manager determine whether the FSD wishes
+ *   to permit fast-io on a specific file stream.
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: TRUE/FALSE
+ *
+ *************************************************************************/
 BOOLEAN
 NTAPI
 UDFFastIoCheckIfPossible(
-    IN PFILE_OBJECT             FileObject,
-    IN PLARGE_INTEGER           FileOffset,
-    IN ULONG                    Length,
-    IN BOOLEAN                  Wait,
-    IN ULONG                    LockKey,
-    IN BOOLEAN                  CheckForReadOperation,
-    OUT PIO_STATUS_BLOCK        IoStatus,
-    IN PDEVICE_OBJECT           DeviceObject
-    )
+    IN PFILE_OBJECT FileObject,
+    IN PLARGE_INTEGER FileOffset,
+    IN ULONG Length,
+    IN BOOLEAN Wait,
+    IN ULONG LockKey,
+    IN BOOLEAN CheckForReadOperation,
+    OUT PIO_STATUS_BLOCK IoStatus,
+    IN PDEVICE_OBJECT DeviceObject)
 {
     BOOLEAN ReturnedStatus = FALSE;
     PFCB Fcb;
@@ -62,7 +59,8 @@ UDFFastIoCheckIfPossible(
     // Decode the type of file object we're being asked to process and
     // make sure that is is only a user file open.
 
-    if (UDFDecodeFileObject(FileObject, &Fcb, &Ccb) != UserFileOpen) {
+    if (UDFDecodeFileObject(FileObject, &Fcb, &Ccb) != UserFileOpen)
+    {
 
         return FALSE;
     }
@@ -74,28 +72,26 @@ UDFFastIoCheckIfPossible(
     // Based on whether this is a read or write operation we call
     // fsrtl check for read/write
 
-    if (CheckForReadOperation) {
+    if (CheckForReadOperation)
+    {
 
         if (Fcb->FileLock == NULL ||
-            FsRtlFastCheckLockForRead(Fcb->FileLock,
-                                      FileOffset,
-                                      &IoLength,
-                                      LockKey,
-                                      FileObject,
-                                      PsGetCurrentProcess())) {
+            FsRtlFastCheckLockForRead(
+                Fcb->FileLock, FileOffset, &IoLength, LockKey, FileObject, PsGetCurrentProcess()))
+        {
 
             ReturnedStatus = TRUE;
         }
-    } else {
+    }
+    else
+    {
 
         if (Fcb->FileLock == NULL ||
-            (!FlagOn(Fcb->Vcb->VcbState, VCB_STATE_MEDIA_WRITE_PROTECT | VCB_STATE_VOLUME_READ_ONLY) &&
-            FsRtlFastCheckLockForWrite(Fcb->FileLock,
-                                       FileOffset,
-                                       &IoLength,
-                                       LockKey,
-                                       FileObject,
-                                       PsGetCurrentProcess()))) {
+            (!FlagOn(
+                 Fcb->Vcb->VcbState, VCB_STATE_MEDIA_WRITE_PROTECT | VCB_STATE_VOLUME_READ_ONLY) &&
+             FsRtlFastCheckLockForWrite(
+                 Fcb->FileLock, FileOffset, &IoLength, LockKey, FileObject, PsGetCurrentProcess())))
+        {
 
             ReturnedStatus = TRUE;
         }
@@ -109,18 +105,17 @@ UDFFastIoCheckIfPossible(
  */
 FAST_IO_POSSIBLE
 NTAPI
-UDFIsFastIoPossible(
-    IN PFCB Fcb
-    )
+UDFIsFastIoPossible(IN PFCB Fcb)
 {
     if (Fcb->Vcb->VcbCondition != VcbMounted /*||
-        !FsRtlOplockIsFastIoPossible(&(Fcb->Oplock))*/ ) {
+        !FsRtlOplockIsFastIoPossible(&(Fcb->Oplock))*/ )
+    {
 
         return FastIoIsNotPossible;
     }
 
-    if ((Fcb->FileLock != NULL) &&
-        FsRtlAreThereCurrentFileLocks(Fcb->FileLock)) {
+    if ((Fcb->FileLock != NULL) && FsRtlAreThereCurrentFileLocks(Fcb->FileLock))
+    {
 
         return FastIoIsQuestionable;
     }
@@ -129,31 +124,30 @@ UDFIsFastIoPossible(
 } // end UDFIsFastIoPossible()
 
 /*************************************************************************
-*
-* Function: UDFFastIoQueryBasicInfo()
-*
-* Description:
-*   Bypass the traditional IRP method to perform a query basic
-*   information operation.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: TRUE/FALSE
-*
-*************************************************************************/
+ *
+ * Function: UDFFastIoQueryBasicInfo()
+ *
+ * Description:
+ *   Bypass the traditional IRP method to perform a query basic
+ *   information operation.
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: TRUE/FALSE
+ *
+ *************************************************************************/
 BOOLEAN
 NTAPI
 UDFFastIoQueryBasicInfo(
-    IN PFILE_OBJECT             FileObject,
-    IN BOOLEAN                  Wait,
+    IN PFILE_OBJECT FileObject,
+    IN BOOLEAN Wait,
     OUT PFILE_BASIC_INFORMATION Buffer,
-    OUT PIO_STATUS_BLOCK        IoStatus,
-    IN PDEVICE_OBJECT           DeviceObject
-    )
+    OUT PIO_STATUS_BLOCK IoStatus,
+    IN PDEVICE_OBJECT DeviceObject)
 {
-    BOOLEAN ReturnedStatus = FALSE;     // fast i/o failed/not allowed
+    BOOLEAN ReturnedStatus = FALSE; // fast i/o failed/not allowed
     TYPE_OF_OPEN TypeOfOpen;
     NTSTATUS Status = STATUS_SUCCESS;
     LONG Length = sizeof(FILE_BASIC_INFORMATION);
@@ -168,8 +162,8 @@ UDFFastIoQueryBasicInfo(
 
     // We only support this request on user file or directory objects.
 
-    if ((TypeOfOpen != UserFileOpen) &&
-        (TypeOfOpen != UserDirectoryOpen)) {
+    if ((TypeOfOpen != UserFileOpen) && (TypeOfOpen != UserDirectoryOpen))
+    {
 
         return FALSE;
     }
@@ -181,57 +175,66 @@ UDFFastIoQueryBasicInfo(
 
     // if the file is already opended we can satisfy this request
     // immediately 'cause all the data we need must be cached
-    _SEH2_TRY {
+    _SEH2_TRY
+    {
 
         FcbAcquired = UDFAcquireFcbShared(NULL, Fcb, TRUE);
 
-        if (FcbAcquired) {
+        if (FcbAcquired)
+        {
 
             // Verify FCB operation
-            if (UDFVerifyFcbOperation(NULL, Fcb, Ccb)) {
+            if (UDFVerifyFcbOperation(NULL, Fcb, Ccb))
+            {
 
                 ReturnedStatus =
-                    ((Status = UDFGetBasicInformation(FileObject, Fcb, Buffer, &Length)) == STATUS_SUCCESS);
+                    ((Status = UDFGetBasicInformation(FileObject, Fcb, Buffer, &Length)) ==
+                     STATUS_SUCCESS);
 
                 IoStatus->Status = Status;
 
-                if (ReturnedStatus) {
+                if (ReturnedStatus)
+                {
                     IoStatus->Information = sizeof(FILE_BASIC_INFORMATION);
-                } else {
+                }
+                else
+                {
                     IoStatus->Information = 0;
                 }
             }
         }
-    } _SEH2_FINALLY {
+    }
+    _SEH2_FINALLY
+    {
 
-        if (FcbAcquired) {
+        if (FcbAcquired)
+        {
             UDFReleaseFcb(NULL, Fcb);
             FcbAcquired = FALSE;
         }
 
         FsRtlExitFileSystem();
-
-    } _SEH2_END;
+    }
+    _SEH2_END;
 
     return ReturnedStatus;
 } // end UDFFastIoQueryBasicInfo()
 
-
 /*************************************************************************
-*
-* Function: UDFFastIoQueryStdInfo()
-*
-* Description:
-*   Bypass the traditional IRP method to perform a query standard
-*   information operation.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: TRUE/FALSE
-*
-*************************************************************************/
+ *
+ * Function: UDFFastIoQueryStdInfo()
+ *
+ * Description:
+ *   Bypass the traditional IRP method to perform a query standard
+ *   information operation.
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: TRUE/FALSE
+ *
+ *************************************************************************/
 BOOLEAN
 NTAPI
 UDFFastIoQueryStdInfo(
@@ -241,7 +244,7 @@ UDFFastIoQueryStdInfo(
     OUT PIO_STATUS_BLOCK IoStatus,
     IN PDEVICE_OBJECT DeviceObject)
 {
-    BOOLEAN ReturnedStatus = FALSE;     // fast i/o failed/not allowed
+    BOOLEAN ReturnedStatus = FALSE; // fast i/o failed/not allowed
     TYPE_OF_OPEN TypeOfOpen;
     NTSTATUS Status = STATUS_SUCCESS;
     LONG Length = sizeof(FILE_STANDARD_INFORMATION);
@@ -256,8 +259,8 @@ UDFFastIoQueryStdInfo(
 
     // We only support this request on user file or directory objects.
 
-    if ((TypeOfOpen != UserFileOpen) &&
-        (TypeOfOpen != UserDirectoryOpen)) {
+    if ((TypeOfOpen != UserFileOpen) && (TypeOfOpen != UserDirectoryOpen))
+    {
 
         return FALSE;
     }
@@ -267,38 +270,46 @@ UDFFastIoQueryStdInfo(
 
     FsRtlEnterFileSystem();
 
-    _SEH2_TRY{
+    _SEH2_TRY
+    {
 
         FcbAcquired = UDFAcquireFcbShared(NULL, Fcb, TRUE);
 
-        if (FcbAcquired) {
+        if (FcbAcquired)
+        {
 
             // Verify FCB operation
-            if (UDFVerifyFcbOperation(NULL, Fcb, Ccb)) {
+            if (UDFVerifyFcbOperation(NULL, Fcb, Ccb))
+            {
 
                 ReturnedStatus =
                     ((Status = UDFGetStandardInformation(Fcb, Buffer, &Length)) == STATUS_SUCCESS);
 
                 IoStatus->Status = Status;
 
-                if (ReturnedStatus) {
+                if (ReturnedStatus)
+                {
                     IoStatus->Information = sizeof(FILE_STANDARD_INFORMATION);
                 }
-                else {
+                else
+                {
                     IoStatus->Information = 0;
                 }
             }
         }
-    } _SEH2_FINALLY{
+    }
+    _SEH2_FINALLY
+    {
 
-        if (FcbAcquired) {
+        if (FcbAcquired)
+        {
             UDFReleaseFcb(NULL, Fcb);
             FcbAcquired = FALSE;
         }
 
         FsRtlExitFileSystem();
-
-    } _SEH2_END;
+    }
+    _SEH2_END;
 
     return ReturnedStatus;
 } // end UDFFastIoQueryStdInfo()
@@ -307,10 +318,9 @@ NTSTATUS
 NTAPI
 UDFFilterCallbackAcquireForCreateSection(
     IN PFS_FILTER_CALLBACK_DATA CallbackData,
-    IN PVOID *CompletionContext
-    )
+    IN PVOID *CompletionContext)
 {
-    UNREFERENCED_PARAMETER(CompletionContext);	
+    UNREFERENCED_PARAMETER(CompletionContext);
 
     NT_ASSERT(CallbackData->Operation == FS_FILTER_ACQUIRE_FOR_SECTION_SYNCHRONIZATION);
     NT_ASSERT(CallbackData->SizeOfFsFilterCallbackData == sizeof(FS_FILTER_CALLBACK_DATA));
@@ -325,39 +335,40 @@ UDFFilterCallbackAcquireForCreateSection(
     // Return the appropriate status based on the type of synchronization and whether anyone
     // has write access to this file.
 
-    if (CallbackData->Parameters.AcquireForSectionSynchronization.SyncType != SyncTypeCreateSection) {
+    if (CallbackData->Parameters.AcquireForSectionSynchronization.SyncType != SyncTypeCreateSection)
+    {
 
         return STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY;
-
-    } else if (Fcb->ShareAccess.Writers == 0) {
+    }
+    else if (Fcb->ShareAccess.Writers == 0)
+    {
 
         return STATUS_FILE_LOCKED_WITH_ONLY_READERS;
-
-    } else {
+    }
+    else
+    {
 
         return STATUS_FILE_LOCKED_WITH_WRITERS;
     }
 }
 
 /*************************************************************************
-*
-* Function: UDFFastIoRelCreateSec()
-*
-* Description:
-*   Not really a fast-io operation. Used by the VMM to release FSD resources
-*   after processing a file map (create section object) request.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: None
-*
-*************************************************************************/
-VOID
-NTAPI
-UDFFastIoRelCreateSec(
-    IN PFILE_OBJECT FileObject)
+ *
+ * Function: UDFFastIoRelCreateSec()
+ *
+ * Description:
+ *   Not really a fast-io operation. Used by the VMM to release FSD resources
+ *   after processing a file map (create section object) request.
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: None
+ *
+ *************************************************************************/
+VOID NTAPI
+UDFFastIoRelCreateSec(IN PFILE_OBJECT FileObject)
 {
     PFCB Fcb = (PFCB)(FileObject->FsContext);
 
@@ -369,28 +380,26 @@ UDFFastIoRelCreateSec(
     return;
 } // end UDFFastIoRelCreateSec()
 
-
 /*************************************************************************
-*
-* Function: UDFAcqLazyWrite()
-*
-* Description:
-*   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
-*   resources before performing a delayed write (write behind/lazy write)
-*   operation.
-*   NOTE: this function really must succeed since the Cache Manager will
-*           typically ignore failure and continue on ...
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: TRUE/FALSE (Cache Manager does not tolerate FALSE well)
-*
-*************************************************************************/
-BOOLEAN NTAPI UDFAcqLazyWrite(
-    IN PVOID   Context,
-    IN BOOLEAN Wait)
+ *
+ * Function: UDFAcqLazyWrite()
+ *
+ * Description:
+ *   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
+ *   resources before performing a delayed write (write behind/lazy write)
+ *   operation.
+ *   NOTE: this function really must succeed since the Cache Manager will
+ *           typically ignore failure and continue on ...
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: TRUE/FALSE (Cache Manager does not tolerate FALSE well)
+ *
+ *************************************************************************/
+BOOLEAN NTAPI
+UDFAcqLazyWrite(IN PVOID Context, IN BOOLEAN Wait)
 {
     // The context is whatever we passed to the Cache Manager when invoking
     // the CcInitializeCacheMaps() function. In the case of the UDF FSD
@@ -403,10 +412,13 @@ BOOLEAN NTAPI UDFAcqLazyWrite(
     // (data stored in ICB), acquire exclusively since data shares sector with
     // metadata. For normal files, acquire shared to allow concurrent access.
     // Note: The lazy-writer typically always supplies WAIT set to TRUE.
-    if (Fcb->FcbState & UDF_FCB_EMBEDDED_DATA) {
+    if (Fcb->FcbState & UDF_FCB_EMBEDDED_DATA)
+    {
         if (!UDFAcquireResourceExclusive(&Fcb->FcbNonpaged->FcbResource, Wait))
             return FALSE;
-    } else {
+    }
+    else
+    {
         if (!UDFAcquireResourceShared(&Fcb->FcbNonpaged->FcbResource, Wait))
             return FALSE;
     }
@@ -423,27 +435,24 @@ BOOLEAN NTAPI UDFAcqLazyWrite(
     return TRUE;
 } // end UDFAcqLazyWrite()
 
-
 /*************************************************************************
-*
-* Function: UDFRelLazyWrite()
-*
-* Description:
-*   Not really a fast-io operation. Used by the NT Cache Mgr to release FSD
-*   resources after performing a delayed write (write behind/lazy write)
-*   operation.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: None
-*
-*************************************************************************/
-VOID
-NTAPI
-UDFRelLazyWrite(
-    IN PVOID   Context)
+ *
+ * Function: UDFRelLazyWrite()
+ *
+ * Description:
+ *   Not really a fast-io operation. Used by the NT Cache Mgr to release FSD
+ *   resources after performing a delayed write (write behind/lazy write)
+ *   operation.
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: None
+ *
+ *************************************************************************/
+VOID NTAPI
+UDFRelLazyWrite(IN PVOID Context)
 {
     // The context is whatever we passed to the Cache Manager when invoking
     // the CcInitializeCacheMaps() function. In the case of the UDF FSD
@@ -460,34 +469,30 @@ UDFRelLazyWrite(
     // Release the acquired resource.
     UDFReleaseResource(&Fcb->FcbNonpaged->FcbResource);
 
-    IoSetTopLevelIrp( NULL );
+    IoSetTopLevelIrp(NULL);
     return;
 } // end UDFRelLazyWrite()
 
-
 /*************************************************************************
-*
-* Function: UDFAcqReadAhead()
-*
-* Description:
-*   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
-*   resources before performing a read-ahead operation.
-*   NOTE: this function really must succeed since the Cache Manager will
-*           typically ignore failure and continue on ...
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: TRUE/FALSE (Cache Manager does not tolerate FALSE well)
-*
-*************************************************************************/
+ *
+ * Function: UDFAcqReadAhead()
+ *
+ * Description:
+ *   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
+ *   resources before performing a read-ahead operation.
+ *   NOTE: this function really must succeed since the Cache Manager will
+ *           typically ignore failure and continue on ...
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: TRUE/FALSE (Cache Manager does not tolerate FALSE well)
+ *
+ *************************************************************************/
 BOOLEAN
 NTAPI
-UDFAcqReadAhead(
-    IN PVOID   Context,
-    IN BOOLEAN Wait
-    )
+UDFAcqReadAhead(IN PVOID Context, IN BOOLEAN Wait)
 {
     // The context is whatever we passed to the Cache Manager when invoking
     // the CcInitializeCacheMaps() function. In the case of the UDF FSD
@@ -509,26 +514,23 @@ UDFAcqReadAhead(
 
 } // end UDFAcqReadAhead()
 
-
 /*************************************************************************
-*
-* Function: UDFRelReadAhead()
-*
-* Description:
-*   Not really a fast-io operation. Used by the NT Cache Mgr to release FSD
-*   resources after performing a read-ahead operation.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: None
-*
-*************************************************************************/
-VOID
-NTAPI
-UDFRelReadAhead(
-    IN PVOID  Context)
+ *
+ * Function: UDFRelReadAhead()
+ *
+ * Description:
+ *   Not really a fast-io operation. Used by the NT Cache Mgr to release FSD
+ *   resources after performing a read-ahead operation.
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: None
+ *
+ *************************************************************************/
+VOID NTAPI
+UDFRelReadAhead(IN PVOID Context)
 {
     // The context is whatever we passed to the Cache Manager when invoking
     // the CcInitializeCacheMaps() function. In the case of the UDF FSD
@@ -542,36 +544,36 @@ UDFRelReadAhead(
 
     // Of course, the FSD should undo whatever else seems appropriate at this
     // time.
-    IoSetTopLevelIrp( NULL );
+    IoSetTopLevelIrp(NULL);
 
     return;
 } // end UDFRelReadAhead()
 
 /*************************************************************************
-*
-* Function: UDFFastIoQueryNetInfo()
-*
-* Description:
-*   Get information requested by a redirector across the network. This call
-*   will originate from the LAN Manager server.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: TRUE/FALSE
-*
-*************************************************************************/
+ *
+ * Function: UDFFastIoQueryNetInfo()
+ *
+ * Description:
+ *   Get information requested by a redirector across the network. This call
+ *   will originate from the LAN Manager server.
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: TRUE/FALSE
+ *
+ *************************************************************************/
 BOOLEAN
 NTAPI
 UDFFastIoQueryNetInfo(
-    IN PFILE_OBJECT                                 FileObject,
-    IN BOOLEAN                                      Wait,
-    OUT PFILE_NETWORK_OPEN_INFORMATION              Buffer,
-    OUT PIO_STATUS_BLOCK                            IoStatus,
-    IN PDEVICE_OBJECT                               DeviceObject)
+    IN PFILE_OBJECT FileObject,
+    IN BOOLEAN Wait,
+    OUT PFILE_NETWORK_OPEN_INFORMATION Buffer,
+    OUT PIO_STATUS_BLOCK IoStatus,
+    IN PDEVICE_OBJECT DeviceObject)
 {
-    BOOLEAN ReturnedStatus = FALSE;     // fast i/o failed/not allowed
+    BOOLEAN ReturnedStatus = FALSE; // fast i/o failed/not allowed
     TYPE_OF_OPEN TypeOfOpen;
     NTSTATUS Status = STATUS_SUCCESS;
     LONG Length = sizeof(FILE_NETWORK_OPEN_INFORMATION);
@@ -586,8 +588,8 @@ UDFFastIoQueryNetInfo(
 
     // We only support this request on user file or directory objects.
 
-    if ((TypeOfOpen != UserFileOpen) &&
-        (TypeOfOpen != UserDirectoryOpen)) {
+    if ((TypeOfOpen != UserFileOpen) && (TypeOfOpen != UserDirectoryOpen))
+    {
 
         return FALSE;
     }
@@ -597,57 +599,64 @@ UDFFastIoQueryNetInfo(
 
     FsRtlEnterFileSystem();
 
-    _SEH2_TRY{
+    _SEH2_TRY
+    {
 
         FcbAcquired = UDFAcquireFcbShared(NULL, Fcb, TRUE);
 
-        if (FcbAcquired) {
+        if (FcbAcquired)
+        {
 
             // Verify FCB operation
-            if (UDFVerifyFcbOperation(NULL, Fcb, Ccb)) {
+            if (UDFVerifyFcbOperation(NULL, Fcb, Ccb))
+            {
 
                 ReturnedStatus =
                     ((Status = UDFGetNetworkInformation(Fcb, Buffer, &Length)) == STATUS_SUCCESS);
 
                 IoStatus->Status = Status;
 
-                if (ReturnedStatus) {
+                if (ReturnedStatus)
+                {
                     IoStatus->Information = sizeof(FILE_NETWORK_OPEN_INFORMATION);
                 }
-                else {
+                else
+                {
                     IoStatus->Information = 0;
                 }
             }
         }
-    } _SEH2_FINALLY{
+    }
+    _SEH2_FINALLY
+    {
 
-        if (FcbAcquired) {
+        if (FcbAcquired)
+        {
             UDFReleaseFcb(NULL, Fcb);
             FcbAcquired = FALSE;
         }
 
         FsRtlExitFileSystem();
-
-    } _SEH2_END;
+    }
+    _SEH2_END;
 
     return ReturnedStatus;
 } // end UDFFastIoQueryNetInfo()
 
-
 /*************************************************************************
-*
-* Function: UDFFastIoMdlRead()
-*
-* Description:
-*   Bypass the traditional IRP method to perform a MDL read operation.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: TRUE/FALSE
-*
-*************************************************************************/
+ *
+ * Function: UDFFastIoMdlRead()
+ *
+ * Description:
+ *   Bypass the traditional IRP method to perform a MDL read operation.
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: TRUE/FALSE
+ *
+ *************************************************************************/
 /*BOOLEAN UDFFastIoMdlRead(
 IN PFILE_OBJECT             FileObject,
 IN PLARGE_INTEGER           FileOffset,
@@ -688,23 +697,22 @@ IN PDEVICE_OBJECT           DeviceObject)
     return(ReturnedStatus);
 }*/
 
-
 /*************************************************************************
-*
-* Function: UDFFastIoMdlReadComplete()
-*
-* Description:
-*   Bypass the traditional IRP method to inform the NT Cache Manager and the
-*   FSD that the caller no longer requires the data locked in the system cache
-*   or the MDL to stay around anymore ..
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: TRUE/FALSE
-*
-*************************************************************************/
+ *
+ * Function: UDFFastIoMdlReadComplete()
+ *
+ * Description:
+ *   Bypass the traditional IRP method to inform the NT Cache Manager and the
+ *   FSD that the caller no longer requires the data locked in the system cache
+ *   or the MDL to stay around anymore ..
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: TRUE/FALSE
+ *
+ *************************************************************************/
 /*BOOLEAN UDFFastIoMdlReadComplete(
 IN PFILE_OBJECT             FileObject,
 OUT PMDL                            MdlChain,
@@ -740,21 +748,20 @@ IN PDEVICE_OBJECT               DeviceObject)
     return(ReturnedStatus);
 }*/
 
-
 /*************************************************************************
-*
-* Function: UDFFastIoPrepareMdlWrite()
-*
-* Description:
-*   Bypass the traditional IRP method to prepare for a MDL write operation.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: TRUE/FALSE
-*
-*************************************************************************/
+ *
+ * Function: UDFFastIoPrepareMdlWrite()
+ *
+ * Description:
+ *   Bypass the traditional IRP method to prepare for a MDL write operation.
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: TRUE/FALSE
+ *
+ *************************************************************************/
 /*BOOLEAN
 UDFFastIoPrepareMdlWrite(
     IN PFILE_OBJECT      FileObject,
@@ -796,23 +803,22 @@ UDFFastIoPrepareMdlWrite(
     return(ReturnedStatus);
 }*/
 
-
 /*************************************************************************
-*
-* Function: UDFFastIoMdlWriteComplete()
-*
-* Description:
-*   Bypass the traditional IRP method to inform the NT Cache Manager and the
-*   FSD that the caller has updated the contents of the MDL. This data can
-*   now be asynchronously written out to secondary storage by the Cache Mgr.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: TRUE/FALSE
-*
-*************************************************************************/
+ *
+ * Function: UDFFastIoMdlWriteComplete()
+ *
+ * Description:
+ *   Bypass the traditional IRP method to inform the NT Cache Manager and the
+ *   FSD that the caller has updated the contents of the MDL. This data can
+ *   now be asynchronously written out to secondary storage by the Cache Mgr.
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: TRUE/FALSE
+ *
+ *************************************************************************/
 /*BOOLEAN UDFFastIoMdlWriteComplete(
 IN PFILE_OBJECT             FileObject,
 IN PLARGE_INTEGER               FileOffset,
@@ -849,28 +855,27 @@ IN PDEVICE_OBJECT               DeviceObject)
     return(ReturnedStatus);
 }*/
 
-
 /*************************************************************************
-*
-* Function: UDFFastIoAcqModWrite()
-*
-* Description:
-*   Not really a fast-io operation. Used by the VMM to acquire FSD resources
-*   before initiating a write operation via the Modified Page/Block Writer.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: STATUS_SUCCESS/Error (__try not to return an error, will 'ya ? :-)
-*
-*************************************************************************/
+ *
+ * Function: UDFFastIoAcqModWrite()
+ *
+ * Description:
+ *   Not really a fast-io operation. Used by the VMM to acquire FSD resources
+ *   before initiating a write operation via the Modified Page/Block Writer.
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: STATUS_SUCCESS/Error (__try not to return an error, will 'ya ? :-)
+ *
+ *************************************************************************/
 NTSTATUS
 NTAPI
 UDFFastIoAcqModWrite(
-    IN PFILE_OBJECT   FileObject,
+    IN PFILE_OBJECT FileObject,
     IN PLARGE_INTEGER EndingOffset,
-    OUT PERESOURCE    *ResourceToRelease,
+    OUT PERESOURCE *ResourceToRelease,
     IN PDEVICE_OBJECT DeviceObject)
 {
     PFCB Fcb = (PFCB)FileObject->FsContext;
@@ -900,13 +905,17 @@ UDFFastIoAcqModWrite(
     // For embedded data files, acquire exclusive since data shares sector with metadata
     // For normal files, shared is enough
     BOOLEAN Acquired;
-    if (Fcb->FcbState & UDF_FCB_EMBEDDED_DATA) {
+    if (Fcb->FcbState & UDF_FCB_EMBEDDED_DATA)
+    {
         Acquired = UDFAcquireResourceExclusive(&Fcb->FcbNonpaged->FcbResource, FALSE);
-    } else {
+    }
+    else
+    {
         Acquired = UDFAcquireResourceShared(&Fcb->FcbNonpaged->FcbResource, FALSE);
     }
 
-    if (!Acquired) {
+    if (!Acquired)
+    {
         return STATUS_CANT_WAIT;
     }
 
@@ -915,29 +924,25 @@ UDFFastIoAcqModWrite(
     return STATUS_SUCCESS;
 } // end UDFFastIoAcqModWrite()
 
-
 /*************************************************************************
-*
-* Function: UDFFastIoAcqCcFlush()
-*
-* Description:
-*   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
-*   resources before performing a CcFlush() operation on a specific file
-*   stream.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: STATUS_SUCCESS/Error
-*
-*************************************************************************/
+ *
+ * Function: UDFFastIoAcqCcFlush()
+ *
+ * Description:
+ *   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
+ *   resources before performing a CcFlush() operation on a specific file
+ *   stream.
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: STATUS_SUCCESS/Error
+ *
+ *************************************************************************/
 NTSTATUS
 NTAPI
-UDFFastIoAcqCcFlush(
-    IN PFILE_OBJECT FileObject,
-    IN PDEVICE_OBJECT DeviceObject
-    )
+UDFFastIoAcqCcFlush(IN PFILE_OBJECT FileObject, IN PDEVICE_OBJECT DeviceObject)
 {
 
     // Once again, the hack for making this look like
@@ -948,9 +953,10 @@ UDFFastIoAcqCcFlush(
     // the file this way underneath of the cache.
 
     NT_ASSERT(IoGetTopLevelIrp() != (PIRP)FSRTL_CACHE_TOP_LEVEL_IRP);
-    
-    if (IoGetTopLevelIrp() == NULL) {
-        
+
+    if (IoGetTopLevelIrp() == NULL)
+    {
+
         IoSetTopLevelIrp((PIRP)FSRTL_CACHE_TOP_LEVEL_IRP);
     }
 
@@ -961,9 +967,12 @@ UDFFastIoAcqCcFlush(
 
     // For embedded data files, acquire exclusive since data shares sector with metadata
     // For normal files, shared is enough
-    if (Fcb->FcbState & UDF_FCB_EMBEDDED_DATA) {
+    if (Fcb->FcbState & UDF_FCB_EMBEDDED_DATA)
+    {
         UDFAcquireResourceExclusive(&Fcb->FcbNonpaged->FcbResource, TRUE);
-    } else {
+    }
+    else
+    {
         UDFAcquireResourceShared(&Fcb->FcbNonpaged->FcbResource, TRUE);
     }
 
@@ -972,31 +981,29 @@ UDFFastIoAcqCcFlush(
 } // end UDFFastIoAcqCcFlush()
 
 /*************************************************************************
-*
-* Function: UDFFastIoRelCcFlush()
-*
-* Description:
-*   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
-*   resources before performing a CcFlush() operation on a specific file
-*   stream.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: STATUS_SUCCESS/Error
-*
-*************************************************************************/
+ *
+ * Function: UDFFastIoRelCcFlush()
+ *
+ * Description:
+ *   Not really a fast-io operation. Used by the NT Cache Mgr to acquire FSD
+ *   resources before performing a CcFlush() operation on a specific file
+ *   stream.
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: STATUS_SUCCESS/Error
+ *
+ *************************************************************************/
 NTSTATUS
 NTAPI
-UDFFastIoRelCcFlush(
-    IN PFILE_OBJECT         FileObject,
-    IN PDEVICE_OBJECT       DeviceObject
-    )
+UDFFastIoRelCcFlush(IN PFILE_OBJECT FileObject, IN PDEVICE_OBJECT DeviceObject)
 {
     //  Clear up our hint.
-    
-    if (IoGetTopLevelIrp() == (PIRP)FSRTL_CACHE_TOP_LEVEL_IRP) {
+
+    if (IoGetTopLevelIrp() == (PIRP)FSRTL_CACHE_TOP_LEVEL_IRP)
+    {
 
         IoSetTopLevelIrp(NULL);
     }
@@ -1020,8 +1027,7 @@ UDFFastIoCopyRead(
     IN ULONG LockKey,
     IN PVOID Buffer,
     OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject
-)
+    IN PDEVICE_OBJECT DeviceObject)
 {
     return FALSE;
 }
@@ -1036,8 +1042,7 @@ UDFFastIoCopyWrite(
     IN ULONG LockKey,
     IN PVOID Buffer,
     OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject
-)
+    IN PDEVICE_OBJECT DeviceObject)
 {
     return FALSE;
 }

@@ -4,51 +4,48 @@
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
-*
-* File: deviosup.cpp
-*
-* Module: UDF File System Driver (Kernel mode execution only)
-*
-* Description:
-*   Non-cached I/O support.  Builds arrays of disk runs from extent
-*   mappings and dispatches them to the lower driver, reusing the
-*   original IRP where possible to avoid bounce-buffer overhead.
-*
-*************************************************************************/
+ *
+ * File: deviosup.cpp
+ *
+ * Module: UDF File System Driver (Kernel mode execution only)
+ *
+ * Description:
+ *   Non-cached I/O support.  Builds arrays of disk runs from extent
+ *   mappings and dispatches them to the lower driver, reusing the
+ *   original IRP where possible to avoid bounce-buffer overhead.
+ *
+ *************************************************************************/
 
 #include "udffs.h"
 
-#define BugCheckFileId  (UDFS_BUG_CHECK_DEVIOSUP)
+#define BugCheckFileId (UDFS_BUG_CHECK_DEVIOSUP)
 
 // -----------------------------------------------------------------------
 //  Sector arithmetic helpers (match the reference driver style)
 // -----------------------------------------------------------------------
 
-#define UdfSectorAlign(V, L)        (((L) + ((V)->SectorSize - 1)) & ~((V)->SectorSize - 1))
-#define UdfSectorTruncate(V, L)     ((L) & ~((V)->SectorSize - 1))
-#define UdfLlSectorTruncate(V, L)   (((LONGLONG)(L)) & ~(((LONGLONG)(V)->SectorSize) - 1))
-#define UdfSectorOffset(V, L)       ((ULONG)((L) & ((V)->SectorSize - 1)))
-#define UdfSectorSize(V)            ((V)->SectorSize)
+#define UdfSectorAlign(V, L) (((L) + ((V)->SectorSize - 1)) & ~((V)->SectorSize - 1))
+#define UdfSectorTruncate(V, L) ((L) & ~((V)->SectorSize - 1))
+#define UdfLlSectorTruncate(V, L) (((LONGLONG)(L)) & ~(((LONGLONG)(V)->SectorSize) - 1))
+#define UdfSectorOffset(V, L) ((ULONG)((L) & ((V)->SectorSize - 1)))
+#define UdfSectorSize(V) ((V)->SectorSize)
 
-#define UDFAllocateIoContext()      \
+#define UDFAllocateIoContext()                                                                     \
     FsRtlAllocatePoolWithTag(NonPagedPool, sizeof(UDF_IO_CONTEXT), TAG_IO_CONTEXT)
 
 // -----------------------------------------------------------------------
 //  Forward declarations
 // -----------------------------------------------------------------------
 
-static
-BOOLEAN
+static BOOLEAN
 UDFLookupAllocation(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PFCB Fcb,
     _In_ LONGLONG FileOffset,
     _Out_ PLONGLONG DiskOffset,
-    _Out_ PULONG ByteCount
-    );
+    _Out_ PULONG ByteCount);
 
-static
-BOOLEAN
+static BOOLEAN
 UDFPrepareBuffers(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PIRP Irp,
@@ -60,48 +57,30 @@ UDFPrepareBuffers(
     _Inout_ PIO_RUN IoRuns,
     _Out_ PULONG RunCount,
     _Out_ PULONG ThisByteCount,
-    _Out_ PBOOLEAN SparseRuns
-    );
+    _Out_ PBOOLEAN SparseRuns);
 
-static
-VOID
-UDFSingleAsync(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ LONGLONG ByteOffset,
-    _In_ ULONG ByteCount
-    );
+static VOID
+UDFSingleAsync(_In_ PIRP_CONTEXT IrpContext, _In_ LONGLONG ByteOffset, _In_ ULONG ByteCount);
 
-static
-VOID
-UDFMultipleAsync(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ ULONG RunCount,
-    _In_ PIO_RUN IoRuns
-    );
+static VOID
+UDFMultipleAsync(_In_ PIRP_CONTEXT IrpContext, _In_ ULONG RunCount, _In_ PIO_RUN IoRuns);
 
-static
-VOID
-UDFWaitSync(
-    _In_ PIRP_CONTEXT IrpContext
-    );
+static VOID
+UDFWaitSync(_In_ PIRP_CONTEXT IrpContext);
 
-static
-BOOLEAN
+static BOOLEAN
 UDFFinishBuffers(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PIO_RUN IoRuns,
     _In_ ULONG RunCount,
-    _In_ BOOLEAN FinalCleanup
-    );
+    _In_ BOOLEAN FinalCleanup);
 
-static
-NTSTATUS
+static NTSTATUS
 UDFConvertToRecorded(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PFCB Fcb,
     _In_ LONGLONG StartingOffset,
-    _In_ ULONG ByteCount
-    );
+    _In_ ULONG ByteCount);
 
 IO_COMPLETION_ROUTINE UDFSingleSyncCompletionRoutine;
 IO_COMPLETION_ROUTINE UDFSingleAsyncCompletionRoutine;
@@ -112,27 +91,26 @@ IO_COMPLETION_ROUTINE UDFMultiSyncCompletionRoutine;
 // -----------------------------------------------------------------------
 
 /*************************************************************************
-*
-* Function: UDFNonCachedIo()
-*
-* Description:
-*   Perform non-cached I/O (read or write) by building IO_RUN arrays
-*   from the file's extent mapping and dispatching them to the lower
-*   driver.  Direction is determined from IrpContext->MajorFunction.
-*
-*   For a single aligned contiguous extent the original IRP is reused
-*   directly (UDFSingleAsync).  For fragmented or unaligned extents
-*   associated IRPs with partial MDLs are used (UDFMultipleAsync).
-*
-*************************************************************************/
+ *
+ * Function: UDFNonCachedIo()
+ *
+ * Description:
+ *   Perform non-cached I/O (read or write) by building IO_RUN arrays
+ *   from the file's extent mapping and dispatching them to the lower
+ *   driver.  Direction is determined from IrpContext->MajorFunction.
+ *
+ *   For a single aligned contiguous extent the original IRP is reused
+ *   directly (UDFSingleAsync).  For fragmented or unaligned extents
+ *   associated IRPs with partial MDLs are used (UDFMultipleAsync).
+ *
+ *************************************************************************/
 
 NTSTATUS
 UDFNonCachedIo(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PFCB Fcb,
     _In_ LONGLONG StartingOffset,
-    _In_ ULONG ByteCount
-    )
+    _In_ ULONG ByteCount)
 {
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -157,11 +135,9 @@ UDFNonCachedIo(
     ASSERT(IrpContext->Irp->MdlAddress != NULL);
 
     // I/O when (volume offset == device offset) must be sector aligned.
-    if (Fcb == Fcb->Vcb->VolumeDasdFcb) 
+    if (Fcb == Fcb->Vcb->VolumeDasdFcb)
     {
-        if (UdfSectorOffset(Fcb->Vcb, StartingOffset) ||
-            UdfSectorOffset(Fcb->Vcb, ByteCount)
-        ) 
+        if (UdfSectorOffset(Fcb->Vcb, StartingOffset) || UdfSectorOffset(Fcb->Vcb, ByteCount))
         {
             return STATUS_INVALID_PARAMETER;
         }
@@ -173,7 +149,7 @@ UDFNonCachedIo(
             UDFWaitSync(IrpContext);
             return IrpContext->Irp->IoStatus.Status;
         }
-        
+
         ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_ALLOC_IO);
         return STATUS_PENDING;
     }
@@ -182,7 +158,8 @@ UDFNonCachedIo(
     //  FileSize), round up to a full sector.  The MDL covers whole pages
     //  and MM zero-fills beyond FileSize, so the extra bytes are zeros.
 
-    if (IsWrite && UdfSectorOffset(Fcb->Vcb, ByteCount)) {
+    if (IsWrite && UdfSectorOffset(Fcb->Vcb, ByteCount))
+    {
         ByteCount = UdfSectorAlign(Fcb->Vcb, ByteCount);
     }
 
@@ -191,7 +168,8 @@ UDFNonCachedIo(
     //  Get the data extent info.
 
     PUDF_FILE_INFO FileInfo = Fcb->FileInfo;
-    if (!FileInfo || !FileInfo->Dloc) {
+    if (!FileInfo || !FileInfo->Dloc)
+    {
         return STATUS_DRIVER_INTERNAL_ERROR;
     }
 
@@ -205,7 +183,8 @@ UDFNonCachedIo(
     //  Get the mapped system address for the user buffer.
 
     UserBuffer = UDFMapUserBuffer(IrpContext->Irp);
-    if (!UserBuffer) {
+    if (!UserBuffer)
+    {
         return STATUS_INVALID_USER_BUFFER;
     }
 
@@ -219,7 +198,8 @@ UDFNonCachedIo(
     //  if needed.  This must happen before building I/O runs.
     //
 
-    if (IsWrite) {
+    if (IsWrite)
+    {
 
         LONGLONG ScanOffset = StartingOffset;
         ULONG ScanRemaining = ByteCount;
@@ -228,29 +208,33 @@ UDFNonCachedIo(
         LONGLONG DiskOffset;
         ULONG CurrentByteCount;
 
-        while (ScanRemaining != 0) {
+        while (ScanRemaining != 0)
+        {
 
-            BOOLEAN Recorded = UDFLookupAllocation(IrpContext, Fcb,
-                                                   ScanOffset,
-                                                   &DiskOffset,
-                                                   &CurrentByteCount);
+            BOOLEAN Recorded =
+                UDFLookupAllocation(IrpContext, Fcb, ScanOffset, &DiskOffset, &CurrentByteCount);
 
-            if (CurrentByteCount > ScanRemaining) {
+            if (CurrentByteCount > ScanRemaining)
+            {
                 CurrentByteCount = ScanRemaining;
             }
 
             // A failed extension can leave a cached paging write past the
             // last extent.  UDFLookupAllocation then returns zero bytes;
             // without this check the pre-scan repeats the same offset forever.
-            if (CurrentByteCount == 0) {
+            if (CurrentByteCount == 0)
+            {
                 IrpContext->Irp->IoStatus.Information = 0;
                 IrpContext->Irp->IoStatus.Status = STATUS_DISK_FULL;
                 return STATUS_DISK_FULL;
             }
 
-            if (!Recorded) {
+            if (!Recorded)
+            {
                 NeedConversion = TRUE;
-            } else {
+            }
+            else
+            {
                 ASSERT(!UdfSectorOffset(Vcb, DiskOffset));
             }
 
@@ -261,14 +245,15 @@ UDFNonCachedIo(
             ScanUserOffset += CurrentByteCount;
         }
 
-        if (NeedConversion) {
+        if (NeedConversion)
+        {
 
             ASSERT(!UdfSectorOffset(Vcb, ByteCount));
 
-            Status = UDFConvertToRecorded(IrpContext, Fcb,
-                                          StartingOffset, ByteCount);
+            Status = UDFConvertToRecorded(IrpContext, Fcb, StartingOffset, ByteCount);
 
-            if (!NT_SUCCESS(Status)) {
+            if (!NT_SUCCESS(Status))
+            {
                 return Status;
             }
         }
@@ -281,13 +266,15 @@ UDFNonCachedIo(
 
     ASSERT(IrpContext->IoContext != NULL);
 
-    _SEH2_TRY {
+    _SEH2_TRY
+    {
 
         //
         //  Loop while there are more bytes to transfer.
         //
 
-        do {
+        do
+        {
 
             RtlZeroMemory(IoRuns, sizeof(IoRuns));
 
@@ -295,17 +282,9 @@ UDFNonCachedIo(
             //  Build the next batch of I/O runs from extent mapping.
             //
 
-            Unaligned = UDFPrepareBuffers(IrpContext,
-                                          IrpContext->Irp,
-                                          Fcb,
-                                          UserBuffer,
-                                          UserBufferOffset,
-                                          CurrentOffset,
-                                          RemainingByteCount,
-                                          IoRuns,
-                                          &CleanupRunCount,
-                                          &ThisByteCount,
-                                          &SparseRuns);
+            Unaligned = UDFPrepareBuffers(
+                IrpContext, IrpContext->Irp, Fcb, UserBuffer, UserBufferOffset, CurrentOffset,
+                RemainingByteCount, IoRuns, &CleanupRunCount, &ThisByteCount, &SparseRuns);
 
             RunCount = CleanupRunCount;
 
@@ -313,7 +292,8 @@ UDFNonCachedIo(
             //  No runs — all sparse, we are done.
             //
 
-            if (RunCount == 0) {
+            if (RunCount == 0)
+            {
 
                 Status = STATUS_SUCCESS;
                 IrpContext->Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -326,20 +306,21 @@ UDFNonCachedIo(
             //  is the first (and only) pass, we can reuse the original IRP.
             //
 
-            if (RunCount == 1 && !Unaligned && !SparseRuns && FirstPass) {
+            if (RunCount == 1 && !Unaligned && !SparseRuns && FirstPass)
+            {
 
-                UDFSingleAsync(IrpContext,
-                               IoRuns[0].DiskOffset,
-                               IoRuns[0].DiskByteCount);
+                UDFSingleAsync(IrpContext, IoRuns[0].DiskOffset, IoRuns[0].DiskByteCount);
 
                 CleanupRunCount = 0;
 
-                if (Wait) {
+                if (Wait)
+                {
 
                     UDFWaitSync(IrpContext);
                     Status = IrpContext->Irp->IoStatus.Status;
-
-                } else {
+                }
+                else
+                {
 
                     //  Async — the completion routine will release
                     //  the resource and complete the IRP.
@@ -356,7 +337,8 @@ UDFNonCachedIo(
             //  If the caller can't wait, post the request.
             //
 
-            if (!Wait) {
+            if (!Wait)
+            {
 
                 UDFRaiseStatus(IrpContext, STATUS_CANT_WAIT);
             }
@@ -371,7 +353,8 @@ UDFNonCachedIo(
 
             Status = IrpContext->Irp->IoStatus.Status;
 
-            if (!NT_SUCCESS(Status)) {
+            if (!NT_SUCCESS(Status))
+            {
 
                 _SEH2_LEAVE;
             }
@@ -381,8 +364,8 @@ UDFNonCachedIo(
             //  (reads only — unaligned sectors need partial-sector extraction).
             //
 
-            if (Unaligned &&
-                UDFFinishBuffers(IrpContext, IoRuns, RunCount, FALSE)) {
+            if (Unaligned && UDFFinishBuffers(IrpContext, IoRuns, RunCount, FALSE))
+            {
 
                 FlushIoBuffers = TRUE;
             }
@@ -413,23 +396,26 @@ UDFNonCachedIo(
         //  Flush the hardware cache if we performed any copy operations.
         //
 
-        if (FlushIoBuffers) {
+        if (FlushIoBuffers)
+        {
 
             KeFlushIoBuffers(IrpContext->Irp->MdlAddress, !IsWrite, FALSE);
         }
-
-    } _SEH2_FINALLY {
+    }
+    _SEH2_FINALLY
+    {
 
         //
         //  Perform final cleanup on the IoRuns if necessary.
         //
 
-        if (CleanupRunCount != 0) {
+        if (CleanupRunCount != 0)
+        {
 
             UDFFinishBuffers(IrpContext, IoRuns, CleanupRunCount, TRUE);
         }
-
-    } _SEH2_END;
+    }
+    _SEH2_END;
 
     return Status;
 }
@@ -439,34 +425,32 @@ UDFNonCachedIo(
 // -----------------------------------------------------------------------
 
 /*************************************************************************
-*
-* Function: UDFCanUseDirectIo()
-*
-* Description:
-*   Returns TRUE if the request can use the direct IRP dispatch path.
-*
-*************************************************************************/
+ *
+ * Function: UDFCanUseDirectIo()
+ *
+ * Description:
+ *   Returns TRUE if the request can use the direct IRP dispatch path.
+ *
+ *************************************************************************/
 
 /*************************************************************************
-*
-* Function: UDFLookupAllocation()
-*
-* Description:
-*   Wrapper around UDFExtentOffsetToLba — maps a file byte offset
-*   to a disk byte offset and contiguous byte count.
-*   Returns TRUE if the extent is recorded, FALSE if sparse/unrecorded.
-*
-*************************************************************************/
+ *
+ * Function: UDFLookupAllocation()
+ *
+ * Description:
+ *   Wrapper around UDFExtentOffsetToLba — maps a file byte offset
+ *   to a disk byte offset and contiguous byte count.
+ *   Returns TRUE if the extent is recorded, FALSE if sparse/unrecorded.
+ *
+ *************************************************************************/
 
-static
-BOOLEAN
+static BOOLEAN
 UDFLookupAllocation(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PFCB Fcb,
     _In_ LONGLONG FileOffset,
     _Out_ PLONGLONG DiskOffset,
-    _Out_ PULONG ByteCount
-    )
+    _Out_ PULONG ByteCount)
 {
     PVCB Vcb = Fcb->Vcb;
     PUDF_FILE_INFO FileInfo = Fcb->FileInfo;
@@ -478,10 +462,11 @@ UDFLookupAllocation(
 
     UNREFERENCED_PARAMETER(IrpContext);
 
-    uint32 Lba = UDFExtentOffsetToLba(Vcb, Extent, FileOffset,
-                                      &SectorOff, &AvailLength, &Flags, &Index);
+    uint32 Lba =
+        UDFExtentOffsetToLba(Vcb, Extent, FileOffset, &SectorOff, &AvailLength, &Flags, &Index);
 
-    if (Lba == LBA_OUT_OF_EXTENT) {
+    if (Lba == LBA_OUT_OF_EXTENT)
+    {
 
         //  Past end of extent — treat as unrecorded.
 
@@ -492,7 +477,8 @@ UDFLookupAllocation(
 
     *ByteCount = (ULONG)AvailLength;
 
-    if (Flags != EXTENT_RECORDED_ALLOCATED) {
+    if (Flags != EXTENT_RECORDED_ALLOCATED)
+    {
 
         //  Unrecorded / not-allocated — sparse.
 
@@ -505,7 +491,8 @@ UDFLookupAllocation(
     uint32 BlockCount = (uint32)(AvailLength >> Vcb->SectorShift);
 
     PEXTENT_MAP RelocExtent = UDFRelocateSectors(Vcb, Lba, BlockCount);
-    if (RelocExtent == NULL) {
+    if (RelocExtent == NULL)
+    {
 
         //  Allocation failure — fall back to buffered path.
 
@@ -513,7 +500,8 @@ UDFLookupAllocation(
         *ByteCount = 0;
         return FALSE;
     }
-    if (RelocExtent != UDF_NO_EXTENT_MAP) {
+    if (RelocExtent != UDF_NO_EXTENT_MAP)
+    {
 
         //  Sectors were relocated — use the first fragment only;
         //  the caller will re-enter for subsequent fragments.
@@ -537,29 +525,27 @@ UDFLookupAllocation(
 }
 
 /*************************************************************************
-*
-* Function: UDFConvertToRecorded()
-*
-* Description:
-*   Pre-pass for writes: converts NOT_RECORDED_NOT_ALLOCATED and
-*   NOT_RECORDED_ALLOCATED extents in the given range to
-*   RECORDED_ALLOCATED so that direct I/O dispatch can proceed.
-*
-*   The caller must ensure the write range is fully sector-aligned
-*   (no partial-sector zero padding is performed here).
-*
-*   Note: this may reallocate the extent mapping (ExtInfo->Mapping).
-*
-*************************************************************************/
+ *
+ * Function: UDFConvertToRecorded()
+ *
+ * Description:
+ *   Pre-pass for writes: converts NOT_RECORDED_NOT_ALLOCATED and
+ *   NOT_RECORDED_ALLOCATED extents in the given range to
+ *   RECORDED_ALLOCATED so that direct I/O dispatch can proceed.
+ *
+ *   The caller must ensure the write range is fully sector-aligned
+ *   (no partial-sector zero padding is performed here).
+ *
+ *   Note: this may reallocate the extent mapping (ExtInfo->Mapping).
+ *
+ *************************************************************************/
 
-static
-NTSTATUS
+static NTSTATUS
 UDFConvertToRecorded(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PFCB Fcb,
     _In_ LONGLONG StartingOffset,
-    _In_ ULONG ByteCount
-    )
+    _In_ ULONG ByteCount)
 {
     NTSTATUS Status;
     PVCB Vcb = Fcb->Vcb;
@@ -573,25 +559,28 @@ UDFConvertToRecorded(
     SIZE_T AvailLength;
     ULONG ThisByteCount;
 
-    while (Remaining != 0) {
+    while (Remaining != 0)
+    {
 
         Extent = ExtInfo->Mapping;
 
-        UDFExtentOffsetToLba(Vcb, Extent, CurrentOffset,
-                             &SectorOff, &AvailLength, &Flags, &Index);
+        UDFExtentOffsetToLba(Vcb, Extent, CurrentOffset, &SectorOff, &AvailLength, &Flags, &Index);
 
         ThisByteCount = (ULONG)AvailLength;
 
-        if (ThisByteCount > Remaining) {
+        if (ThisByteCount > Remaining)
+        {
             ThisByteCount = Remaining;
         }
 
-        if (Flags == EXTENT_NOT_RECORDED_NOT_ALLOCATED) {
+        if (Flags == EXTENT_NOT_RECORDED_NOT_ALLOCATED)
+        {
 
-            Status = UDFMarkNotAllocatedAsAllocated(IrpContext, Vcb,
-                         CurrentOffset, ThisByteCount, ExtInfo);
+            Status = UDFMarkNotAllocatedAsAllocated(
+                IrpContext, Vcb, CurrentOffset, ThisByteCount, ExtInfo);
 
-            if (!NT_SUCCESS(Status)) {
+            if (!NT_SUCCESS(Status))
+            {
                 return Status;
             }
 
@@ -599,16 +588,17 @@ UDFConvertToRecorded(
 
             Extent = ExtInfo->Mapping;
 
-            UDFExtentOffsetToLba(Vcb, Extent, CurrentOffset,
-                                 &SectorOff, &AvailLength, &Flags, &Index);
+            UDFExtentOffsetToLba(
+                Vcb, Extent, CurrentOffset, &SectorOff, &AvailLength, &Flags, &Index);
         }
 
-        if (Flags == EXTENT_NOT_RECORDED_ALLOCATED) {
+        if (Flags == EXTENT_NOT_RECORDED_ALLOCATED)
+        {
 
-            Status = UDFMarkAllocatedAsRecorded(Vcb,
-                         CurrentOffset, ThisByteCount, ExtInfo);
+            Status = UDFMarkAllocatedAsRecorded(Vcb, CurrentOffset, ThisByteCount, ExtInfo);
 
-            if (!NT_SUCCESS(Status)) {
+            if (!NT_SUCCESS(Status))
+            {
                 return Status;
             }
         }
@@ -621,22 +611,21 @@ UDFConvertToRecorded(
 }
 
 /*************************************************************************
-*
-* Function: UDFPrepareBuffers()
-*
-* Description:
-*   Builds the IO_RUN array for the next batch of I/O.  Maps file
-*   offsets to disk offsets, handles sparse extents (zeroing the user
-*   buffer), aligned extents (using the user buffer directly), and
-*   unaligned extents (using scratch space in the user buffer or an
-*   allocated auxiliary buffer).
-*
-*   Returns TRUE if any unaligned entries were added.
-*
-*************************************************************************/
+ *
+ * Function: UDFPrepareBuffers()
+ *
+ * Description:
+ *   Builds the IO_RUN array for the next batch of I/O.  Maps file
+ *   offsets to disk offsets, handles sparse extents (zeroing the user
+ *   buffer), aligned extents (using the user buffer directly), and
+ *   unaligned extents (using scratch space in the user buffer or an
+ *   allocated auxiliary buffer).
+ *
+ *   Returns TRUE if any unaligned entries were added.
+ *
+ *************************************************************************/
 
-static
-BOOLEAN
+static BOOLEAN
 UDFPrepareBuffers(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PIRP Irp,
@@ -648,8 +637,7 @@ UDFPrepareBuffers(
     _Inout_ PIO_RUN IoRuns,
     _Out_ PULONG RunCount,
     _Out_ PULONG ThisByteCount,
-    _Out_ PBOOLEAN SparseRuns
-    )
+    _Out_ PBOOLEAN SparseRuns)
 {
     PVCB Vcb = Fcb->Vcb;
 
@@ -678,7 +666,8 @@ UDFPrepareBuffers(
     //  entries in the IoRun array.
     //
 
-    while (TRUE) {
+    while (TRUE)
+    {
 
         *RunCount += 1;
 
@@ -688,23 +677,22 @@ UDFPrepareBuffers(
         //  Map the current file offset to a disk offset.
         //
 
-        Recorded = UDFLookupAllocation(IrpContext,
-                                       Fcb,
-                                       CurrentFileOffset,
-                                       &DiskOffset,
-                                       &CurrentByteCount);
+        Recorded =
+            UDFLookupAllocation(IrpContext, Fcb, CurrentFileOffset, &DiskOffset, &CurrentByteCount);
 
         //
         //  Limit to the data requested.
         //
 
-        if (CurrentByteCount > RemainingByteCount) {
+        if (CurrentByteCount > RemainingByteCount)
+        {
             CurrentByteCount = RemainingByteCount;
         }
 
         // Every run must advance the request.  A zero-length lookup here
         // would otherwise loop forever for both reads and writes.
-        if (CurrentByteCount == 0) {
+        if (CurrentByteCount == 0)
+        {
             ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
         }
 
@@ -712,30 +700,30 @@ UDFPrepareBuffers(
         //  Handle unrecorded (sparse) data.
         //
 
-        if (!Recorded) {
+        if (!Recorded)
+        {
 
             *RunCount -= 1;
 
             RtlZeroMemory(CurrentUserBuffer, CurrentByteCount);
             *SparseRuns = TRUE;
 
-            ScratchUserBuffer = Add2Ptr(CurrentUserBuffer,
-                                        CurrentByteCount, PVOID);
+            ScratchUserBuffer = Add2Ptr(CurrentUserBuffer, CurrentByteCount, PVOID);
             ScratchUserBufferOffset += CurrentByteCount;
 
-        //
-        //  Handle unaligned transfers.
-        //
-        //  Unaligned if:
-        //    - Disk offset not sector-aligned, OR
-        //    - Buffer offset not sector-aligned, OR
-        //    - Byte count not sector-aligned AND less than one sector
-        //
-
-        } else if (UdfSectorOffset(Vcb, DiskOffset) ||
-                   UdfSectorOffset(Vcb, CurrentUserBufferOffset) ||
-                   (UdfSectorOffset(Vcb, CurrentByteCount) &&
-                    CurrentByteCount < UdfSectorSize(Vcb))) {
+            //
+            //  Handle unaligned transfers.
+            //
+            //  Unaligned if:
+            //    - Disk offset not sector-aligned, OR
+            //    - Buffer offset not sector-aligned, OR
+            //    - Byte count not sector-aligned AND less than one sector
+            //
+        }
+        else if (
+            UdfSectorOffset(Vcb, DiskOffset) || UdfSectorOffset(Vcb, CurrentUserBufferOffset) ||
+            (UdfSectorOffset(Vcb, CurrentByteCount) && CurrentByteCount < UdfSectorSize(Vcb)))
+        {
 
             //
             //  Unaligned I/O requires synchronous operation.
@@ -751,57 +739,56 @@ UDFPrepareBuffers(
             //  Strategy A: use earlier scratch space in the user buffer.
             //
 
-            if ((ScratchUserBufferOffset + ThisIoRun->TransferBufferOffset < CurrentUserBufferOffset) &&
-                (ThisIoRun->TransferBufferOffset + CurrentByteCount >= UdfSectorSize(Vcb))) {
+            if ((ScratchUserBufferOffset + ThisIoRun->TransferBufferOffset <
+                 CurrentUserBufferOffset) &&
+                (ThisIoRun->TransferBufferOffset + CurrentByteCount >= UdfSectorSize(Vcb)))
+            {
 
-                ThisIoRun->DiskByteCount = UdfSectorTruncate(Vcb,
-                    ThisIoRun->TransferBufferOffset + CurrentByteCount);
+                ThisIoRun->DiskByteCount =
+                    UdfSectorTruncate(Vcb, ThisIoRun->TransferBufferOffset + CurrentByteCount);
                 CurrentByteCount = ThisIoRun->DiskByteCount - ThisIoRun->TransferBufferOffset;
                 ThisIoRun->TransferByteCount = CurrentByteCount;
 
                 ThisIoRun->TransferBuffer = ScratchUserBuffer;
                 ThisIoRun->TransferMdl = Irp->MdlAddress;
-                ThisIoRun->TransferVirtualAddress = Add2Ptr(Irp->UserBuffer,
-                                                            ScratchUserBufferOffset,
-                                                            PVOID);
+                ThisIoRun->TransferVirtualAddress =
+                    Add2Ptr(Irp->UserBuffer, ScratchUserBufferOffset, PVOID);
 
-                ScratchUserBuffer = Add2Ptr(ScratchUserBuffer,
-                                            ThisIoRun->DiskByteCount, PVOID);
+                ScratchUserBuffer = Add2Ptr(ScratchUserBuffer, ThisIoRun->DiskByteCount, PVOID);
                 ScratchUserBufferOffset += ThisIoRun->DiskByteCount;
 
-            //
-            //  Strategy B: allocate an auxiliary NonPagedPool buffer.
-            //
+                //
+                //  Strategy B: allocate an auxiliary NonPagedPool buffer.
+                //
+            }
+            else
+            {
 
-            } else {
+                ThisIoRun->DiskByteCount =
+                    UdfSectorAlign(Vcb, ThisIoRun->TransferBufferOffset + CurrentByteCount);
 
-                ThisIoRun->DiskByteCount = UdfSectorAlign(Vcb,
-                    ThisIoRun->TransferBufferOffset + CurrentByteCount);
-
-                if (ThisIoRun->DiskByteCount > PAGE_SIZE) {
+                if (ThisIoRun->DiskByteCount > PAGE_SIZE)
+                {
                     ThisIoRun->DiskByteCount = PAGE_SIZE;
                 }
 
-                if (ThisIoRun->TransferBufferOffset + CurrentByteCount > ThisIoRun->DiskByteCount) {
+                if (ThisIoRun->TransferBufferOffset + CurrentByteCount > ThisIoRun->DiskByteCount)
+                {
                     CurrentByteCount = ThisIoRun->DiskByteCount - ThisIoRun->TransferBufferOffset;
                 }
 
                 ThisIoRun->TransferByteCount = CurrentByteCount;
 
                 ThisIoRun->TransferBuffer =
-                    FsRtlAllocatePoolWithTag(NonPagedPool,
-                                             PAGE_SIZE,
-                                             TAG_IO_BUFFER);
+                    FsRtlAllocatePoolWithTag(NonPagedPool, PAGE_SIZE, TAG_IO_BUFFER);
 
-                ThisIoRun->TransferMdl = IoAllocateMdl(ThisIoRun->TransferBuffer,
-                                                       PAGE_SIZE,
-                                                       FALSE,
-                                                       FALSE,
-                                                       NULL);
+                ThisIoRun->TransferMdl =
+                    IoAllocateMdl(ThisIoRun->TransferBuffer, PAGE_SIZE, FALSE, FALSE, NULL);
 
                 ThisIoRun->TransferVirtualAddress = ThisIoRun->TransferBuffer;
 
-                if (ThisIoRun->TransferMdl == NULL) {
+                if (ThisIoRun->TransferMdl == NULL)
+                {
 
                     IrpContext->Irp->IoStatus.Information = 0;
                     ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
@@ -812,11 +799,12 @@ UDFPrepareBuffers(
 
             FoundUnaligned = TRUE;
 
-        //
-        //  Aligned transfer — use the user's buffer and MDL directly.
-        //
-
-        } else {
+            //
+            //  Aligned transfer — use the user's buffer and MDL directly.
+            //
+        }
+        else
+        {
 
             CurrentByteCount = UdfSectorTruncate(Vcb, CurrentByteCount);
 
@@ -825,12 +813,10 @@ UDFPrepareBuffers(
 
             ThisIoRun->TransferBuffer = CurrentUserBuffer;
             ThisIoRun->TransferMdl = Irp->MdlAddress;
-            ThisIoRun->TransferVirtualAddress = Add2Ptr(Irp->UserBuffer,
-                                                        CurrentUserBufferOffset,
-                                                        PVOID);
+            ThisIoRun->TransferVirtualAddress =
+                Add2Ptr(Irp->UserBuffer, CurrentUserBufferOffset, PVOID);
 
-            ScratchUserBuffer = Add2Ptr(CurrentUserBuffer,
-                                        CurrentByteCount, PVOID);
+            ScratchUserBuffer = Add2Ptr(CurrentUserBuffer, CurrentByteCount, PVOID);
             ScratchUserBufferOffset += CurrentByteCount;
         }
 
@@ -842,7 +828,8 @@ UDFPrepareBuffers(
 
         *ThisByteCount += CurrentByteCount;
 
-        if (RemainingByteCount == 0 || *RunCount == UDF_MAX_PARALLEL_IOS) {
+        if (RemainingByteCount == 0 || *RunCount == UDF_MAX_PARALLEL_IOS)
+        {
             break;
         }
 
@@ -856,63 +843,64 @@ UDFPrepareBuffers(
 }
 
 /*************************************************************************
-*
-* Function: UDFFinishBuffers()
-*
-* Description:
-*   Post-I/O processing for unaligned transfers.  Copies data from
-*   scratch/auxiliary buffers to the final user buffer position,
-*   frees allocated MDLs and buffers.
-*
-*   Walks the IoRun array BACKWARDS since scratch space may overlap.
-*
-*   Returns TRUE if any data was copied (caller should flush I/O buffers).
-*
-*************************************************************************/
+ *
+ * Function: UDFFinishBuffers()
+ *
+ * Description:
+ *   Post-I/O processing for unaligned transfers.  Copies data from
+ *   scratch/auxiliary buffers to the final user buffer position,
+ *   frees allocated MDLs and buffers.
+ *
+ *   Walks the IoRun array BACKWARDS since scratch space may overlap.
+ *
+ *   Returns TRUE if any data was copied (caller should flush I/O buffers).
+ *
+ *************************************************************************/
 
-static
-BOOLEAN
+static BOOLEAN
 UDFFinishBuffers(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PIO_RUN IoRuns,
     _In_ ULONG RunCount,
-    _In_ BOOLEAN FinalCleanup
-    )
+    _In_ BOOLEAN FinalCleanup)
 {
     BOOLEAN FlushIoBuffers = FALSE;
     ULONG RemainingEntries = RunCount;
     PIO_RUN ThisIoRun = &IoRuns[RunCount - 1];
 
-    while (RemainingEntries != 0) {
+    while (RemainingEntries != 0)
+    {
 
         //
         //  Handle unaligned transfers (TransferByteCount != 0).
         //
 
-        if (ThisIoRun->TransferByteCount != 0) {
+        if (ThisIoRun->TransferByteCount != 0)
+        {
 
-            if (!FinalCleanup) {
+            if (!FinalCleanup)
+            {
 
                 //
                 //  If using scratch space in user buffer, use MoveMemory
                 //  (may overlap).  Otherwise use CopyMemory.
                 //
 
-                if (ThisIoRun->TransferMdl == IrpContext->Irp->MdlAddress) {
+                if (ThisIoRun->TransferMdl == IrpContext->Irp->MdlAddress)
+                {
 
-                    RtlMoveMemory(ThisIoRun->UserBuffer,
-                                  Add2Ptr(ThisIoRun->TransferBuffer,
-                                          ThisIoRun->TransferBufferOffset,
-                                          PVOID),
-                                  ThisIoRun->TransferByteCount);
+                    RtlMoveMemory(
+                        ThisIoRun->UserBuffer,
+                        Add2Ptr(ThisIoRun->TransferBuffer, ThisIoRun->TransferBufferOffset, PVOID),
+                        ThisIoRun->TransferByteCount);
+                }
+                else
+                {
 
-                } else {
-
-                    RtlCopyMemory(ThisIoRun->UserBuffer,
-                                  Add2Ptr(ThisIoRun->TransferBuffer,
-                                          ThisIoRun->TransferBufferOffset,
-                                          PVOID),
-                                  ThisIoRun->TransferByteCount);
+                    RtlCopyMemory(
+                        ThisIoRun->UserBuffer,
+                        Add2Ptr(ThisIoRun->TransferBuffer, ThisIoRun->TransferBufferOffset, PVOID),
+                        ThisIoRun->TransferByteCount);
                 }
 
                 FlushIoBuffers = TRUE;
@@ -922,13 +910,16 @@ UDFFinishBuffers(
             //  Free any MDL and buffer we allocated (not the original Irp's).
             //
 
-            if (ThisIoRun->TransferMdl != IrpContext->Irp->MdlAddress) {
+            if (ThisIoRun->TransferMdl != IrpContext->Irp->MdlAddress)
+            {
 
-                if (ThisIoRun->TransferMdl != NULL) {
+                if (ThisIoRun->TransferMdl != NULL)
+                {
                     IoFreeMdl(ThisIoRun->TransferMdl);
                 }
 
-                if (ThisIoRun->TransferBuffer != NULL) {
+                if (ThisIoRun->TransferBuffer != NULL)
+                {
                     ExFreePoolWithTag(ThisIoRun->TransferBuffer, 0);
                 }
             }
@@ -939,9 +930,11 @@ UDFFinishBuffers(
         //  not yet sent (error path).
         //
 
-        if (ThisIoRun->SavedIrp != NULL) {
+        if (ThisIoRun->SavedIrp != NULL)
+        {
 
-            if (ThisIoRun->SavedIrp->MdlAddress != NULL) {
+            if (ThisIoRun->SavedIrp->MdlAddress != NULL)
+            {
                 IoFreeMdl(ThisIoRun->SavedIrp->MdlAddress);
             }
 
@@ -956,23 +949,18 @@ UDFFinishBuffers(
 }
 
 /*************************************************************************
-*
-* Function: UDFSingleAsync()
-*
-* Description:
-*   Sends a single contiguous aligned read/write by reusing the
-*   original IRP.  Sets up a completion routine and dispatches
-*   to the lower driver.
-*
-*************************************************************************/
+ *
+ * Function: UDFSingleAsync()
+ *
+ * Description:
+ *   Sends a single contiguous aligned read/write by reusing the
+ *   original IRP.  Sets up a completion routine and dispatches
+ *   to the lower driver.
+ *
+ *************************************************************************/
 
-static
-VOID
-UDFSingleAsync(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ LONGLONG ByteOffset,
-    _In_ ULONG ByteCount
-    )
+static VOID
+UDFSingleAsync(_In_ PIRP_CONTEXT IrpContext, _In_ LONGLONG ByteOffset, _In_ ULONG ByteCount)
 {
     PIO_STACK_LOCATION IrpSp;
     PIO_COMPLETION_ROUTINE CompletionRoutine;
@@ -983,22 +971,20 @@ UDFSingleAsync(
     //  and completes the IRP.
     //
 
-    if (FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT)) {
+    if (FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT))
+    {
 
         CompletionRoutine = UDFSingleSyncCompletionRoutine;
-
-    } else {
+    }
+    else
+    {
 
         CompletionRoutine = UDFSingleAsyncCompletionRoutine;
     }
 
     IrpContext->IoContext->ExpectedByteCount = ByteCount;
-    IoSetCompletionRoutine(IrpContext->Irp,
-                           CompletionRoutine,
-                           IrpContext->IoContext,
-                           TRUE,
-                           TRUE,
-                           TRUE);
+    IoSetCompletionRoutine(
+        IrpContext->Irp, CompletionRoutine, IrpContext->IoContext, TRUE, TRUE, TRUE);
 
     //
     //  Set up the next stack location for the lower driver.
@@ -1011,7 +997,8 @@ UDFSingleAsync(
     IrpSp->Parameters.Read.ByteOffset.QuadPart = ByteOffset;
     IrpSp->Flags |= SL_OVERRIDE_VERIFY_VOLUME;
     if (IrpContext->MajorFunction == IRP_MJ_WRITE &&
-        FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH)) {
+        FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH))
+    {
         IrpSp->Flags |= SL_WRITE_THROUGH;
     }
 
@@ -1019,27 +1006,22 @@ UDFSingleAsync(
     //  Issue the I/O request.
     //
 
-    (VOID)IoCallDriver(IrpContext->Vcb->TargetDeviceObject, IrpContext->Irp);
+    (VOID) IoCallDriver(IrpContext->Vcb->TargetDeviceObject, IrpContext->Irp);
 }
 
 /*************************************************************************
-*
-* Function: UDFMultipleAsync()
-*
-* Description:
-*   Sends multiple I/O runs using associated IRPs with partial MDLs.
-*   Each associated IRP is dispatched to the lower driver.
-*   The completion routine tracks them and signals when all are done.
-*
-*************************************************************************/
+ *
+ * Function: UDFMultipleAsync()
+ *
+ * Description:
+ *   Sends multiple I/O runs using associated IRPs with partial MDLs.
+ *   Each associated IRP is dispatched to the lower driver.
+ *   The completion routine tracks them and signals when all are done.
+ *
+ *************************************************************************/
 
-static
-VOID
-UDFMultipleAsync(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ ULONG RunCount,
-    _In_ PIO_RUN IoRuns
-    )
+static VOID
+UDFMultipleAsync(_In_ PIRP_CONTEXT IrpContext, _In_ ULONG RunCount, _In_ PIO_RUN IoRuns)
 {
     PIO_STACK_LOCATION IrpSp;
     PMDL Mdl;
@@ -1055,15 +1037,14 @@ UDFMultipleAsync(
     //  the ones already created (via SavedIrp).
     //
 
-    for (UnwindRunCount = 0;
-         UnwindRunCount < RunCount;
-         UnwindRunCount++) {
+    for (UnwindRunCount = 0; UnwindRunCount < RunCount; UnwindRunCount++)
+    {
 
-        IoRuns[UnwindRunCount].SavedIrp =
-        Irp = IoMakeAssociatedIrp(MasterIrp,
-                (CCHAR)(IrpContext->Vcb->TargetDeviceObject->StackSize + 1));
+        IoRuns[UnwindRunCount].SavedIrp = Irp = IoMakeAssociatedIrp(
+            MasterIrp, (CCHAR)(IrpContext->Vcb->TargetDeviceObject->StackSize + 1));
 
-        if (Irp == NULL) {
+        if (Irp == NULL)
+        {
 
             IrpContext->Irp->IoStatus.Information = 0;
             ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
@@ -1073,17 +1054,18 @@ UDFMultipleAsync(
         //  Allocate and build a partial MDL for the request.
         //
 
-        // `IoAllocateMdl` refuses buffers above about 64 MB on x86 and 32 MB on amd64 on ReactOS 
-        // and NT 5.x, but `MmCreateMdl` doesn't have a cap like that. It doesn't attach the MDL 
+        // `IoAllocateMdl` refuses buffers above about 64 MB on x86 and 32 MB on amd64 on ReactOS
+        // and NT 5.x, but `MmCreateMdl` doesn't have a cap like that. It doesn't attach the MDL
         // to the IRP though so gotta do that manually.
-        if (!(Mdl = IoAllocateMdl(IoRuns[UnwindRunCount].TransferVirtualAddress,
-                            IoRuns[UnwindRunCount].DiskByteCount,
-                            FALSE,
-                            FALSE,
-                            Irp))) {
-            
-            if (!(Mdl = MmCreateMdl(NULL, IoRuns[UnwindRunCount].TransferVirtualAddress, 
-                                IoRuns[UnwindRunCount].DiskByteCount))) {
+        if (!(Mdl = IoAllocateMdl(
+                  IoRuns[UnwindRunCount].TransferVirtualAddress,
+                  IoRuns[UnwindRunCount].DiskByteCount, FALSE, FALSE, Irp)))
+        {
+
+            if (!(Mdl = MmCreateMdl(
+                      NULL, IoRuns[UnwindRunCount].TransferVirtualAddress,
+                      IoRuns[UnwindRunCount].DiskByteCount)))
+            {
 
                 IrpContext->Irp->IoStatus.Information = 0;
                 ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
@@ -1092,10 +1074,9 @@ UDFMultipleAsync(
             Irp->MdlAddress = Mdl;
         }
 
-        IoBuildPartialMdl(IoRuns[UnwindRunCount].TransferMdl,
-                          Mdl,
-                          IoRuns[UnwindRunCount].TransferVirtualAddress,
-                          IoRuns[UnwindRunCount].DiskByteCount);
+        IoBuildPartialMdl(
+            IoRuns[UnwindRunCount].TransferMdl, Mdl, IoRuns[UnwindRunCount].TransferVirtualAddress,
+            IoRuns[UnwindRunCount].DiskByteCount);
 
         //
         //  Get the first IRP stack location in the associated IRP.
@@ -1112,12 +1093,8 @@ UDFMultipleAsync(
         //  Set the completion routine.
         //
 
-        IoSetCompletionRoutine(Irp,
-                               UDFMultiSyncCompletionRoutine,
-                               IrpContext->IoContext,
-                               TRUE,
-                               TRUE,
-                               TRUE);
+        IoSetCompletionRoutine(
+            Irp, UDFMultiSyncCompletionRoutine, IrpContext->IoContext, TRUE, TRUE, TRUE);
 
         //
         //  Set up the next stack location for the disk driver.
@@ -1129,7 +1106,8 @@ UDFMultipleAsync(
         IrpSp->Parameters.Read.Length = IoRuns[UnwindRunCount].DiskByteCount;
         IrpSp->Parameters.Read.ByteOffset.QuadPart = IoRuns[UnwindRunCount].DiskOffset;
         if (IrpContext->MajorFunction == IRP_MJ_WRITE &&
-            FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH)) {
+            FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH))
+        {
             IrpSp->Flags |= SL_WRITE_THROUGH;
         }
     }
@@ -1153,38 +1131,30 @@ UDFMultipleAsync(
     //  Phase 2: Dispatch all associated IRPs.
     //
 
-    for (UnwindRunCount = 0;
-         UnwindRunCount < RunCount;
-         UnwindRunCount++) {
+    for (UnwindRunCount = 0; UnwindRunCount < RunCount; UnwindRunCount++)
+    {
 
         Irp = IoRuns[UnwindRunCount].SavedIrp;
         IoRuns[UnwindRunCount].SavedIrp = NULL;
 
-        (VOID)IoCallDriver(IrpContext->Vcb->TargetDeviceObject, Irp);
+        (VOID) IoCallDriver(IrpContext->Vcb->TargetDeviceObject, Irp);
     }
 }
 
 /*************************************************************************
-*
-* Function: UDFWaitSync()
-*
-* Description:
-*   Waits for the completion of one or more I/O requests started by
-*   UDFSingleAsync or UDFMultipleAsync.
-*
-*************************************************************************/
+ *
+ * Function: UDFWaitSync()
+ *
+ * Description:
+ *   Waits for the completion of one or more I/O requests started by
+ *   UDFSingleAsync or UDFMultipleAsync.
+ *
+ *************************************************************************/
 
-static
-VOID
-UDFWaitSync(
-    _In_ PIRP_CONTEXT IrpContext
-    )
+static VOID
+UDFWaitSync(_In_ PIRP_CONTEXT IrpContext)
 {
-    KeWaitForSingleObject(&IrpContext->IoContext->SyncEvent,
-                          Executive,
-                          KernelMode,
-                          FALSE,
-                          NULL);
+    KeWaitForSingleObject(&IrpContext->IoContext->SyncEvent, Executive, KernelMode, FALSE, NULL);
 
     KeClearEvent(&IrpContext->IoContext->SyncEvent);
 }
@@ -1194,30 +1164,31 @@ UDFWaitSync(
 // -----------------------------------------------------------------------
 
 /*************************************************************************
-*
-* Function: UDFSingleSyncCompletionRoutine()
-*
-* Description:
-*   Completion routine for a single synchronous I/O (UDFSingleAsync).
-*   Zeros Information on error, signals the event.
-*
-*************************************************************************/
+ *
+ * Function: UDFSingleSyncCompletionRoutine()
+ *
+ * Description:
+ *   Completion routine for a single synchronous I/O (UDFSingleAsync).
+ *   Zeros Information on error, signals the event.
+ *
+ *************************************************************************/
 
 NTSTATUS
 NTAPI
 UDFSingleSyncCompletionRoutine(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp,
-    _In_reads_opt_(_Inexpressible_("varies")) PVOID Context
-    )
+    _In_reads_opt_(_Inexpressible_("varies")) PVOID Context)
 {
     UNREFERENCED_PARAMETER(DeviceObject);
 
     if (NT_SUCCESS(Irp->IoStatus.Status) &&
-        Irp->IoStatus.Information != ((PUDF_IO_CONTEXT)Context)->ExpectedByteCount) {
+        Irp->IoStatus.Information != ((PUDF_IO_CONTEXT)Context)->ExpectedByteCount)
+    {
         Irp->IoStatus.Status = STATUS_IO_DEVICE_ERROR;
     }
-    if (!NT_SUCCESS(Irp->IoStatus.Status)) {
+    if (!NT_SUCCESS(Irp->IoStatus.Status))
+    {
         Irp->IoStatus.Information = 0;
     }
 
@@ -1227,23 +1198,22 @@ UDFSingleSyncCompletionRoutine(
 }
 
 /*************************************************************************
-*
-* Function: UDFSingleAsyncCompletionRoutine()
-*
-* Description:
-*   Completion routine for a single asynchronous I/O (UDFSingleAsync).
-*   Sets Information, marks the IRP pending, releases the FCB resource,
-*   and frees the IoContext.  The I/O manager will complete the IRP.
-*
-*************************************************************************/
+ *
+ * Function: UDFSingleAsyncCompletionRoutine()
+ *
+ * Description:
+ *   Completion routine for a single asynchronous I/O (UDFSingleAsync).
+ *   Sets Information, marks the IRP pending, releases the FCB resource,
+ *   and frees the IoContext.  The I/O manager will complete the IRP.
+ *
+ *************************************************************************/
 
 NTSTATUS
 NTAPI
 UDFSingleAsyncCompletionRoutine(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp,
-    _In_reads_opt_(_Inexpressible_("varies")) PVOID Context
-    )
+    _In_reads_opt_(_Inexpressible_("varies")) PVOID Context)
 {
     PUDF_IO_CONTEXT IoContext = (PUDF_IO_CONTEXT)Context;
 
@@ -1255,12 +1225,14 @@ UDFSingleAsyncCompletionRoutine(
     //
 
     if (NT_SUCCESS(Irp->IoStatus.Status) &&
-        Irp->IoStatus.Information != IoContext->ExpectedByteCount) {
+        Irp->IoStatus.Information != IoContext->ExpectedByteCount)
+    {
         Irp->IoStatus.Status = STATUS_IO_DEVICE_ERROR;
     }
     Irp->IoStatus.Information = 0;
 
-    if (NT_SUCCESS(Irp->IoStatus.Status)) {
+    if (NT_SUCCESS(Irp->IoStatus.Status))
+    {
 
         Irp->IoStatus.Information = IoContext->RequestedByteCount;
     }
@@ -1275,14 +1247,14 @@ UDFSingleAsyncCompletionRoutine(
     //  Release the FCB resource that was held for the duration of the I/O.
     //
 
-    ExReleaseResourceForThreadLite(IoContext->Resource,
-                                   IoContext->ResourceThreadId);
+    ExReleaseResourceForThreadLite(IoContext->Resource, IoContext->ResourceThreadId);
 
     //
     //  Free the pool-allocated context.
     //
 
-    if (IoContext->AllocatedContext) {
+    if (IoContext->AllocatedContext)
+    {
         ExFreePoolWithTag(IoContext, 0);
     }
 
@@ -1290,23 +1262,22 @@ UDFSingleAsyncCompletionRoutine(
 }
 
 /*************************************************************************
-*
-* Function: UDFMultiSyncCompletionRoutine()
-*
-* Description:
-*   Completion routine for associated IRPs (UDFMultipleAsync).
-*   Records the first error, frees the MDL and IRP, and signals
-*   the event when all associated IRPs have completed.
-*
-*************************************************************************/
+ *
+ * Function: UDFMultiSyncCompletionRoutine()
+ *
+ * Description:
+ *   Completion routine for associated IRPs (UDFMultipleAsync).
+ *   Records the first error, frees the MDL and IRP, and signals
+ *   the event when all associated IRPs have completed.
+ *
+ *************************************************************************/
 
 NTSTATUS
 NTAPI
 UDFMultiSyncCompletionRoutine(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp,
-    _In_reads_opt_(_Inexpressible_("varies")) PVOID Context
-    )
+    _In_reads_opt_(_Inexpressible_("varies")) PVOID Context)
 {
     PUDF_IO_CONTEXT IoContext = (PUDF_IO_CONTEXT)Context;
 
@@ -1319,14 +1290,14 @@ UDFMultiSyncCompletionRoutine(
     /* Our own stack retains this run's physical length while the lower
      * stack is used by the target device. Runs can complete out of order. */
     if (NT_SUCCESS(Irp->IoStatus.Status) &&
-        Irp->IoStatus.Information !=
-            IoGetCurrentIrpStackLocation(Irp)->Parameters.Read.Length) {
+        Irp->IoStatus.Information != IoGetCurrentIrpStackLocation(Irp)->Parameters.Read.Length)
+    {
         Irp->IoStatus.Status = STATUS_IO_DEVICE_ERROR;
     }
-    if (!NT_SUCCESS(Irp->IoStatus.Status)) {
+    if (!NT_SUCCESS(Irp->IoStatus.Status))
+    {
 
-        InterlockedCompareExchange(&IoContext->Status,
-                                   Irp->IoStatus.Status, STATUS_SUCCESS);
+        InterlockedCompareExchange(&IoContext->Status, Irp->IoStatus.Status, STATUS_SUCCESS);
         IoContext->MasterIrp->IoStatus.Information = 0;
     }
 
@@ -1338,7 +1309,8 @@ UDFMultiSyncCompletionRoutine(
     IoFreeMdl(Irp->MdlAddress);
     IoFreeIrp(Irp);
 
-    if (InterlockedDecrement(&IoContext->IrpCount) == 0) {
+    if (InterlockedDecrement(&IoContext->IrpCount) == 0)
+    {
 
         //
         //  All associated IRPs done — propagate status to master.
@@ -1366,13 +1338,12 @@ NTSTATUS
 UDFPerformDevIoCtrl(
     IN ULONG IoControlCode,
     IN PDEVICE_OBJECT DeviceObject,
-    IN PVOID InputBuffer ,
+    IN PVOID InputBuffer,
     IN ULONG InputBufferLength,
-    OUT PVOID OutputBuffer ,
+    OUT PVOID OutputBuffer,
     IN ULONG OutputBufferLength,
     IN BOOLEAN OverrideVerify,
-    OUT PIO_STATUS_BLOCK Iosb OPTIONAL
-    )
+    OUT PIO_STATUS_BLOCK Iosb OPTIONAL)
 {
     NTSTATUS Status;
     KEVENT Event;
@@ -1384,7 +1355,8 @@ UDFPerformDevIoCtrl(
 
     // Check if the user gave us an Iosb.
 
-    if (ARGUMENT_PRESENT(Iosb)) {
+    if (ARGUMENT_PRESENT(Iosb))
+    {
 
         IosbToUse = Iosb;
     }
@@ -1399,22 +1371,18 @@ UDFPerformDevIoCtrl(
     // Attempt to allocate the IRP.  If unsuccessful, raise
     // STATUS_INSUFFICIENT_RESOURCES.
 
-    Irp = IoBuildDeviceIoControlRequest(IoControlCode,
-        DeviceObject,
-        InputBuffer,
-        InputBufferLength,
-        OutputBuffer,
-        OutputBufferLength,
-        FALSE,
-        &Event,
-        IosbToUse);
+    Irp = IoBuildDeviceIoControlRequest(
+        IoControlCode, DeviceObject, InputBuffer, InputBufferLength, OutputBuffer,
+        OutputBufferLength, FALSE, &Event, IosbToUse);
 
-    if (!Irp) {
+    if (!Irp)
+    {
 
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    if (OverrideVerify) {
+    if (OverrideVerify)
+    {
 
         SetFlag(IoGetNextIrpStackLocation(Irp)->Flags, SL_OVERRIDE_VERIFY_VOLUME);
     }
@@ -1425,13 +1393,10 @@ UDFPerformDevIoCtrl(
     // and then if status pending was returned, the Iosb status
     // value.
 
-    if (Status == STATUS_PENDING) {
+    if (Status == STATUS_PENDING)
+    {
 
-        Status = KeWaitForSingleObject(&Event,
-                                       Executive,
-                                       KernelMode,
-                                       FALSE,
-                                       NULL);
+        Status = KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
 
         Status = IosbToUse->Status;
     }
@@ -1442,19 +1407,16 @@ UDFPerformDevIoCtrl(
 } // end UDFPerformDevIoCtrl()
 
 /*************************************************************************
-*
-* Paging file support. Its blocks are recorded once, when its size is set,
-* so that paging writes never change metadata; its paging I/O then goes
-* straight to those blocks without taking any file system lock, as the
-* memory manager may page while other threads hold them.
-*
-*************************************************************************/
+ *
+ * Paging file support. Its blocks are recorded once, when its size is set,
+ * so that paging writes never change metadata; its paging I/O then goes
+ * straight to those blocks without taking any file system lock, as the
+ * memory manager may page while other threads hold them.
+ *
+ *************************************************************************/
 
 NTSTATUS
-UDFPreparePagingFile(
-    _In_ PIRP_CONTEXT IrpContext,
-    _In_ PFCB Fcb
-    )
+UDFPreparePagingFile(_In_ PIRP_CONTEXT IrpContext, _In_ PFCB Fcb)
 {
     LONGLONG offset = 0, size = Fcb->Header.FileSize.QuadPart;
     NTSTATUS status = STATUS_SUCCESS;
@@ -1462,7 +1424,8 @@ UDFPreparePagingFile(
 
     size = UdfSectorAlign(Fcb->Vcb, size);
     UDFAcquirePagingIoExclusive(IrpContext, Fcb);
-    while (offset < size && NT_SUCCESS(status)) {
+    while (offset < size && NT_SUCCESS(status))
+    {
         chunk = (ULONG)min(size - offset, (LONGLONG)(64 * 1024 * 1024));
         status = UDFConvertToRecorded(IrpContext, Fcb, offset, chunk);
         offset += chunk;
@@ -1478,8 +1441,7 @@ UDFPagingFileIo(
     _In_ PIRP_CONTEXT IrpContext,
     _In_ PFCB Fcb,
     _In_ LONGLONG StartingOffset,
-    _In_ ULONG ByteCount
-    )
+    _In_ ULONG ByteCount)
 {
     struct UDF_IO_CONTEXT ioContext;
     LONGLONG size = Fcb->Header.FileSize.QuadPart;

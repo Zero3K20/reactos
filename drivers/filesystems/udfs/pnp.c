@@ -4,65 +4,41 @@
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
-*
-* File: Pnp.cpp
-*
-* Module: UDF File System Driver (Kernel mode execution only)
-*
-* Description:
-*    This module implements the Plug and Play routines for UDF called by
-*    the dispatch driver.
-*
-*************************************************************************/
+ *
+ * File: Pnp.cpp
+ *
+ * Module: UDF File System Driver (Kernel mode execution only)
+ *
+ * Description:
+ *    This module implements the Plug and Play routines for UDF called by
+ *    the dispatch driver.
+ *
+ *************************************************************************/
 
-#include            "udffs.h"
+#include "udffs.h"
 
 // define the file specific bug-check id
-#define         UDF_BUG_CHECK_ID                UDF_FILE_PNP
+#define UDF_BUG_CHECK_ID UDF_FILE_PNP
 
 _Requires_lock_held_(_Global_critical_region_)
-_Releases_nonreentrant_lock_(UdfData.GlobalDataResource)
-NTSTATUS
-UDFPnpQueryRemove (
-    _Inout_ PIRP_CONTEXT IrpContext,
-    _Inout_ PIRP Irp,
-    _Inout_ PVCB Vcb
-    );
+    _Releases_nonreentrant_lock_(UdfData.GlobalDataResource) NTSTATUS
+    UDFPnpQueryRemove(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp, _Inout_ PVCB Vcb);
 
 _Requires_lock_held_(_Global_critical_region_)
-_Releases_nonreentrant_lock_(UdfData.GlobalDataResource)
-NTSTATUS
-UDFPnpRemove (
-    PIRP_CONTEXT IrpContext,
-    PIRP Irp,
-    PVCB Vcb
-    );
+    _Releases_nonreentrant_lock_(UdfData.GlobalDataResource) NTSTATUS
+    UDFPnpRemove(PIRP_CONTEXT IrpContext, PIRP Irp, PVCB Vcb);
 
 _Requires_lock_held_(_Global_critical_region_)
-_Releases_nonreentrant_lock_(UdfData.GlobalDataResource)
-NTSTATUS
-UDFPnpSurpriseRemove (
-    PIRP_CONTEXT IrpContext,
-    PIRP Irp,
-    PVCB Vcb
-    );
+    _Releases_nonreentrant_lock_(UdfData.GlobalDataResource) NTSTATUS
+    UDFPnpSurpriseRemove(PIRP_CONTEXT IrpContext, PIRP Irp, PVCB Vcb);
 
 _Requires_lock_held_(_Global_critical_region_)
-_Releases_nonreentrant_lock_(UdfData.GlobalDataResource)
-NTSTATUS
-UDFPnpCancelRemove (
-    PIRP_CONTEXT IrpContext,
-    PIRP Irp,
-    PVCB Vcb
-    );
+    _Releases_nonreentrant_lock_(UdfData.GlobalDataResource) NTSTATUS
+    UDFPnpCancelRemove(PIRP_CONTEXT IrpContext, PIRP Irp, PVCB Vcb);
 
 NTSTATUS
 NTAPI
-UDFPnpCompletionRoutine (
-    IN PDEVICE_OBJECT DeviceObject,
-    IN PIRP Irp,
-    IN PVOID Contxt
-    );
+UDFPnpCompletionRoutine(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp, IN PVOID Contxt);
 
 /*
     This is the common routine for doing PnP operations called
@@ -77,10 +53,7 @@ Return Value:
     NTSTATUS - The return status for the operation
  */
 NTSTATUS
-UDFCommonPnp (
-    PIRP_CONTEXT IrpContext,
-    IN PIRP Irp
-    )
+UDFCommonPnp(PIRP_CONTEXT IrpContext, IN PIRP Irp)
 {
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN PassThrough = FALSE;
@@ -103,9 +76,9 @@ UDFCommonPnp (
     // Find our Vcb. This is tricky since we have no file object in the Irp.
     OurDeviceObject = (PVOLUME_DEVICE_OBJECT)IrpSp->DeviceObject;
 
-    // IO holds a handle reference on our VDO and holds the device lock, which 
-    // syncs us against mounts/verifies.  However we hold no reference on the 
-    // volume, which may already have been torn down (and the Vpb freed), for 
+    // IO holds a handle reference on our VDO and holds the device lock, which
+    // syncs us against mounts/verifies.  However we hold no reference on the
+    // volume, which may already have been torn down (and the Vpb freed), for
     // example by a force dismount. Check for this condition. We must hold this
     // lock until the pnp worker functions take additional locks/refs on the Vcb.
 
@@ -113,12 +86,14 @@ UDFCommonPnp (
 
     // Make sure this device object really is big enough to be a volume device
     // object.  If it isn't, we need to get out before we try to reference some
-    // field that takes us past the end of an ordinary device object.    
+    // field that takes us past the end of an ordinary device object.
 
-#pragma prefast(suppress: 28175, "this is a filesystem driver, touching the size member is allowed")
+#pragma prefast(                                                                                   \
+    suppress : 28175, "this is a filesystem driver, touching the size member is allowed")
     if (OurDeviceObject->DeviceObject.Size != sizeof(struct VOLUME_DEVICE_OBJECT) ||
-        NodeType(&OurDeviceObject->Vcb) != UDF_NODE_TYPE_VCB) {
-        
+        NodeType(&OurDeviceObject->Vcb) != UDF_NODE_TYPE_VCB)
+    {
+
         // We were called with something we don't understand.
 
         Status = STATUS_INVALID_PARAMETER;
@@ -136,24 +111,27 @@ UDFCommonPnp (
     //  Check that the Vcb hasn't already been deleted.  If so,  just pass the
     //  request through to the driver below,  we don't need to do anything.
     //
-    
-    if (NULL == Vcb->Vpb) {
+
+    if (NULL == Vcb->Vpb)
+    {
 
         PassThrough = TRUE;
     }
-    else {
+    else
+    {
 
         //
         //  Case on the minor code.
         //
 
-        switch (IrpSp->MinorFunction) {
+        switch (IrpSp->MinorFunction)
+        {
 
             case IRP_MN_QUERY_REMOVE_DEVICE:
 
                 Status = UDFPnpQueryRemove(IrpContext, Irp, Vcb);
                 break;
-            
+
             case IRP_MN_SURPRISE_REMOVAL:
 
                 Status = UDFPnpSurpriseRemove(IrpContext, Irp, Vcb);
@@ -165,7 +143,7 @@ UDFCommonPnp (
                 break;
 
             case IRP_MN_CANCEL_REMOVE_DEVICE:
-        
+
                 Status = UDFPnpCancelRemove(IrpContext, Irp, Vcb);
                 break;
 
@@ -176,7 +154,8 @@ UDFCommonPnp (
         }
     }
 
-    if (PassThrough) {
+    if (PassThrough)
+    {
 
         UDFReleaseUdfData(IrpContext);
 
@@ -186,23 +165,18 @@ UDFCommonPnp (
         IoSkipCurrentIrpStackLocation(Irp);
 
         Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
-        
+
         // Cleanup our Irp Context.  The driver has completed the Irp.
-    
-        UDFCompleteRequest( IrpContext, NULL, STATUS_SUCCESS );
+
+        UDFCompleteRequest(IrpContext, NULL, STATUS_SUCCESS);
     }
-        
+
     return Status;
 }
 
 _Requires_lock_held_(_Global_critical_region_)
-_Releases_nonreentrant_lock_(UdfData.GlobalDataResource)
-NTSTATUS
-UDFPnpQueryRemove (
-    _Inout_ PIRP_CONTEXT IrpContext,
-    _Inout_ PIRP Irp,
-    _Inout_ PVCB Vcb
-    )
+    _Releases_nonreentrant_lock_(UdfData.GlobalDataResource) NTSTATUS
+    UDFPnpQueryRemove(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp, _Inout_ PVCB Vcb)
 
 /*++
 
@@ -212,13 +186,13 @@ Routine Description:
     is responsible for answering whether there are any reasons it sees
     that the volume can not go away (and the device removed).  Initiation
     of the dismount begins when we answer yes to this question.
-    
+
     Query will be followed by a Cancel or Remove.
 
 Arguments:
 
     Irp - Supplies the Irp to process
-    
+
     Vcb - Supplies the volume being queried.
 
 Return Value:
@@ -240,7 +214,7 @@ Return Value:
     // underlying storage stack is undefined (and may block)
     // until the bounding CANCEL or REMOVE is sent.
 
-    // Acquire the global resource so that we can try to vaporize the volume, 
+    // Acquire the global resource so that we can try to vaporize the volume,
     // and the vcb resource itself.
 
     UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
@@ -263,16 +237,17 @@ Return Value:
     UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
 
     //  Remove our extra reference.
-    
+
     UDFLockVcb(IrpContext, Vcb);
     Vcb->VcbReference -= 1;
     UDFUnlockVcb(IrpContext, Vcb);
-    
-    if (NT_SUCCESS(Status)) {
+
+    if (NT_SUCCESS(Status))
+    {
 
         //  We need to pass this down before starting the dismount, which
         //  could disconnect us immediately from the stack.
-        
+
         //  Get the next stack location, and copy over the stack location
 
         IoCopyCurrentIrpStackLocationToNext(Irp);
@@ -280,24 +255,16 @@ Return Value:
         //  Set up the completion routine
 
         KeInitializeEvent(&Event, NotificationEvent, FALSE);
-        IoSetCompletionRoutine(Irp,
-                               UDFPnpCompletionRoutine,
-                               &Event,
-                               TRUE,
-                               TRUE,
-                               TRUE);
+        IoSetCompletionRoutine(Irp, UDFPnpCompletionRoutine, &Event, TRUE, TRUE, TRUE);
 
         //  Send the request and wait.
 
         Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
 
-        if (Status == STATUS_PENDING) {
+        if (Status == STATUS_PENDING)
+        {
 
-            (VOID)KeWaitForSingleObject( &Event,
-                                   Executive,
-                                   KernelMode,
-                                   FALSE,
-                                   NULL );
+            (VOID) KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
 
             Status = Irp->IoStatus.Status;
         }
@@ -316,20 +283,21 @@ Return Value:
         //  of this call.  This would leave references on the target device
         //  even though we are disconnected!
 
-        if (NT_SUCCESS(Status)) {
-            
+        if (NT_SUCCESS(Status))
+        {
+
             VcbPresent = UDFCheckForDismount(IrpContext, Vcb, TRUE);
-    
+
             NT_ASSERT(!VcbPresent || Vcb->VcbCondition == VcbDismountInProgress);
         }
 
         //
-        //  Note: Normally everything will complete and the internal streams will 
+        //  Note: Normally everything will complete and the internal streams will
         //  vaporise.  However there is some code in the system which drops additional
         //  references on fileobjects,  including our internal stream file objects,
         //  for (WMI) tracing purposes.  If that happens to run concurrently with our
         //  teardown, our internal streams will not vaporise until those references
-        //  are removed.  So it's possible that the volume still remains at this 
+        //  are removed.  So it's possible that the volume still remains at this
         //  point.  The pnp query remove will fail due to our references on the device.
         //  To be cleaner we will return an error here.  We could pend the pnp
         //  IRP until the volume goes away, but since we don't know when that will
@@ -342,24 +310,27 @@ Return Value:
         // counts as a reason to not succeed the query - even though every interrogated
         // driver thinks that it is OK.
 
-        if (NT_SUCCESS( Status) && VcbPresent && (Vcb->VcbReference != 0)) {
+        if (NT_SUCCESS(Status) && VcbPresent && (Vcb->VcbReference != 0))
+        {
 
             Status = STATUS_DEVICE_BUSY;
         }
     }
-    
+
     //  Release the Vcb if it could still remain.
-    
-    if (VcbPresent) {
+
+    if (VcbPresent)
+    {
 
         UDFReleaseVcb(IrpContext, Vcb);
     }
-    else {
+    else
+    {
         _Analysis_assume_lock_not_held_(Vcb->VcbResource);
     }
 
     UDFReleaseUdfData(IrpContext);
-    
+
     // Cleanup our IrpContext and complete the IRP if neccesary.
 
     UDFCompleteRequest(IrpContext, Irp, Status);
@@ -367,15 +338,9 @@ Return Value:
     return Status;
 }
 
-
 _Requires_lock_held_(_Global_critical_region_)
-_Releases_nonreentrant_lock_(UdfData.GlobalDataResource)
-NTSTATUS
-UDFPnpRemove (
-    _Inout_ PIRP_CONTEXT IrpContext,
-    _Inout_ PIRP Irp,
-    _Inout_ PVCB Vcb
-    )
+    _Releases_nonreentrant_lock_(UdfData.GlobalDataResource) NTSTATUS
+    UDFPnpRemove(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp, _Inout_ PVCB Vcb)
 
 /*++
 
@@ -389,7 +354,7 @@ Routine Description:
 Arguments:
 
     Irp - Supplies the Irp to process
-    
+
     Vcb - Supplies the volume being removed.
 
 Return Value:
@@ -431,23 +396,25 @@ Return Value:
     //  volume to ensure it goes away properly.  The remove will
     //  succeed.
 
-    if (!NT_SUCCESS(Status)) {
+    if (!NT_SUCCESS(Status))
+    {
 
         UDFLockVcb(IrpContext, Vcb);
-        
-        if (Vcb->VcbCondition != VcbDismountInProgress) {
-            
+
+        if (Vcb->VcbCondition != VcbDismountInProgress)
+        {
+
             UDFUpdateVcbCondition(Vcb, VcbInvalid);
         }
-        
+
         UDFUnlockVcb(IrpContext, Vcb);
-        
+
         Status = STATUS_SUCCESS;
     }
-    
+
     //  We need to pass this down before starting the dismount, which
     //  could disconnect us immediately from the stack.
-    
+
     //  Get the next stack location, and copy over the stack location
 
     IoCopyCurrentIrpStackLocationToNext(Irp);
@@ -455,24 +422,16 @@ Return Value:
     //  Set up the completion routine
 
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    IoSetCompletionRoutine(Irp,
-                           UDFPnpCompletionRoutine,
-                           &Event,
-                           TRUE,
-                           TRUE,
-                           TRUE);
+    IoSetCompletionRoutine(Irp, UDFPnpCompletionRoutine, &Event, TRUE, TRUE, TRUE);
 
     //  Send the request and wait.
 
     Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
 
-    if (Status == STATUS_PENDING) {
+    if (Status == STATUS_PENDING)
+    {
 
-        (VOID)KeWaitForSingleObject( &Event,
-                               Executive,
-                               KernelMode,
-                               FALSE,
-                               NULL );
+        (VOID) KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
 
         Status = Irp->IoStatus.Status;
     }
@@ -487,17 +446,19 @@ Return Value:
     VcbPresent = UDFCheckForDismount(IrpContext, Vcb, TRUE);
 
     //  Release the Vcb if it could still remain.
-    
-    if (VcbPresent) {
+
+    if (VcbPresent)
+    {
 
         UDFReleaseVcb(IrpContext, Vcb);
     }
-    else {
+    else
+    {
         _Analysis_assume_lock_not_held_(Vcb->VcbResource);
     }
 
     UDFReleaseUdfData(IrpContext);
-    
+
     // Cleanup our IrpContext and complete the IRP.
 
     UDFCompleteRequest(IrpContext, Irp, Status);
@@ -506,13 +467,8 @@ Return Value:
 }
 
 _Requires_lock_held_(_Global_critical_region_)
-_Releases_nonreentrant_lock_(UdfData.DataResource)
-NTSTATUS
-UDFPnpSurpriseRemove (
-    _Inout_ PIRP_CONTEXT IrpContext,
-    _Inout_ PIRP Irp,
-    _Inout_ PVCB Vcb
-    )
+    _Releases_nonreentrant_lock_(UdfData.DataResource) NTSTATUS
+    UDFPnpSurpriseRemove(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp, _Inout_ PVCB Vcb)
 
 /*++
 
@@ -522,17 +478,17 @@ Routine Description:
     type of notification that the underlying storage device for the volume we
     have is gone, and is excellent indication that the volume will never reappear.
     The filesystem is responsible for initiation or completion the dismount.
-    
+
     For the most part, only "real" drivers care about the distinction of a
     surprise remove, which is a result of our noticing that a user (usually)
     physically reached into the machine and pulled something out.
-    
+
     Surprise will be followed by a Remove when all references have been shut down.
 
 Arguments:
 
     Irp - Supplies the Irp to process
-    
+
     Vcb - Supplies the volume being removed.
 
 Return Value:
@@ -549,10 +505,10 @@ Return Value:
     PAGED_CODE();
 
     ASSERT_EXCLUSIVE_CDDATA;
-    
+
     //  SURPRISE - a device was physically yanked away without
     //  any warning.  This means external forces.
-    
+
     UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
 
     //  Invalidate the volume right now.
@@ -560,68 +516,63 @@ Return Value:
     //  The intent here is to make every subsequent operation
     //  on the volume fail and grease the rails toward dismount.
     //  By definition there is no going back from a SURPRISE.
-        
+
     UDFLockVcb(IrpContext, Vcb);
-    
-    if (Vcb->VcbCondition != VcbDismountInProgress) {
-        
+
+    if (Vcb->VcbCondition != VcbDismountInProgress)
+    {
+
         UDFUpdateVcbCondition(Vcb, VcbInvalid);
     }
-    
+
     UDFUnlockVcb(IrpContext, Vcb);
-    
+
     //  We need to pass this down before starting the dismount, which
     //  could disconnect us immediately from the stack.
-    
+
     //  Get the next stack location, and copy over the stack location
 
-    IoCopyCurrentIrpStackLocationToNext( Irp );
+    IoCopyCurrentIrpStackLocationToNext(Irp);
 
     //
     //  Set up the completion routine
     //
 
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    IoSetCompletionRoutine(Irp,
-                           UDFPnpCompletionRoutine,
-                           &Event,
-                           TRUE,
-                           TRUE,
-                           TRUE );
+    IoSetCompletionRoutine(Irp, UDFPnpCompletionRoutine, &Event, TRUE, TRUE, TRUE);
 
     //  Send the request and wait.
 
     Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
 
-    if (Status == STATUS_PENDING) {
+    if (Status == STATUS_PENDING)
+    {
 
-        (VOID)KeWaitForSingleObject(&Event,
-                               Executive,
-                               KernelMode,
-                               FALSE,
-                               NULL );
+        (VOID) KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
 
         Status = Irp->IoStatus.Status;
     }
-    
+
     //  Now make our dismount happen.  This may not vaporize the
     //  Vcb, of course, since there could be any number of handles
     //  outstanding since this is an out of band notification.
-        
+
     VcbPresent = UDFCheckForDismount(IrpContext, Vcb, TRUE);
-    
+
     //  Release the Vcb if it could still remain.
-    
-    if (VcbPresent) {
+
+    if (VcbPresent)
+    {
 
         UDFReleaseVcb(IrpContext, Vcb);
     }
-    else {
+    else
+    {
         _Analysis_assume_lock_not_held_(Vcb->VcbResource);
     }
 
     UDFReleaseUdfData(IrpContext);
-    
+
     // Cleanup our IrpContext and complete the IRP.
 
     UDFCompleteRequest(IrpContext, Irp, Status);
@@ -630,13 +581,8 @@ Return Value:
 }
 
 _Requires_lock_held_(_Global_critical_region_)
-_Releases_nonreentrant_lock_(UdfData.GlobalDataResource)
-NTSTATUS
-UDFPnpCancelRemove (
-    _Inout_ PIRP_CONTEXT IrpContext,
-    _Inout_ PIRP Irp,
-    _Inout_ PVCB Vcb
-    )
+    _Releases_nonreentrant_lock_(UdfData.GlobalDataResource) NTSTATUS
+    UDFPnpCancelRemove(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp, _Inout_ PVCB Vcb)
 
 /*++
 
@@ -646,11 +592,11 @@ Routine Description:
     notification that a previously proposed remove (query) was eventually
     vetoed by a component.  The filesystem is responsible for cleaning up
     and getting ready for more IO.
-    
+
 Arguments:
 
     Irp - Supplies the Irp to process
-    
+
     Vcb - Supplies the volume being removed.
 
 Return Value:
@@ -703,24 +649,17 @@ Return Value:
     return Status;
 }
 
-
 //  Local support routine
 NTSTATUS
 NTAPI
-UDFPnpCompletionRoutine (
-    IN PDEVICE_OBJECT DeviceObject,
-    IN PIRP Irp,
-    IN PVOID Contxt
-    )
+UDFPnpCompletionRoutine(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp, IN PVOID Contxt)
 {
-    PKEVENT Event = (PKEVENT) Contxt;
+    PKEVENT Event = (PKEVENT)Contxt;
 
-    KeSetEvent( Event, 0, FALSE );
+    KeSetEvent(Event, 0, FALSE);
 
     return STATUS_MORE_PROCESSING_REQUIRED;
 
-    UNREFERENCED_PARAMETER( DeviceObject );
-    UNREFERENCED_PARAMETER( Contxt );
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Contxt);
 }
-
-

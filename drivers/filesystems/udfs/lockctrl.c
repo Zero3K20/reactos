@@ -4,44 +4,42 @@
 // This file was released under the GPLv2 on June 2015.
 ////////////////////////////////////////////////////////////////////
 /*************************************************************************
-*
-* File: LockCtrl.cpp.cpp
-*
-* Module: UDF File System Driver (Kernel mode execution only)
-*
-* Description:
-*   Contains code to handle the "byte-range locking" dispatch entry point.
-*
-*************************************************************************/
+ *
+ * File: LockCtrl.cpp.cpp
+ *
+ * Module: UDF File System Driver (Kernel mode execution only)
+ *
+ * Description:
+ *   Contains code to handle the "byte-range locking" dispatch entry point.
+ *
+ *************************************************************************/
 
-#include            "udffs.h"
+#include "udffs.h"
 
 // define the file specific bug-check id
-#define         UDF_BUG_CHECK_ID                UDF_FILE_SHUTDOWN
+#define UDF_BUG_CHECK_ID UDF_FILE_SHUTDOWN
 
 /*************************************************************************
-*
-* Function: UDFCommonLockControl()
-*
-* Description:
-*  This is the common routine for doing Lock control operations called
-*  by both the fsd and fsp threads
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: Irrelevant
-*
-*************************************************************************/
+ *
+ * Function: UDFCommonLockControl()
+ *
+ * Description:
+ *  This is the common routine for doing Lock control operations called
+ *  by both the fsd and fsp threads
+ *
+ * Expected Interrupt Level (for execution) :
+ *
+ *  IRQL_PASSIVE_LEVEL
+ *
+ * Return Value: Irrelevant
+ *
+ *************************************************************************/
 NTSTATUS
 NTAPI
-UDFCommonLockControl(
-    IN PIRP_CONTEXT IrpContext,
-    IN PIRP             Irp)
+UDFCommonLockControl(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
 {
     NTSTATUS Status = STATUS_SUCCESS;
-    PIO_STACK_LOCATION  IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
     TYPE_OF_OPEN TypeOfOpen;
     PFCB Fcb = NULL;
     PCCB Ccb = NULL;
@@ -58,7 +56,8 @@ UDFCommonLockControl(
     // If the file is not a user file open then we reject the request
     // as an invalid parameter
 
-    if (TypeOfOpen != UserFileOpen) {
+    if (TypeOfOpen != UserFileOpen)
+    {
 
         UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
         return STATUS_INVALID_PARAMETER;
@@ -66,14 +65,17 @@ UDFCommonLockControl(
 
     UDFAcquireFcbShared(IrpContext, Fcb, FALSE);
 
-    _SEH2_TRY {
+    _SEH2_TRY
+    {
 
         UDFVerifyFcbOperation(IrpContext, Fcb, Ccb);
 
         // If we don't have a file lock, then get one now.
-        if (Fcb->FileLock == NULL) {
+        if (Fcb->FileLock == NULL)
+        {
 
-            if (!UDFCreateFileLock(NULL, Fcb, FALSE)) {
+            if (!UDFCreateFileLock(NULL, Fcb, FALSE))
+            {
 
                 try_return(Status = STATUS_INSUFFICIENT_RESOURCES);
             }
@@ -86,18 +88,20 @@ UDFCommonLockControl(
 
         // Set the flag indicating if Fast I/O is possible
 
-        //TODO: impl
-        //UDFLockFcb(IrpContext, Fcb);
+        // TODO: impl
+        // UDFLockFcb(IrpContext, Fcb);
         Fcb->Header.IsFastIoPossible = UDFIsFastIoPossible(Fcb);
-        //UDFUnlockFcb(IrpContext, Fcb);
+        // UDFUnlockFcb(IrpContext, Fcb);
 
-try_exit: NOTHING;
-
-    } _SEH2_FINALLY {
+    try_exit:
+        NOTHING;
+    }
+    _SEH2_FINALLY
+    {
 
         UDFReleaseFcb(IrpContext, Fcb);
-
-    } _SEH2_END; // end of "__finally" processing
+    }
+    _SEH2_END; // end of "__finally" processing
 
     // Complete the request.
 
@@ -105,7 +109,6 @@ try_exit: NOTHING;
 
     return Status;
 } // end UDFCommonLockControl()
-
 
 /*
 Routine Description:
@@ -129,7 +132,7 @@ Return Value:
 
 BOOLEAN
 NTAPI
-UDFFastLock (
+UDFFastLock(
     IN PFILE_OBJECT FileObject,
     IN PLARGE_INTEGER FileOffset,
     IN PLARGE_INTEGER Length,
@@ -138,8 +141,7 @@ UDFFastLock (
     BOOLEAN FailImmediately,
     BOOLEAN ExclusiveLock,
     OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject
-    )
+    IN PDEVICE_OBJECT DeviceObject)
 {
     BOOLEAN FcbAcquired = FALSE;
     BOOLEAN Results = FALSE;
@@ -151,7 +153,8 @@ UDFFastLock (
 
     TypeOfOpen = UDFFastDecodeFileObject(FileObject, &Fcb);
 
-    if (TypeOfOpen != UserFileOpen) {
+    if (TypeOfOpen != UserFileOpen)
+    {
 
         IoStatus->Status = STATUS_INVALID_PARAMETER;
         return TRUE;
@@ -161,17 +164,20 @@ UDFFastLock (
 
     FsRtlEnterFileSystem();
 
-    _SEH2_TRY {
+    _SEH2_TRY
+    {
 
         FcbAcquired = UDFAcquireFcbShared(NULL, Fcb, TRUE);
 
-        if (FcbAcquired == FALSE) {
+        if (FcbAcquired == FALSE)
+        {
 
             try_return(NOTHING);
         }
 
         //  If we don't have a file lock, then get one now.
-        if ((Fcb->FileLock == NULL) && !UDFCreateFileLock(NULL, Fcb, FALSE)) {
+        if ((Fcb->FileLock == NULL) && !UDFCreateFileLock(NULL, Fcb, FALSE))
+        {
 
             try_return(NOTHING);
         }
@@ -181,40 +187,35 @@ UDFFastLock (
 
         //  Now call the FsRtl routine to do the actual processing of the
         //  Lock request
-        if ((Results = FsRtlFastLock(Fcb->FileLock,
-                                     FileObject,
-                                     FileOffset,
-                                     Length,
-                                     ProcessId,
-                                     Key,
-                                     FailImmediately,
-                                     ExclusiveLock,
-                                     IoStatus,
-                                     NULL,
-                                     FALSE ))) {
+        if ((Results = FsRtlFastLock(
+                 Fcb->FileLock, FileObject, FileOffset, Length, ProcessId, Key, FailImmediately,
+                 ExclusiveLock, IoStatus, NULL, FALSE)))
+        {
 
             //  Set the flag indicating if Fast I/O is possible
             Fcb->Header.IsFastIoPossible = UDFIsFastIoPossible(Fcb);
         }
 
-try_exit:  NOTHING;
-    } _SEH2_FINALLY {
+    try_exit:
+        NOTHING;
+    }
+    _SEH2_FINALLY
+    {
 
         // Release the Fcb, and return to our caller
 
-        if (FcbAcquired) {
+        if (FcbAcquired)
+        {
 
             UDFReleaseFcb(NULL, Fcb);
         }
 
-
         FsRtlExitFileSystem();
-
-    } _SEH2_END;
+    }
+    _SEH2_END;
 
     return Results;
 } // end UDFFastLock()
-
 
 /*
 Routine Description:
@@ -244,15 +245,14 @@ UDFFastUnlockSingle(
     PEPROCESS ProcessId,
     ULONG Key,
     OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject
-    )
+    IN PDEVICE_OBJECT DeviceObject)
 
 {
     BOOLEAN Results = FALSE;
 
-//    BOOLEAN             AcquiredFCB = FALSE;
+    //    BOOLEAN             AcquiredFCB = FALSE;
     TYPE_OF_OPEN TypeOfOpen;
-    PFCB                Fcb = NULL;
+    PFCB Fcb = NULL;
 
     UDFPrint(("UDFFastUnlockSingle\n"));
     //  Decode the type of file object we're being asked to process and make
@@ -268,15 +268,16 @@ UDFFastUnlockSingle(
     ASSERT_FCB(Fcb);
 
     // Validate the sent-in FCB
-    if ( (Fcb == Fcb->Vcb->VolumeDasdFcb) ||
-         (Fcb->FcbState & UDF_FCB_DIRECTORY)) {
+    if ((Fcb == Fcb->Vcb->VolumeDasdFcb) || (Fcb->FcbState & UDF_FCB_DIRECTORY))
+    {
 
         IoStatus->Status = STATUS_INVALID_PARAMETER;
         return TRUE;
     }
 
     // If there is no lock then return immediately.
-    if (Fcb->FileLock == NULL) {
+    if (Fcb->FileLock == NULL)
+    {
 
         IoStatus->Status = STATUS_RANGE_NOT_LOCKED;
         return TRUE;
@@ -289,7 +290,8 @@ UDFFastUnlockSingle(
     // BUGBUG: kenr
     // (VOID) ExAcquireResourceShared( Fcb->Header.Resource, TRUE );
 
-    _SEH2_TRY {
+    _SEH2_TRY
+    {
 
         //  We check whether we can proceed
         //  based on the state of the file oplocks.
@@ -297,19 +299,15 @@ UDFFastUnlockSingle(
         //  Now call the FsRtl routine to do the actual processing of the
         //  Lock request
         Results = TRUE;
-        IoStatus->Status = FsRtlFastUnlockSingle(Fcb->FileLock,
-                                                 FileObject,
-                                                 FileOffset,
-                                                 Length,
-                                                 ProcessId,
-                                                 Key,
-                                                 NULL,
-                                                 FALSE);
+        IoStatus->Status = FsRtlFastUnlockSingle(
+            Fcb->FileLock, FileObject, FileOffset, Length, ProcessId, Key, NULL, FALSE);
         //  Set the flag indicating if Fast I/O is possible
         Fcb->Header.IsFastIoPossible = UDFIsFastIoPossible(Fcb);
 
-//try_exit:  NOTHING;
-    } _SEH2_FINALLY {
+        // try_exit:  NOTHING;
+    }
+    _SEH2_FINALLY
+    {
 
         //  Release the Fcb, and return to our caller
 
@@ -317,12 +315,11 @@ UDFFastUnlockSingle(
         //    UDFReleaseResource( (Fcb)->Header.Resource );
 
         FsRtlExitFileSystem();
-
-    } _SEH2_END;
+    }
+    _SEH2_END;
 
     return Results;
 } // end UDFFastUnlockSingle()
-
 
 /*
 Routine Description:
@@ -345,15 +342,14 @@ UDFFastUnlockAll(
     IN PFILE_OBJECT FileObject,
     PEPROCESS ProcessId,
     OUT PIO_STATUS_BLOCK IoStatus,
-    IN PDEVICE_OBJECT DeviceObject
-    )
+    IN PDEVICE_OBJECT DeviceObject)
 
 {
     BOOLEAN Results = FALSE;
 
-//    BOOLEAN             AcquiredFCB = FALSE;
+    //    BOOLEAN             AcquiredFCB = FALSE;
     TYPE_OF_OPEN TypeOfOpen;
-    PFCB                Fcb = NULL;
+    PFCB Fcb = NULL;
 
     UDFPrint(("UDFFastUnlockAll\n"));
 
@@ -367,8 +363,8 @@ UDFFastUnlockAll(
     ASSERT_FCB(Fcb);
 
     // Validate the sent-in FCB
-    if ( (Fcb == Fcb->Vcb->VolumeDasdFcb) ||
-         (Fcb->FcbState & UDF_FCB_DIRECTORY)) {
+    if ((Fcb == Fcb->Vcb->VolumeDasdFcb) || (Fcb->FcbState & UDF_FCB_DIRECTORY))
+    {
 
         IoStatus->Status = STATUS_INVALID_PARAMETER;
         return TRUE;
@@ -381,13 +377,15 @@ UDFFastUnlockAll(
     UDF_CHECK_PAGING_IO_RESOURCE(Fcb);
     UDFAcquireResourceShared(&Fcb->FcbNonpaged->FcbResource, TRUE);
 
-    _SEH2_TRY {
+    _SEH2_TRY
+    {
 
         //  We check whether we can proceed
         //  based on the state of the file oplocks.
 
         //  If we don't have a file lock, then get one now.
-        if ((Fcb->FileLock == NULL) && !UDFCreateFileLock(NULL, Fcb, FALSE)) {
+        if ((Fcb->FileLock == NULL) && !UDFCreateFileLock(NULL, Fcb, FALSE))
+        {
 
             _SEH2_LEAVE;
         }
@@ -395,28 +393,26 @@ UDFFastUnlockAll(
         //  Now call the FsRtl routine to do the actual processing of the
         //  Lock request
         Results = TRUE;
-        IoStatus->Status = FsRtlFastUnlockAll(Fcb->FileLock,
-                                              FileObject,
-                                              ProcessId,
-                                              NULL);
+        IoStatus->Status = FsRtlFastUnlockAll(Fcb->FileLock, FileObject, ProcessId, NULL);
 
         //  Set the flag indicating if Fast I/O is questionable
 
         Fcb->Header.IsFastIoPossible = UDFIsFastIoPossible(Fcb);
 
-//try_exit:  NOTHING;
-    } _SEH2_FINALLY {
+        // try_exit:  NOTHING;
+    }
+    _SEH2_FINALLY
+    {
 
         //  Release the Fcb, and return to our caller
 
         UDFReleaseResource(&Fcb->FcbNonpaged->FcbResource);
         FsRtlExitFileSystem();
-
-    } _SEH2_END;
+    }
+    _SEH2_END;
 
     return Results;
 } // end UDFFastUnlockAll()
-
 
 /*
 Routine Description:
@@ -441,15 +437,14 @@ UDFFastUnlockAllByKey(
     _In_ PVOID ProcessId,
     _In_ ULONG Key,
     _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject
-    )
+    _In_ PDEVICE_OBJECT DeviceObject)
 
 {
     BOOLEAN Results = FALSE;
 
-//    BOOLEAN             AcquiredFCB = FALSE;
+    //    BOOLEAN             AcquiredFCB = FALSE;
     TYPE_OF_OPEN TypeOfOpen;
-    PFCB                Fcb = NULL;
+    PFCB Fcb = NULL;
 
     UDFPrint(("UDFFastUnlockAllByKey\n"));
 
@@ -463,8 +458,8 @@ UDFFastUnlockAllByKey(
     ASSERT_FCB(Fcb);
 
     // Validate the sent-in FCB
-    if ( (Fcb == Fcb->Vcb->VolumeDasdFcb) ||
-         (Fcb->FcbState & UDF_FCB_DIRECTORY)) {
+    if ((Fcb == Fcb->Vcb->VolumeDasdFcb) || (Fcb->FcbState & UDF_FCB_DIRECTORY))
+    {
 
         IoStatus->Status = STATUS_INVALID_PARAMETER;
         return TRUE;
@@ -477,13 +472,15 @@ UDFFastUnlockAllByKey(
     UDF_CHECK_PAGING_IO_RESOURCE(Fcb);
     UDFAcquireResourceShared(&Fcb->FcbNonpaged->FcbResource, TRUE);
 
-    _SEH2_TRY {
+    _SEH2_TRY
+    {
 
         //  We check whether we can proceed
         //  based on the state of the file oplocks.
 
         //  If we don't have a file lock, then get one now.
-        if ((Fcb->FileLock == NULL) && !UDFCreateFileLock( NULL, Fcb, FALSE )) {
+        if ((Fcb->FileLock == NULL) && !UDFCreateFileLock(NULL, Fcb, FALSE))
+        {
 
             _SEH2_LEAVE;
         }
@@ -491,25 +488,24 @@ UDFFastUnlockAllByKey(
         //  Now call the FsRtl routine to do the actual processing of the
         //  Lock request
         Results = TRUE;
-        IoStatus->Status = FsRtlFastUnlockAllByKey(Fcb->FileLock,
-                                                   FileObject,
-                                                   (PEPROCESS)ProcessId,
-                                                   Key,
-                                                   NULL);
+        IoStatus->Status =
+            FsRtlFastUnlockAllByKey(Fcb->FileLock, FileObject, (PEPROCESS)ProcessId, Key, NULL);
 
         //  Set the flag indicating if Fast I/O is possible
 
         Fcb->Header.IsFastIoPossible = UDFIsFastIoPossible(Fcb);
 
-//try_exit:  NOTHING;
-    } _SEH2_FINALLY {
+        // try_exit:  NOTHING;
+    }
+    _SEH2_FINALLY
+    {
 
         //  Release the Fcb, and return to our caller
 
         UDFReleaseResource(&Fcb->FcbNonpaged->FcbResource);
         FsRtlExitFileSystem();
-
-    } _SEH2_END;
+    }
+    _SEH2_END;
 
     return Results;
 } // end UDFFastUnlockAllByKey()
