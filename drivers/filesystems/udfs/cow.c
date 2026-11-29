@@ -362,6 +362,7 @@ UDFCowIo(IN PIRP_CONTEXT IrpContext,
                     break;
                 }
                 cow->Buffer[unit] = image;
+                cow->Dirty[unit >> 3] |= (uint8)(1 << (unit & 7));
                 cow->DirtyUnits++;
             }
             RtlCopyMemory(cow->Buffer[unit] + (((SIZE_T)offset) << Vcb->SectorShift),
@@ -532,7 +533,8 @@ CowCheckpointLocked(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
 {
     uint8 target = Cow->Region ^ 1;
     int8 *scratch;
-    uint32 u;
+    uint32 u, byte, bit;
+    uint8 pending;
     NTSTATUS status = STATUS_SUCCESS;
 
     if (!Cow->DirtyUnits)
@@ -548,18 +550,29 @@ CowCheckpointLocked(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
     scratch = (int8 *)MyAllocatePool__(NonPagedPool, Cow->UnitBytes);
     if (!scratch)
         return STATUS_INSUFFICIENT_RESOURCES;
-    for (u = 0; u < Cow->Units && NT_SUCCESS(status); u++)
+    for (byte = 0; byte < (Cow->Units + 7) / 8 && NT_SUCCESS(status); byte++)
     {
-        int8 *image = Cow->Buffer[u];
-        if (!image && !CowStale(Cow, u))
+        pending = Cow->Dirty[byte] | Cow->Stale[byte];
+        if (!pending)
             continue;
-        if (!image)
+        for (bit = 0; bit < 8 && NT_SUCCESS(status); bit++)
         {
-            status = CowLoadUnit(IrpContext, Vcb, Cow, u, scratch);
-            image = scratch;
+            int8 *image;
+
+            if (!(pending & (1 << bit)))
+                continue;
+            u = byte * 8 + bit;
+            if (u >= Cow->Units)
+                break;
+            image = Cow->Buffer[u];
+            if (!image)
+            {
+                status = CowLoadUnit(IrpContext, Vcb, Cow, u, scratch);
+                image = scratch;
+            }
+            if (NT_SUCCESS(status))
+                status = CowStoreUnit(IrpContext, Vcb, Cow, u, target, image);
         }
-        if (NT_SUCCESS(status))
-            status = CowStoreUnit(IrpContext, Vcb, Cow, u, target, image);
     }
     MyFreePool__(scratch);
     if (NT_SUCCESS(status))
@@ -568,15 +581,24 @@ CowCheckpointLocked(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
         return status; // nothing committed; the changes stay buffered
     /* The old region now lags exactly by the units written from memory. */
     RtlZeroMemory(Cow->Stale, (Cow->Units + 7) / 8);
-    for (u = 0; u < Cow->Units; u++)
+    for (byte = 0; byte < (Cow->Units + 7) / 8; byte++)
     {
-        if (Cow->Buffer[u])
+        pending = Cow->Dirty[byte];
+        for (bit = 0; bit < 8; bit++)
         {
+            if (!(pending & (1 << bit)))
+                continue;
+            u = byte * 8 + bit;
+            if (u >= Cow->Units)
+                break;
+            if (!Cow->Buffer[u])
+                continue;
             Cow->Stale[u >> 3] |= (uint8)(1 << (u & 7));
             MyFreePool__(Cow->Buffer[u]);
             Cow->Buffer[u] = NULL;
         }
     }
+    RtlZeroMemory(Cow->Dirty, (Cow->Units + 7) / 8);
     Cow->DirtyUnits = 0;
     Cow->Checkpoints++;
     return status;
@@ -737,6 +759,8 @@ CowFree(PUDF_COW Cow)
                 MyFreePool__(Cow->Buffer[u]);
         MyFreePool__(Cow->Buffer);
     }
+    if (Cow->Dirty)
+        MyFreePool__(Cow->Dirty);
     if (Cow->Stale)
         MyFreePool__(Cow->Stale);
     for (u = 0; u < Cow->AltMapCount; u++)
@@ -979,14 +1003,16 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
         goto fail;
     cow->Units = (cow->MetadataBlocks + cow->UnitBlocks - 1) / cow->UnitBlocks;
     cow->Buffer = (int8 **)MyAllocatePool__(NonPagedPool, cow->Units * sizeof(int8 *));
+    cow->Dirty = (uint8 *)MyAllocatePool__(NonPagedPool, (cow->Units + 7) / 8);
     cow->Stale = (uint8 *)MyAllocatePool__(NonPagedPool, (cow->Units + 7) / 8);
     sector = (int8 *)MyAllocatePool__(NonPagedPool, Vcb->SectorSize);
-    if (!cow->Buffer || !cow->Stale || !sector)
+    if (!cow->Buffer || !cow->Dirty || !cow->Stale || !sector)
     {
         status = STATUS_INSUFFICIENT_RESOURCES;
         goto fail;
     }
     RtlZeroMemory(cow->Buffer, cow->Units * sizeof(int8 *));
+    RtlZeroMemory(cow->Dirty, (cow->Units + 7) / 8);
     RtlZeroMemory(cow->Stale, (cow->Units + 7) / 8);
 
     /* The second region is marked in use on disk only when the first

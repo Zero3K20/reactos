@@ -73,6 +73,7 @@ typedef struct _UDF_COW
     BOOLEAN Duplicated;
     uint8 Region;  // region the on-disk Metadata File points to
     int8 **Buffer; // per unit: contents changed since last checkpoint
+    uint8 *Dirty;  // per unit bit: Buffer contains changes not yet checkpointed
     uint8 *Stale;  // per unit bit: the other region is out of date
     uint32 DirtyUnits;
     // Frees wait two checkpoints: Pending collects them, Waiting holds the
