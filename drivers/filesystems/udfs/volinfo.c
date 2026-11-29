@@ -124,11 +124,11 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
 
             case FileFsVolumeInformation:
 
-                Status = UDFQueryFsVolumeInfo(
-                    IrpContext,
-                    Vcb,
-                    (PFILE_FS_VOLUME_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
-                    &Length);
+                Status = UDFQueryFsVolumeInfo(IrpContext,
+                                              Vcb,
+                                              (PFILE_FS_VOLUME_INFORMATION)(Irp->AssociatedIrp
+                                                                                .SystemBuffer),
+                                              &Length);
                 break;
 
             case FileFsSizeInformation:
@@ -142,29 +142,30 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
 
             case FileFsDeviceInformation:
 
-                Status = UDFQueryFsDeviceInfo(
-                    IrpContext,
-                    Vcb,
-                    (PFILE_FS_DEVICE_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
-                    &Length);
+                Status = UDFQueryFsDeviceInfo(IrpContext,
+                                              Vcb,
+                                              (PFILE_FS_DEVICE_INFORMATION)(Irp->AssociatedIrp
+                                                                                .SystemBuffer),
+                                              &Length);
                 break;
 
             case FileFsAttributeInformation:
 
-                Status = UDFQueryFsAttributeInfo(
-                    IrpContext,
-                    Vcb,
-                    (PFILE_FS_ATTRIBUTE_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
-                    &Length);
+                Status =
+                    UDFQueryFsAttributeInfo(IrpContext,
+                                            Vcb,
+                                            (PFILE_FS_ATTRIBUTE_INFORMATION)(Irp->AssociatedIrp
+                                                                                 .SystemBuffer),
+                                            &Length);
                 break;
 
             case FileFsFullSizeInformation:
 
-                Status = UDFQueryFsFullSizeInfo(
-                    IrpContext,
-                    Vcb,
-                    (PFILE_FS_FULL_SIZE_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
-                    &Length);
+                Status = UDFQueryFsFullSizeInfo(IrpContext,
+                                                Vcb,
+                                                (PFILE_FS_FULL_SIZE_INFORMATION)(Irp->AssociatedIrp
+                                                                                     .SystemBuffer),
+                                                &Length);
                 break;
 
             default:

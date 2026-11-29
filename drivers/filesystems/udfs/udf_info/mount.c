@@ -1079,9 +1079,9 @@ UDFUpdateLogicalVol(IN PIRP_CONTEXT IrpContext,
     if (!NT_SUCCESS(status))
         return status;
 
-    lvd = (struct LogicalVolDesc *)MyAllocatePool__(
-        NonPagedPool,
-        max(Vcb->SectorSize, sizeof(struct LogicalVolDesc)));
+    lvd = (struct LogicalVolDesc *)MyAllocatePool__(NonPagedPool,
+                                                    max(Vcb->SectorSize,
+                                                        sizeof(struct LogicalVolDesc)));
 
     if (!lvd)
     {
@@ -1298,9 +1298,8 @@ UDFUpdateVolIdent(IN PIRP_CONTEXT IrpContext,
                   IN PUNICODE_STRING VolIdent)
 {
 #define CUR_IDENT_SZ (sizeof(pvoldesc->volIdent))
-    struct PrimaryVolDesc *pvoldesc = (struct PrimaryVolDesc *)MyAllocatePool__(
-        NonPagedPool,
-        max(Vcb->SectorSize, sizeof(struct PrimaryVolDesc)));
+    struct PrimaryVolDesc *pvoldesc = (struct PrimaryVolDesc *)
+        MyAllocatePool__(NonPagedPool, max(Vcb->SectorSize, sizeof(struct PrimaryVolDesc)));
     NTSTATUS status;
     dstring CS0[CUR_IDENT_SZ];
     uint16 ident;
@@ -2664,9 +2663,10 @@ UDFVerifyFreeSpaceBitmap(IN PIRP_CONTEXT IrpContext,
             return STATUS_INSUFFICIENT_RESOURCES;
         RtlZeroMemory(((int8 *)AllocDesc) + Vcb->SectorSize, sizeof(EXTENT_AD));
         if (!NT_SUCCESS(status = UDFReadTagged(IrpContext, Vcb, AllocDesc, Lba, Lba, &Ident)) ||
-            !(Extent = (PEXTENT_MAP)MyAllocatePool__(
-                  NonPagedPool,
-                  l = (((PUNALLOC_SPACE_DESC)AllocDesc)->numAllocDescs + 1) * sizeof(EXTENT_AD))))
+            !(Extent = (PEXTENT_MAP)
+                  MyAllocatePool__(NonPagedPool,
+                                   l = (((PUNALLOC_SPACE_DESC)AllocDesc)->numAllocDescs + 1) *
+                                       sizeof(EXTENT_AD))))
         {
             MyFreePool__(AllocDesc);
             return NT_SUCCESS(status) ? STATUS_INSUFFICIENT_RESOURCES : status;
@@ -2816,9 +2816,10 @@ UDFBuildFreeSpaceBitmap(IN PIRP_CONTEXT IrpContext,
             return STATUS_INSUFFICIENT_RESOURCES;
         RtlZeroMemory(((int8 *)AllocDesc) + Vcb->SectorSize, sizeof(EXTENT_AD));
         if (!NT_SUCCESS(status = UDFReadTagged(IrpContext, Vcb, AllocDesc, Lba, Lba, &Ident)) ||
-            !(Extent = (PEXTENT_MAP)MyAllocatePool__(
-                  NonPagedPool,
-                  l = (((PUNALLOC_SPACE_DESC)AllocDesc)->numAllocDescs + 1) * sizeof(EXTENT_AD))))
+            !(Extent = (PEXTENT_MAP)
+                  MyAllocatePool__(NonPagedPool,
+                                   l = (((PUNALLOC_SPACE_DESC)AllocDesc)->numAllocDescs + 1) *
+                                       sizeof(EXTENT_AD))))
         {
             MyFreePool__(AllocDesc);
             return NT_SUCCESS(status) ? STATUS_INSUFFICIENT_RESOURCES : status;

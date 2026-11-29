@@ -2152,10 +2152,11 @@ GraphRun(const UDFS_RECOVERY_READER *reader,
     graph->Result = result;
     graph->Metadata = mainFile;
     graph->BitmapFile = bitmapFile;
-    graph->ScratchExtents = (RECOVERY_EXTENT_LIST *)reader->Allocate(
-        reader->Context,
-        sizeof(*graph->ScratchExtents) +
-            (size_t)UDFS_RECOVERY_MAX_DIR_EXTENTS * sizeof(RECOVERY_EXTENT));
+    graph->ScratchExtents =
+        (RECOVERY_EXTENT_LIST *)reader->Allocate(reader->Context,
+                                                 sizeof(*graph->ScratchExtents) +
+                                                     (size_t)UDFS_RECOVERY_MAX_DIR_EXTENTS *
+                                                         sizeof(RECOVERY_EXTENT));
     if (graph->ScratchExtents)
     {
         memset(graph->ScratchExtents, 0, sizeof(*graph->ScratchExtents));
@@ -2836,14 +2837,15 @@ ReadPrevailingIntegrityWorker(const UDFS_RECOVERY_READER *reader,
             if (status == UdfsRecoveryProbeCorrupt && journalOpenLba && journalTargetLba == lba &&
                 ((linkedFromClosed && count == 1 && i == 0) || unlinkedLegacyCandidate))
             {
-                status = NormalizeLvidFromJournal(
-                    sector,
-                    lba,
-                    journalOpen,
-                    journalOpenLba,
-                    olderGeneration && olderGeneration + 1 == journalGeneration ? olderJournal
-                                                                                : NULL,
-                    &repaired);
+                status = NormalizeLvidFromJournal(sector,
+                                                  lba,
+                                                  journalOpen,
+                                                  journalOpenLba,
+                                                  olderGeneration &&
+                                                          olderGeneration + 1 == journalGeneration
+                                                      ? olderJournal
+                                                      : NULL,
+                                                  &repaired);
             }
             if (status != UdfsRecoveryProbeValidLayout)
                 return status;

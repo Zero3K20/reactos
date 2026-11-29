@@ -486,9 +486,10 @@ UDFQueryDirectory(PIRP_CONTEXT IrpContext,
         Status = STATUS_SUCCESS;
 
         // Allocate buffer enough to save both DirInformation and FileName
-        DirInformation = (PFILE_BOTH_DIR_INFORMATION)MyAllocatePool__(
-            NonPagedPool,
-            sizeof(FILE_BOTH_DIR_INFORMATION) + ((ULONG)UDF_NAME_LEN * sizeof(WCHAR)));
+        DirInformation =
+            (PFILE_BOTH_DIR_INFORMATION)MyAllocatePool__(NonPagedPool,
+                                                         sizeof(FILE_BOTH_DIR_INFORMATION) +
+                                                             ((ULONG)UDF_NAME_LEN * sizeof(WCHAR)));
 
         if (!DirInformation)
         {

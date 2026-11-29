@@ -2085,16 +2085,18 @@ UDFMarkNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,
     // avoid backward seeks, if previous frag is not Not-Rec-Not-Alloc
     if (i && ((Extent[i - 1].extLength >> 30) != EXTENT_NOT_RECORDED_NOT_ALLOCATED))
     {
-        status = UDFAllocFreeExtent(
-            IrpContext,
-            Vcb,
-            aLen,
-            Extent[i - 1].extLocation + ((Extent[i - 1].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh),
-            min(UDFPartEnd(Vcb, PartNum),
-                Extent[i - 1].extLocation +
-                    ((Extent[i - 1].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh) + sLen),
-            &TmpExtInf,
-            ExtInfo->Flags /*& EXTENT_FLAG_ALLOC_MASK*/);
+        status =
+            UDFAllocFreeExtent(IrpContext,
+                               Vcb,
+                               aLen,
+                               Extent[i - 1].extLocation +
+                                   ((Extent[i - 1].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh),
+                               min(UDFPartEnd(Vcb, PartNum),
+                                   Extent[i - 1].extLocation +
+                                       ((Extent[i - 1].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh) +
+                                       sLen),
+                               &TmpExtInf,
+                               ExtInfo->Flags /*& EXTENT_FLAG_ALLOC_MASK*/);
         if (status == STATUS_DISK_FULL)
             // if there are not enough free blocks after that frag...
             goto try_alloc_anywhere;
@@ -2672,19 +2674,19 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
                                 {
                                     _free = (lba < pe) && UDFIsBitmapBitFree(Vcb, _lbn);
                                     if (_free)
-                                        s += (d = (ULONG)UDFGetCachedBitmapLen(
-                                                  Vcb,
-                                                  _lbn,
-                                                  min(_pe_lbn, _lbn + req_s)));
+                                        s += (d = (ULONG)UDFGetCachedBitmapLen(Vcb,
+                                                                               _lbn,
+                                                                               min(_pe_lbn,
+                                                                                   _lbn + req_s)));
                                 }
                                 else
                                 {
                                     _free = (lba < pe) && UDFGetFreeBit(Vcb->FSBM_Bitmap, _lbn);
                                     if (_free)
-                                        s += (d = (ULONG)UDFGetBitmapLen(
-                                                  (uint32 *)(Vcb->FSBM_Bitmap),
-                                                  _lbn,
-                                                  min(_pe_lbn, _lbn + req_s)));
+                                        s += (d = (ULONG)
+                                                  UDFGetBitmapLen((uint32 *)(Vcb->FSBM_Bitmap),
+                                                                  _lbn,
+                                                                  min(_pe_lbn, _lbn + req_s)));
                                 }
                             }
 

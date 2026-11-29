@@ -2173,16 +2173,17 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                                             {
                                                 try_return(Status);
                                             }
-                                            Status = UDFCompleteFcbOpen(
-                                                IrpContext,
-                                                IrpSp,
-                                                Vcb,
-                                                &PtrNewFcb,
-                                                UserDirectoryOpen,
-                                                (IgnoreCase ? CCB_FLAG_IGNORE_CASE : 0),
-                                                CreateDisposition,
-                                                FALSE,
-                                                FILE_EXISTS);
+                                            Status = UDFCompleteFcbOpen(IrpContext,
+                                                                        IrpSp,
+                                                                        Vcb,
+                                                                        &PtrNewFcb,
+                                                                        UserDirectoryOpen,
+                                                                        (IgnoreCase
+                                                                             ? CCB_FLAG_IGNORE_CASE
+                                                                             : 0),
+                                                                        CreateDisposition,
+                                                                        FALSE,
+                                                                        FILE_EXISTS);
                                             LastGoodFileInfo = NewFileInfo;
                                             try_return(Status);
                                         }
@@ -4156,10 +4157,11 @@ Return Value:
                 if (RemainingNameLength != 0)
                 {
 
-                    RtlMoveMemory(
-                        Add2Ptr(NewFileName.Buffer, RelatedNameLength + SeparatorLength, PVOID),
-                        FileName->Buffer,
-                        RemainingNameLength);
+                    RtlMoveMemory(Add2Ptr(NewFileName.Buffer,
+                                          RelatedNameLength + SeparatorLength,
+                                          PVOID),
+                                  FileName->Buffer,
+                                  RemainingNameLength);
                 }
 
                 RtlCopyMemory(NewFileName.Buffer, RelatedFileName->Buffer, RelatedNameLength);

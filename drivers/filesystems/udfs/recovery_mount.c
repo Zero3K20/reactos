@@ -84,20 +84,20 @@ UdfsRecoveryBootDetails(const UDFS_RECOVERY_PROBE *Probe,
     if (Probe->FailureFidRecorded)
     {
         const UCHAR *h = Probe->FailureFidHead;
-        RtlStringCbPrintfA(
-            line,
-            sizeof(line),
-            "UDF: bad folder entry at %lx of %lx: %02x %02x %02x %02x %02x %02x %02x %02x\r\n",
-            (ULONG)Probe->FailureFidOffset,
-            (ULONG)Probe->FailureDirBytes,
-            h[0],
-            h[1],
-            h[2],
-            h[3],
-            h[4],
-            h[5],
-            h[6],
-            h[7]);
+        RtlStringCbPrintfA(line,
+                           sizeof(line),
+                           "UDF: bad folder entry at %lx of %lx: %02x %02x %02x %02x %02x %02x "
+                           "%02x %02x\r\n",
+                           (ULONG)Probe->FailureFidOffset,
+                           (ULONG)Probe->FailureDirBytes,
+                           h[0],
+                           h[1],
+                           h[2],
+                           h[3],
+                           h[4],
+                           h[5],
+                           h[6],
+                           h[7]);
         InbvDisplayString(line);
     }
     if (Status == UdfsRecoveryProbeGraphMismatch)
@@ -440,8 +440,8 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
         }
         else
         {
-            UdfsRecoveryBootMessage(
-                "UDF: the volume could not be checked; it is mounted as before.\r\n");
+            UdfsRecoveryBootMessage("UDF: the volume could not be checked; it is mounted as "
+                                    "before.\r\n");
             UdfsRecoveryBootDetails(&before, status, "the check");
         }
         return STATUS_SUCCESS;
@@ -462,8 +462,8 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
     if (status == UdfsRecoveryProbeUnsupported)
     {
         UDFPrint(("UDFS recovery: ownership class not repairable; read-only policy\n"));
-        UdfsRecoveryBootMessage(
-            "UDF: problems found that cannot be repaired; the volume is read-only.\r\n");
+        UdfsRecoveryBootMessage("UDF: problems found that cannot be repaired; the volume is "
+                                "read-only.\r\n");
         UdfsRecoveryBootDetails(&before, status, "the repair plan");
         UdfsRecoveryMountFree(&io, plan);
         return STATUS_SUCCESS;
@@ -471,8 +471,8 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
     if (status != UdfsRecoveryProbeValidLayout)
     {
         UDFPrint(("UDFS recovery: no complete plan %u; read-only policy\n", (ULONG)status));
-        UdfsRecoveryBootMessage(
-            "UDF: problems found that cannot be repaired; the volume is read-only.\r\n");
+        UdfsRecoveryBootMessage("UDF: problems found that cannot be repaired; the volume is "
+                                "read-only.\r\n");
         UdfsRecoveryBootDetails(&before, status, "the repair plan");
         UdfsRecoveryMountFree(&io, plan);
         return STATUS_SUCCESS;

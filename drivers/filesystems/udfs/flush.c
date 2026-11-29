@@ -558,9 +558,11 @@ UDFFlushADirectory(IN PIRP_CONTEXT IrpContext,
                             tempFI->Dloc->FELoc.Modified ||
                             (DI->FI_Flags & UDF_FI_FLAG_FI_MODIFIED))
                         {
-                            UDFRememberFlushStatus(
-                                PtrIoStatus,
-                                UDFFlushFile__(IrpContext, Vcb, tempFI, FlushFlags));
+                            UDFRememberFlushStatus(PtrIoStatus,
+                                                   UDFFlushFile__(IrpContext,
+                                                                  Vcb,
+                                                                  tempFI,
+                                                                  FlushFlags));
                         }
                     }
                     else

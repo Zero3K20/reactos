@@ -897,18 +897,20 @@ UDFFinishBuffers(_In_ PIRP_CONTEXT IrpContext,
                 if (ThisIoRun->TransferMdl == IrpContext->Irp->MdlAddress)
                 {
 
-                    RtlMoveMemory(
-                        ThisIoRun->UserBuffer,
-                        Add2Ptr(ThisIoRun->TransferBuffer, ThisIoRun->TransferBufferOffset, PVOID),
-                        ThisIoRun->TransferByteCount);
+                    RtlMoveMemory(ThisIoRun->UserBuffer,
+                                  Add2Ptr(ThisIoRun->TransferBuffer,
+                                          ThisIoRun->TransferBufferOffset,
+                                          PVOID),
+                                  ThisIoRun->TransferByteCount);
                 }
                 else
                 {
 
-                    RtlCopyMemory(
-                        ThisIoRun->UserBuffer,
-                        Add2Ptr(ThisIoRun->TransferBuffer, ThisIoRun->TransferBufferOffset, PVOID),
-                        ThisIoRun->TransferByteCount);
+                    RtlCopyMemory(ThisIoRun->UserBuffer,
+                                  Add2Ptr(ThisIoRun->TransferBuffer,
+                                          ThisIoRun->TransferBufferOffset,
+                                          PVOID),
+                                  ThisIoRun->TransferByteCount);
                 }
 
                 FlushIoBuffers = TRUE;

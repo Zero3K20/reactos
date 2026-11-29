@@ -20,16 +20,21 @@
 
 #define UDF_BUG_CHECK_ID UDF_FILE_UDF_INFO_ALLOC
 
-static const int8 bit_count_tab[] = {
-    0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4, 1, 2, 2, 3, 2, 3, 3, 4, 2, 3, 3, 4, 3, 4, 4, 5,
-    1, 2, 2, 3, 2, 3, 3, 4, 2, 3, 3, 4, 3, 4, 4, 5, 2, 3, 3, 4, 3, 4, 4, 5, 3, 4, 4, 5, 4, 5, 5, 6,
-    1, 2, 2, 3, 2, 3, 3, 4, 2, 3, 3, 4, 3, 4, 4, 5, 2, 3, 3, 4, 3, 4, 4, 5, 3, 4, 4, 5, 4, 5, 5, 6,
-    2, 3, 3, 4, 3, 4, 4, 5, 3, 4, 4, 5, 4, 5, 5, 6, 3, 4, 4, 5, 4, 5, 5, 6, 4, 5, 5, 6, 5, 6, 6, 7,
+static const int8 bit_count_tab[] = {0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4, 1, 2, 2,
+                                     3, 2, 3, 3, 4, 2, 3, 3, 4, 3, 4, 4, 5, 1, 2, 2, 3, 2, 3,
+                                     3, 4, 2, 3, 3, 4, 3, 4, 4, 5, 2, 3, 3, 4, 3, 4, 4, 5, 3,
+                                     4, 4, 5, 4, 5, 5, 6, 1, 2, 2, 3, 2, 3, 3, 4, 2, 3, 3, 4,
+                                     3, 4, 4, 5, 2, 3, 3, 4, 3, 4, 4, 5, 3, 4, 4, 5, 4, 5, 5,
+                                     6, 2, 3, 3, 4, 3, 4, 4, 5, 3, 4, 4, 5, 4, 5, 5, 6, 3, 4,
+                                     4, 5, 4, 5, 5, 6, 4, 5, 5, 6, 5, 6, 6, 7,
 
-    1, 2, 2, 3, 2, 3, 3, 4, 2, 3, 3, 4, 3, 4, 4, 5, 2, 3, 3, 4, 3, 4, 4, 5, 3, 4, 4, 5, 4, 5, 5, 6,
-    2, 3, 3, 4, 3, 4, 4, 5, 3, 4, 4, 5, 4, 5, 5, 6, 3, 4, 4, 5, 4, 5, 5, 6, 4, 5, 5, 6, 5, 6, 6, 7,
-    2, 3, 3, 4, 3, 4, 4, 5, 3, 4, 4, 5, 4, 5, 5, 6, 3, 4, 4, 5, 4, 5, 5, 6, 4, 5, 5, 6, 5, 6, 6, 7,
-    3, 4, 4, 5, 4, 5, 5, 6, 4, 5, 5, 6, 5, 6, 6, 7, 4, 5, 5, 6, 5, 6, 6, 7, 5, 6, 6, 7, 6, 7, 7, 8};
+                                     1, 2, 2, 3, 2, 3, 3, 4, 2, 3, 3, 4, 3, 4, 4, 5, 2, 3, 3,
+                                     4, 3, 4, 4, 5, 3, 4, 4, 5, 4, 5, 5, 6, 2, 3, 3, 4, 3, 4,
+                                     4, 5, 3, 4, 4, 5, 4, 5, 5, 6, 3, 4, 4, 5, 4, 5, 5, 6, 4,
+                                     5, 5, 6, 5, 6, 6, 7, 2, 3, 3, 4, 3, 4, 4, 5, 3, 4, 4, 5,
+                                     4, 5, 5, 6, 3, 4, 4, 5, 4, 5, 5, 6, 4, 5, 5, 6, 5, 6, 6,
+                                     7, 3, 4, 4, 5, 4, 5, 5, 6, 4, 5, 5, 6, 5, 6, 6, 7, 4, 5,
+                                     5, 6, 5, 6, 6, 7, 5, 6, 6, 7, 6, 7, 7, 8};
 
 /*
     RtlFindNextForwardRunSet — not exported by ReactOS ntoskrnl,
@@ -1007,9 +1012,9 @@ retry_after_growth:
         NTSTATUS status;
         /* Free space past the copy-on-write limit: cover more of it. */
         widenAttempted = TRUE;
-        if (!UDFAcquireResourceExclusive(
-                &(Vcb->MetadataGrowResource),
-                !ExIsResourceAcquiredExclusiveLite(&(Vcb->BitMapResource1))))
+        if (!UDFAcquireResourceExclusive(&(Vcb->MetadataGrowResource),
+                                         !ExIsResourceAcquiredExclusiveLite(
+                                             &(Vcb->BitMapResource1))))
             return STATUS_DISK_FULL;
         status = UDFCowMetadataLimit(Vcb) == limit ? UDFCowWiden(IrpContext, Vcb, blocks)
                                                    : STATUS_SUCCESS;
@@ -1026,9 +1031,9 @@ retry_after_growth:
          * grow; a thread that waited retries with what the other added.
          * A caller already owning the bitmap lock must not wait here, as
          * the growing thread needs that lock to finish. */
-        if (!UDFAcquireResourceExclusive(
-                &(Vcb->MetadataGrowResource),
-                !ExIsResourceAcquiredExclusiveLite(&(Vcb->BitMapResource1))))
+        if (!UDFAcquireResourceExclusive(&(Vcb->MetadataGrowResource),
+                                         !ExIsResourceAcquiredExclusiveLite(
+                                             &(Vcb->BitMapResource1))))
             return STATUS_DISK_FULL;
         if (Vcb->MetadataBitCount != seenBlocks)
         {

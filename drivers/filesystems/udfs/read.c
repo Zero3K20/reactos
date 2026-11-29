@@ -175,9 +175,9 @@ UDFCommonRead(PIRP_CONTEXT IrpContext, PIRP Irp)
                                              NULL))
                 {
 
-                    ULONG SectorsToRead = (ULONG)min(
-                        SectorCount,
-                        (LONGLONG)((ByteCount + Vcb->SectorSize - 1) >> Vcb->SectorShift));
+                    ULONG SectorsToRead = (ULONG)min(SectorCount,
+                                                     (LONGLONG)((ByteCount + Vcb->SectorSize - 1) >>
+                                                                Vcb->SectorShift));
 
                     Status = UDFReadSectors(IrpContext,
                                             Vcb,

@@ -133,9 +133,10 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                              NULL))
                 {
 
-                    ULONG SectorsToWrite = (ULONG)min(
-                        SectorCount,
-                        (LONGLONG)((ByteCount + Vcb->SectorSize - 1) >> Vcb->SectorShift));
+                    ULONG SectorsToWrite =
+                        (ULONG)min(SectorCount,
+                                   (LONGLONG)((ByteCount + Vcb->SectorSize - 1) >>
+                                              Vcb->SectorShift));
                     SIZE_T WrittenBytes;
 
                     Status = UDFWriteSectors(IrpContext,
@@ -840,13 +841,13 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                         Taken = !Owned && ExAcquireResourceExclusiveLite(Main, FALSE);
                         if (Owned || Taken)
                         {
-                            (VOID)
-                                UDFFlushFE(IrpContext,
-                                           Vcb,
-                                           Fcb->FileInfo,
-                                           UDFGetRefPartNumByPhysLba(
-                                               Vcb,
-                                               Fcb->FileInfo->Dloc->FELoc.Mapping[0].extLocation));
+                            (VOID) UDFFlushFE(IrpContext,
+                                              Vcb,
+                                              Fcb->FileInfo,
+                                              UDFGetRefPartNumByPhysLba(Vcb,
+                                                                        Fcb->FileInfo->Dloc->FELoc
+                                                                            .Mapping[0]
+                                                                            .extLocation));
                             if (Taken)
                                 ExReleaseResourceLite(Main);
                         }

@@ -468,36 +468,42 @@ UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp)
             else
             {
                 // Delete discarded (e.g. non-empty directory) — notify modification
-                UDFNotifyReportChange(
-                    IrpContext,
-                    Vcb,
-                    NextFileInfo->Fcb,
-                    ((Ccb->Flags & UDF_CCB_ACCESS_TIME_SET) ? FILE_NOTIFY_CHANGE_LAST_ACCESS : 0) |
-                        ((Ccb->Flags & UDF_CCB_WRITE_TIME_SET)
-                             ? (FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_LAST_WRITE)
-                             : 0) |
-                        0,
-                    UDFIsAStream(NextFileInfo) ? FILE_ACTION_MODIFIED_STREAM : FILE_ACTION_MODIFIED,
-                    Ccb->Lcb,
-                    FileObject);
+                UDFNotifyReportChange(IrpContext,
+                                      Vcb,
+                                      NextFileInfo->Fcb,
+                                      ((Ccb->Flags & UDF_CCB_ACCESS_TIME_SET)
+                                           ? FILE_NOTIFY_CHANGE_LAST_ACCESS
+                                           : 0) |
+                                          ((Ccb->Flags & UDF_CCB_WRITE_TIME_SET)
+                                               ? (FILE_NOTIFY_CHANGE_ATTRIBUTES |
+                                                  FILE_NOTIFY_CHANGE_LAST_WRITE)
+                                               : 0) |
+                                          0,
+                                      UDFIsAStream(NextFileInfo) ? FILE_ACTION_MODIFIED_STREAM
+                                                                 : FILE_ACTION_MODIFIED,
+                                      Ccb->Lcb,
+                                      FileObject);
             }
         }
         else if (Fcb->FcbState & UDF_FCB_DELETE_ON_CLOSE)
         {
 
             // DELETE_ON_CLOSE is set but FcbCleanup > 0 (other handles still open)
-            UDFNotifyReportChange(
-                IrpContext,
-                Vcb,
-                NextFileInfo->Fcb,
-                ((Ccb->Flags & UDF_CCB_ACCESS_TIME_SET) ? FILE_NOTIFY_CHANGE_LAST_ACCESS : 0) |
-                    ((Ccb->Flags & UDF_CCB_WRITE_TIME_SET)
-                         ? (FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_LAST_WRITE)
-                         : 0) |
-                    0,
-                UDFIsAStream(NextFileInfo) ? FILE_ACTION_MODIFIED_STREAM : FILE_ACTION_MODIFIED,
-                Ccb->Lcb,
-                FileObject);
+            UDFNotifyReportChange(IrpContext,
+                                  Vcb,
+                                  NextFileInfo->Fcb,
+                                  ((Ccb->Flags & UDF_CCB_ACCESS_TIME_SET)
+                                       ? FILE_NOTIFY_CHANGE_LAST_ACCESS
+                                       : 0) |
+                                      ((Ccb->Flags & UDF_CCB_WRITE_TIME_SET)
+                                           ? (FILE_NOTIFY_CHANGE_ATTRIBUTES |
+                                              FILE_NOTIFY_CHANGE_LAST_WRITE)
+                                           : 0) |
+                                      0,
+                                  UDFIsAStream(NextFileInfo) ? FILE_ACTION_MODIFIED_STREAM
+                                                             : FILE_ACTION_MODIFIED,
+                                  Ccb->Lcb,
+                                  FileObject);
         }
 
         if (Fcb->FcbState & UDF_FCB_DIRECTORY)

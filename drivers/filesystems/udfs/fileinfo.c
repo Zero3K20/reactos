@@ -194,23 +194,26 @@ UDFCommonQueryInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
                                                                    Fcb,
                                                                    &(PtrAllInfo->BasicInformation),
                                                                    &Length)) ||
-                            !NT_SUCCESS(Status = UDFGetStandardInformation(
-                                            Fcb,
-                                            &(PtrAllInfo->StandardInformation),
-                                            &Length)) ||
-                            !NT_SUCCESS(Status = UDFGetInternalInformation(
-                                            IrpContext,
-                                            Fcb,
-                                            &(PtrAllInfo->InternalInformation),
-                                            &Length)) ||
+                            !NT_SUCCESS(
+                                Status =
+                                    UDFGetStandardInformation(Fcb,
+                                                              &(PtrAllInfo->StandardInformation),
+                                                              &Length)) ||
+                            !NT_SUCCESS(
+                                Status =
+                                    UDFGetInternalInformation(IrpContext,
+                                                              Fcb,
+                                                              &(PtrAllInfo->InternalInformation),
+                                                              &Length)) ||
                             !NT_SUCCESS(Status = UDFGetEaInformation(IrpContext,
                                                                      Fcb,
                                                                      &(PtrAllInfo->EaInformation),
                                                                      &Length)) ||
-                            !NT_SUCCESS(Status = UDFGetPositionInformation(
-                                            IrpSp->FileObject,
-                                            &(PtrAllInfo->PositionInformation),
-                                            &Length)) ||
+                            !NT_SUCCESS(
+                                Status =
+                                    UDFGetPositionInformation(IrpSp->FileObject,
+                                                              &(PtrAllInfo->PositionInformation),
+                                                              &Length)) ||
                             !NT_SUCCESS(
                                 Status = UDFGetFullNameInformation(IrpSp->FileObject,
                                                                    &(PtrAllInfo->NameInformation),
@@ -1014,9 +1017,10 @@ UDFGetFileStreamInformation(IN PIRP_CONTEXT IrpContext,
         DirNdx = UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo), FileInfo->Index);
         ASSERT(DirNdx);
 
-        NTFileInfo = (PFILE_BOTH_DIR_INFORMATION)MyAllocatePool__(
-            NonPagedPool,
-            sizeof(FILE_BOTH_DIR_INFORMATION) + UDF_NAME_LEN * sizeof(WCHAR));
+        NTFileInfo =
+            (PFILE_BOTH_DIR_INFORMATION)MyAllocatePool__(NonPagedPool,
+                                                         sizeof(FILE_BOTH_DIR_INFORMATION) +
+                                                             UDF_NAME_LEN * sizeof(WCHAR));
         if (!NTFileInfo)
             try_return(RC = STATUS_INSUFFICIENT_RESOURCES);
 
@@ -2946,9 +2950,9 @@ UDFFindFreeFileId(IN PVCB Vcb, IN FILE_ID FileId)
 {
     if (!Vcb->FileIdCache)
     {
-        if (!(Vcb->FileIdCache = (PUDFFileIDCacheItem)MyAllocatePool__(
-                  NonPagedPool,
-                  sizeof(UDFFileIDCacheItem) * FILE_ID_CACHE_GRANULARITY)))
+        if (!(Vcb->FileIdCache = (PUDFFileIDCacheItem)
+                  MyAllocatePool__(NonPagedPool,
+                                   sizeof(UDFFileIDCacheItem) * FILE_ID_CACHE_GRANULARITY)))
             return (-1);
         RtlZeroMemory(Vcb->FileIdCache, FILE_ID_CACHE_GRANULARITY * sizeof(UDFFileIDCacheItem));
         Vcb->FileIdCount = FILE_ID_CACHE_GRANULARITY;
@@ -3282,18 +3286,19 @@ UDFHardLink(IN PIRP_CONTEXT IrpContext,
                                        FILE_NOTIFY_CHANGE_CREATION |
                                        FILE_NOTIFY_CHANGE_EA,
                                        FILE_ACTION_MODIFIED );*/
-            FsRtlNotifyFullReportChange(
-                Vcb->NotifySync,
-                &(Vcb->NextNotifyIRP),
-                (PSTRING)&LocalPath,
-                HardLinkTargetNameOffset,
-                NULL,
-                NULL,
-                UDFIsADirectory(File1) ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
-                FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE |
-                    FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_LAST_ACCESS |
-                    FILE_NOTIFY_CHANGE_CREATION | FILE_NOTIFY_CHANGE_EA,
-                NULL);
+            FsRtlNotifyFullReportChange(Vcb->NotifySync,
+                                        &(Vcb->NextNotifyIRP),
+                                        (PSTRING)&LocalPath,
+                                        HardLinkTargetNameOffset,
+                                        NULL,
+                                        NULL,
+                                        UDFIsADirectory(File1) ? FILE_NOTIFY_CHANGE_DIR_NAME
+                                                               : FILE_NOTIFY_CHANGE_FILE_NAME,
+                                        FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE |
+                                            FILE_NOTIFY_CHANGE_LAST_WRITE |
+                                            FILE_NOTIFY_CHANGE_LAST_ACCESS |
+                                            FILE_NOTIFY_CHANGE_CREATION | FILE_NOTIFY_CHANGE_EA,
+                                        NULL);
         }
 
         RC = STATUS_SUCCESS;
