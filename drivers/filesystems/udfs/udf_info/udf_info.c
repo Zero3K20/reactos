@@ -1210,6 +1210,7 @@ UDFWriteFile__(IN PIRP_CONTEXT IrpContext,
               UDFIsADirectory(FileInfo) ? "DIR" : "FILE",
               WasInIcb ? "In-Icb" : "",
               Vcb->LowFreeSpace ? "LowSpace" : ""));
+    UDFCowDataHintInvalidate(Dloc);
     status = UDFResizeExtent(IrpContext, Vcb, DataPartNum, t, FALSE, &(Dloc->DataLoc));
     ExtPrint(("  DataLoc Offs %x, Len %I64x\n", Dloc->DataLoc.Offset, Dloc->DataLoc.Length));
     AdPrint(("UDFWriteFile__ (2) FileInfo %x, ExtInfo %x, Mapping %x\n",
@@ -1248,6 +1249,7 @@ UDFWriteFile__(IN PIRP_CONTEXT IrpContext,
             // restore file size
             AdPrint(("  restore alloc\n"));
             FileInfo->Dloc->DataLoc.Flags |= EXTENT_FLAG_CUT_PREALLOCATED;
+            UDFCowDataHintInvalidate(Dloc);
             UDFResizeExtent(IrpContext, Vcb, DataPartNum, OldLen, FALSE, &Dloc->DataLoc);
             FileInfo->Dloc->DataLoc.Flags &= ~EXTENT_FLAG_CUT_PREALLOCATED;
         }
@@ -4124,6 +4126,7 @@ UDFCreateFile__(IN PIRP_CONTEXT IrpContext,
         // mark file as 'deleted' for now
         DirNdx->FileCharacteristics = FILE_DELETED;
         FileInfo->FileIdent->fileCharacteristics |= FILE_DELETED;
+        UDFCowDataHintInvalidate(FileInfo->Dloc);
         FileInfo->Dloc->DataLoc.Mapping = UDFExtentToMapping(&(FileInfo->Dloc->FELoc.Mapping[0]));
         if (!(FileInfo->Dloc->DataLoc.Mapping))
         {
@@ -4143,6 +4146,7 @@ UDFCreateFile__(IN PIRP_CONTEXT IrpContext,
         UDFAttributesToUDF(UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo), FileInfo->Index),
                            FileInfo->Dloc->FileEntry,
                            Vcb->DefaultAttr);
+        UDFCowDataHintInvalidate(FileInfo->Dloc);
         FileInfo->Dloc->DataLoc.Mapping[0].extLength &= UDF_EXTENT_LENGTH_MASK;
         FileInfo->Dloc->DataLoc.Modified = TRUE;
         FileInfo->Dloc->FELoc.Mapping[0].extLength &= UDF_EXTENT_LENGTH_MASK;
@@ -4529,6 +4533,7 @@ UDFCloseFile__Internal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PUDF_FILE_INF
             if (FileInfo->Dloc->DataLoc.Flags & EXTENT_FLAG_PREALLOCATED)
             {
                 FileInfo->Dloc->DataLoc.Flags |= EXTENT_FLAG_CUT_PREALLOCATED;
+                UDFCowDataHintInvalidate(FileInfo->Dloc);
                 status = UDFResizeExtent(IrpContext,
                                          Vcb,
                                          PartNum,
@@ -4949,6 +4954,7 @@ RenameRetry:
     FileInfo2->RefCount = 0;
     FileInfo2->Dloc->LinkRefCount = 0;
     ASSERT(FileInfo2->Dloc->DataLoc.Mapping);
+    UDFCowDataHintInvalidate(FileInfo2->Dloc);
     FileInfo2->Dloc->DataLoc.Mapping[0].extLocation = 0;
     FileInfo2->Dloc->DataLoc.Mapping[0].extLength = 0;
 
@@ -5318,6 +5324,7 @@ UDFResizeFileUnordered__(IN PIRP_CONTEXT IrpContext,
     if (NewLength == FileInfo->Dloc->DataLoc.Length)
         return STATUS_SUCCESS;
     UDFCowDataForgetPrivate(FileInfo->Dloc);
+    UDFCowDataHintInvalidate(FileInfo->Dloc);
     if (FileInfo->ParentFile && (FileInfo->Index >= 2))
     {
         UDFDirIndex(FileInfo->ParentFile->Dloc->DirIndex, FileInfo->Index)->FI_Flags &=
@@ -5384,6 +5391,7 @@ UDFResizeFileUnordered__(IN PIRP_CONTEXT IrpContext,
                     Vcb->SectorSize)
                 {
                     BrutePoint();
+                    UDFCowDataHintInvalidate(FileInfo->Dloc);
                     FileInfo->Dloc->DataLoc.Mapping[0].extLength -= Vcb->SectorSize;
                     FileInfo->Dloc->DataLoc.Mapping[0].extLocation += 1;
                     goto mark_data_map_0;
@@ -6806,6 +6814,7 @@ retry_flush_FE:
                     if (AllocMode == ICB_FLAG_AD_IN_ICB)
                     {
                         UDFPrint(("  IN-ICB data lost\n"));
+                        UDFCowDataHintInvalidate(FileInfo->Dloc);
                         FileInfo->Dloc->DataLoc.Mapping[0].extLocation =
                             _FEExtInfo.Mapping[0].extLocation;
                         FileInfo->Dloc->DataLoc.Modified = TRUE;
@@ -7115,6 +7124,7 @@ UDFFlushFile__Internal(IN PIRP_CONTEXT IrpContext,
             if (FileInfo->Dloc->DataLoc.Flags & EXTENT_FLAG_PREALLOCATED)
             {
                 FileInfo->Dloc->DataLoc.Flags |= EXTENT_FLAG_CUT_PREALLOCATED;
+                UDFCowDataHintInvalidate(FileInfo->Dloc);
                 status = UDFResizeExtent(IrpContext,
                                          Vcb,
                                          PartNum,
@@ -7671,6 +7681,7 @@ UDFCreateRootFile__(IN PIRP_CONTEXT IrpContext,
     FEicb.extLocation.partitionReferenceNum = (uint16)PartNum;
     RtlZeroMemory(&(FEicb.impUse), sizeof(FEicb.impUse));
 
+    UDFCowDataHintInvalidate(FileInfo->Dloc);
     FileInfo->Dloc->DataLoc.Mapping = UDFExtentToMapping(&(FileInfo->Dloc->FELoc.Mapping[0]));
     if (!(FileInfo->Dloc->DataLoc.Mapping))
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -7682,6 +7693,7 @@ UDFCreateRootFile__(IN PIRP_CONTEXT IrpContext,
     UDFIncFileLinkCount(FileInfo); // increase to 1
     UDFUpdateCreateTime(Vcb, FileInfo);
     // zero sector for FileEntry
+    UDFCowDataHintInvalidate(FileInfo->Dloc);
     FileInfo->Dloc->DataLoc.Mapping[0].extLength &= UDF_EXTENT_LENGTH_MASK;
     FileInfo->Dloc->FELoc.Mapping[0].extLength &= UDF_EXTENT_LENGTH_MASK;
     status =
@@ -8093,6 +8105,7 @@ UDFRecordVATInternal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT int8 **OldOut,
             Vcb->Vat = (uint32 *)(New + Offset);
             Vcb->Vat = NULL;
         }
+        UDFCowDataHintInvalidate(VatFileInfo->Dloc);
         VatFileInfo->Dloc->FELoc.Mapping[0].extLocation =
             VatFileInfo->Dloc->DataLoc.Mapping[0].extLocation = Vcb->NWA + PacketOffset;
         VatFileInfo->Dloc->FELoc.Modified = TRUE;
@@ -8115,6 +8128,7 @@ UDFRecordVATInternal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT int8 **OldOut,
     }
     // We can't fit the whole VAT in FE tail
     // Now lets 'unpack' VAT's mapping to make updating easier
+    UDFCowDataHintInvalidate(VatFileInfo->Dloc);
     status = UDFUnPackMapping(Vcb, &(VatFileInfo->Dloc->DataLoc));
     if (!NT_SUCCESS(status))
         return status;
@@ -8162,6 +8176,7 @@ UDFRecordVATInternal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT int8 **OldOut,
         off += BS;
     }
     // pack mapping
+    UDFCowDataHintInvalidate(VatFileInfo->Dloc);
     UDFPackMapping(Vcb, &(VatFileInfo->Dloc->DataLoc));
     len = UDFGetMappingLength(VatFileInfo->Dloc->DataLoc.Mapping) / sizeof(EXTENT_MAP) - 1;
     // obtain AllocMode

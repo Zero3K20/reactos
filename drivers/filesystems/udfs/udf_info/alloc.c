@@ -804,6 +804,8 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     RtlZeroMemory((int8 *)mainMap + mainMapBytes, sizeof(EXTENT_MAP));
     RtlZeroMemory((int8 *)mirrorMap + mirrorMapBytes, sizeof(EXTENT_MAP));
 
+    UDFCowDataHintInvalidate(Vcb->MetadataFileInfo->Dloc);
+    UDFCowDataHintInvalidate(Vcb->MetadataMirrorFileInfo->Dloc);
     Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping = mainMap;
     Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping = mirrorMap;
     Vcb->MetadataFileInfo->Dloc->DataLoc.Length =

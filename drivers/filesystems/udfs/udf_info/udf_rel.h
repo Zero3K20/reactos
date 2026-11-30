@@ -353,6 +353,12 @@ typedef struct _UDF_DATALOC_INFO
 */
     struct _UDF_COW_FREE *CowDataFrees;
     struct _UDF_COW_PRIVATE_RANGE *CowDataPrivate;
+    /* Cached only for this exact, fully recorded data mapping. */
+    PEXTENT_MAP CowDataHintMapping;
+    uint32 CowDataHintCount;
+    uint32 CowDataHintIndex;
+    /* Logical block at the start of CowDataHintIndex. */
+    uint32 CowDataHintFirst;
     volatile LONG CowDataGen;
     LONG CowDataGenBuilt;
 } UDF_DATALOC_INFO;

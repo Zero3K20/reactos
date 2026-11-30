@@ -1330,24 +1330,29 @@ UDFCowTeardown(IN PVCB Vcb)
  * tested on the host. */
 static NTSTATUS
 CowBuildRelocatedMap(PEXTENT_MAP Old,
+                     uint32 OldCount,
+                     uint32 HintIndex,
+                     uint32 HintFirst,
                      uint32 First,
                      uint32 Count,
                      PEXTENT_MAP New,
                      uint32 BSh,
                      PEXTENT_MAP *Result,
-                     PEXTENT_MAP *Freed)
+                     PEXTENT_MAP *Freed,
+                     uint32 *ResultCount,
+                     uint32 *ResultHintIndex,
+                     uint32 *ResultHintFirst)
 {
-    uint32 oldCount, newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
-    uint32 pos = 0, end = First + Count;
+    uint32 newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
+    uint32 pos = HintFirst, end = First + Count;
+    BOOLEAN hintSet = FALSE;
     PEXTENT_MAP res, fr;
 
-    for (oldCount = 0; Old[oldCount].extLength & UDF_EXTENT_LENGTH_MASK; oldCount++)
-        ;
     for (newCount = 0; New[newCount].extLength & UDF_EXTENT_LENGTH_MASK; newCount++)
         ;
     res = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool,
-                                        (3 * oldCount + newCount + 4) * sizeof(EXTENT_MAP));
-    fr = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (oldCount + 1) * sizeof(EXTENT_MAP));
+                                        (3 * OldCount + newCount + 4) * sizeof(EXTENT_MAP));
+    fr = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (OldCount + 1) * sizeof(EXTENT_MAP));
     if (!res || !fr)
     {
         if (res)
@@ -1357,7 +1362,13 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    for (i = 0; i < oldCount; i++)
+    if (HintIndex)
+    {
+        RtlCopyMemory(res, Old, HintIndex * sizeof(EXTENT_MAP));
+        out = HintIndex;
+    }
+
+    for (i = HintIndex; i < OldCount; i++)
     {
         uint32 bytes = Old[i].extLength & UDF_EXTENT_LENGTH_MASK;
         uint32 flags = Old[i].extLength & ~UDF_EXTENT_LENGTH_MASK;
@@ -1365,6 +1376,12 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
         uint32 s = pos, e = pos + blocks, a, b, left;
 
         pos = e;
+        if (!hintSet && e > First)
+        {
+            *ResultHintIndex = out;
+            *ResultHintFirst = s;
+            hintSet = TRUE;
+        }
         if (e <= First || s >= end || flags != (EXTENT_RECORDED_ALLOCATED << 30))
         {
             res[out++] = Old[i];
@@ -1402,10 +1419,16 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
             res[out++].extLength = (bytes - ((b - s) << BSh)) | flags;
         }
     }
-    /* keep whatever follows the terminator (location of the last entry) */
-    res[out] = Old[oldCount];
+    if (!hintSet)
+    {
+        *ResultHintIndex = OldCount;
+        *ResultHintFirst = pos;
+    }
+    /* Keep the terminator and any trailing mapping entries. */
+    res[out] = Old[OldCount];
     fr[freed].extLocation = 0;
     fr[freed].extLength = 0;
+    *ResultCount = out;
     *Result = res;
     *Freed = fr;
     return STATUS_SUCCESS;
@@ -1470,8 +1493,11 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
     PUDF_COW_PRIVATE_RANGE privateRange;
-    uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
+    uint32 first, count, need = 0, pos, i, n, ref, BSh = Vcb->SectorShift;
+    uint32 mapCount, hintIndex, hintFirst, resultCount, resultHintIndex, resultHintFirst;
+    uint32 cacheIndex, cacheFirst;
     NTSTATUS status;
+    BOOLEAN haveHint, cacheable, cacheCursorSet;
 
     if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
         return NULL;
@@ -1482,14 +1508,53 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     if (CowDataRangeIsPrivate(Vcb, dloc, first, count))
         return NULL;
 
+    haveHint = dloc->CowDataHintMapping == map &&
+               dloc->CowDataHintIndex <= dloc->CowDataHintCount &&
+               !(map[dloc->CowDataHintCount].extLength & UDF_EXTENT_LENGTH_MASK);
+    if (haveHint)
+    {
+        mapCount = dloc->CowDataHintCount;
+        hintIndex = dloc->CowDataHintIndex;
+        hintFirst = dloc->CowDataHintFirst;
+    }
+    else
+    {
+        mapCount = 0;
+        hintIndex = 0;
+        hintFirst = 0;
+    }
+    cacheable = TRUE;
+    if (first < hintFirst)
+    {
+        /* Keep the cached map count, but restart the cursor at the beginning. */
+        hintIndex = 0;
+        hintFirst = 0;
+    }
+    cacheIndex = mapCount;
+    cacheFirst = hintFirst;
+    cacheCursorSet = FALSE;
+
     /* How much recorded data the range covers; data kept inside the
      * metadata area (old layouts) is left alone. */
-    for (i = 0; map[i].extLength & UDF_EXTENT_LENGTH_MASK; i++)
+    pos = hintFirst;
+    for (i = hintIndex;
+         haveHint ? i < mapCount : (map[i].extLength & UDF_EXTENT_LENGTH_MASK) != 0;
+         i++)
     {
         uint32 bytes = map[i].extLength & UDF_EXTENT_LENGTH_MASK;
         uint32 blocks = (bytes + Vcb->SectorSize - 1) >> BSh;
         uint32 s = pos, e = pos + blocks;
+        if (!haveHint)
+            mapCount++;
         pos = e;
+        if (!cacheCursorSet && e > first)
+        {
+            cacheIndex = i;
+            cacheFirst = s;
+            cacheCursorSet = TRUE;
+        }
+        if (!haveHint && (map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
+            cacheable = FALSE;
         if (e <= first || s >= first + count ||
             (map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
             continue;
@@ -1497,6 +1562,22 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             CowInRuns(Vcb->Cow, map[i].extLocation + blocks - 1))
             return NULL;
         need += min(e, first + count) - max(s, first);
+    }
+    if (i == mapCount && !cacheCursorSet)
+    {
+        cacheIndex = mapCount;
+        cacheFirst = pos;
+    }
+    if (cacheable)
+    {
+        dloc->CowDataHintMapping = map;
+        dloc->CowDataHintCount = mapCount;
+        dloc->CowDataHintIndex = cacheIndex;
+        dloc->CowDataHintFirst = cacheFirst;
+    }
+    else
+    {
+        UDFCowDataHintInvalidate(dloc);
     }
     if (!need)
         return NULL;
@@ -1515,7 +1596,19 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             MyFreePool__(alloc.Mapping);
         return NULL; // no room for a copy: write in place
     }
-    status = CowBuildRelocatedMap(map, first, count, alloc.Mapping, BSh, &newMap, &freed);
+    status = CowBuildRelocatedMap(map,
+                                  mapCount,
+                                  hintIndex,
+                                  hintFirst,
+                                  first,
+                                  count,
+                                  alloc.Mapping,
+                                  BSh,
+                                  &newMap,
+                                  &freed,
+                                  &resultCount,
+                                  &resultHintIndex,
+                                  &resultHintFirst);
     if (!NT_SUCCESS(status))
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
@@ -1544,6 +1637,17 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     dloc->DataLoc.Mapping = newMap;
     MyFreePool__(map);
     UDFPackMapping(Vcb, &dloc->DataLoc);
+    if (cacheable && dloc->DataLoc.Mapping == newMap)
+    {
+        dloc->CowDataHintMapping = newMap;
+        dloc->CowDataHintCount = resultCount;
+        dloc->CowDataHintIndex = resultHintIndex;
+        dloc->CowDataHintFirst = resultHintFirst;
+    }
+    else
+    {
+        UDFCowDataHintInvalidate(dloc);
+    }
     if (need == count && count <= (uint32)-1 - first)
     {
         privateRange = (PUDF_COW_PRIVATE_RANGE)MyAllocatePool__(NonPagedPool, sizeof(*privateRange));
@@ -1648,6 +1752,12 @@ UDFCowDataForgetPrivate(IN PUDF_DATALOC_INFO Dloc)
         MyFreePool__(range);
     }
     Dloc->CowDataPrivate = NULL;
+}
+
+VOID
+UDFCowDataHintInvalidate(IN PUDF_DATALOC_INFO Dloc)
+{
+    Dloc->CowDataHintMapping = NULL;
 }
 
 /* The in-memory file is going away. A modified entry has been written by

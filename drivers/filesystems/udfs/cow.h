@@ -156,6 +156,9 @@ VOID
 UDFCowDataForgetPrivate(IN PUDF_DATALOC_INFO Dloc);
 
 VOID
+UDFCowDataHintInvalidate(IN PUDF_DATALOC_INFO Dloc);
+
+VOID
 UDFCowDataDlocGone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
 
 #endif // _UDF_COW_H_

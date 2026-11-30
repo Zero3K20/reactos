@@ -533,6 +533,7 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
             RtlCopyMemory(newMap, dloc->DataLoc.Mapping, mapBytes - sizeof(EXTENT_MAP));
             newMap[mapBytes / sizeof(EXTENT_MAP) - 1] = extra.Mapping[0];
             RtlZeroMemory((int8 *)newMap + mapBytes, sizeof(EXTENT_MAP));
+            UDFCowDataHintInvalidate(dloc);
             MyFreePool__(dloc->DataLoc.Mapping);
             dloc->DataLoc.Mapping = newMap;
             newMap = NULL;

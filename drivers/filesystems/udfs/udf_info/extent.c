@@ -2978,6 +2978,7 @@ UDFBuildAllocDescs(IN PIRP_CONTEXT IrpContext,
 void
 UDFFreeFileAllocation(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PUDF_FILE_INFO FileInfo)
 {
+    UDFCowDataHintInvalidate(FileInfo->Dloc);
     if (FileInfo->Dloc->DataLoc.Offset)
     {
         // in-ICB data
