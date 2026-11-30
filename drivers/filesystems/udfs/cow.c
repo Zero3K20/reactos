@@ -1427,6 +1427,29 @@ CowDataEligible(PVCB Vcb, PFCB Fcb)
     return TRUE;
 }
 
+static BOOLEAN
+CowDataRangeIsPrivate(PVCB Vcb, PUDF_DATALOC_INFO Dloc, uint32 First, uint32 Count)
+{
+    PUDF_COW_PRIVATE_RANGE *link = (PUDF_COW_PRIVATE_RANGE *)&Dloc->CowDataPrivate;
+    PUDF_COW_PRIVATE_RANGE range;
+    ULONG checkpoints = Vcb->Cow->Checkpoints;
+
+    while ((range = *link) != NULL)
+    {
+        if (checkpoints - range->Checkpoint >= 2)
+        {
+            *link = range->Next;
+            MyFreePool__(range);
+            continue;
+        }
+        if (First >= range->First && First - range->First <= range->Count &&
+            Count <= range->Count - (First - range->First))
+            return TRUE;
+        link = &range->Next;
+    }
+    return FALSE;
+}
+
 /*
  * Called with the paging resource held exclusive, before a non-cached
  * write of [Offset, Offset + Length). Moves the recorded part of that range
@@ -1446,6 +1469,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     PEXTENT_MAP map, newMap = NULL, freed = NULL;
     EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
+    PUDF_COW_PRIVATE_RANGE privateRange;
     uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
     NTSTATUS status;
 
@@ -1455,6 +1479,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     map = dloc->DataLoc.Mapping;
     first = (uint32)(Offset >> BSh);
     count = (Length + Vcb->SectorSize - 1) >> BSh;
+    if (CowDataRangeIsPrivate(Vcb, dloc, first, count))
+        return NULL;
 
     /* How much recorded data the range covers; data kept inside the
      * metadata area (old layouts) is left alone. */
@@ -1518,6 +1544,35 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     dloc->DataLoc.Mapping = newMap;
     MyFreePool__(map);
     UDFPackMapping(Vcb, &dloc->DataLoc);
+    if (need == count && count <= (uint32)-1 - first)
+    {
+        privateRange = (PUDF_COW_PRIVATE_RANGE)MyAllocatePool__(NonPagedPool, sizeof(*privateRange));
+        if (privateRange)
+        {
+            PUDF_COW_PRIVATE_RANGE *link = (PUDF_COW_PRIVATE_RANGE *)&dloc->CowDataPrivate;
+            PUDF_COW_PRIVATE_RANGE old;
+            uint32 end = first + count;
+
+            while ((old = *link) != NULL)
+            {
+                uint32 oldEnd = old->First + old->Count;
+                if (old->First < end && first < oldEnd)
+                {
+                    *link = old->Next;
+                    MyFreePool__(old);
+                }
+                else
+                {
+                    link = &old->Next;
+                }
+            }
+            privateRange->First = first;
+            privateRange->Count = count;
+            privateRange->Checkpoint = Vcb->Cow->Checkpoints;
+            privateRange->Next = dloc->CowDataPrivate;
+            dloc->CowDataPrivate = privateRange;
+        }
+    }
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
     dloc->DataLoc.Modified = TRUE;
     dloc->AllocLoc.Modified = TRUE;
@@ -1582,10 +1637,24 @@ UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
     CowReleaseDataFrees(Vcb, Dloc, FALSE);
 }
 
+VOID
+UDFCowDataForgetPrivate(IN PUDF_DATALOC_INFO Dloc)
+{
+    PUDF_COW_PRIVATE_RANGE range, next;
+
+    for (range = Dloc->CowDataPrivate; range; range = next)
+    {
+        next = range->Next;
+        MyFreePool__(range);
+    }
+    Dloc->CowDataPrivate = NULL;
+}
+
 /* The in-memory file is going away. A modified entry has been written by
  * now (or the file was deleted), so nothing points to these blocks. */
 VOID
 UDFCowDataDlocGone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
 {
     CowReleaseDataFrees(Vcb, Dloc, TRUE);
+    UDFCowDataForgetPrivate(Dloc);
 }

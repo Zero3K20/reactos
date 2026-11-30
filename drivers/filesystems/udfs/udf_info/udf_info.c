@@ -5317,6 +5317,7 @@ UDFResizeFileUnordered__(IN PIRP_CONTEXT IrpContext,
     }
     if (NewLength == FileInfo->Dloc->DataLoc.Length)
         return STATUS_SUCCESS;
+    UDFCowDataForgetPrivate(FileInfo->Dloc);
     if (FileInfo->ParentFile && (FileInfo->Index >= 2))
     {
         UDFDirIndex(FileInfo->ParentFile->Dloc->DirIndex, FileInfo->Index)->FI_Flags &=

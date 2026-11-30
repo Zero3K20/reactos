@@ -34,6 +34,8 @@
  * blocks is committed. The old blocks are released only after a file entry
  * built from the new mapping has been written, and then wait two
  * checkpoints like any other free.
+ * Repeated writes to a relocated range may reuse its blocks until two
+ * checkpoints have committed the new file entry to both metadata regions.
  */
 
 #define UDF_COW_UNIT_BLOCKS 8     // 4 KB units with 512-byte blocks
@@ -56,6 +58,14 @@ typedef struct _UDF_COW_FREE
     LONG Gen;          // file data: mapping generation that dropped them
     EXTENT_MAP Map[1]; // terminated copy of a released mapping
 } UDF_COW_FREE, *PUDF_COW_FREE;
+
+typedef struct _UDF_COW_PRIVATE_RANGE
+{
+    struct _UDF_COW_PRIVATE_RANGE *Next;
+    uint32 First;
+    uint32 Count;
+    ULONG Checkpoint;
+} UDF_COW_PRIVATE_RANGE, *PUDF_COW_PRIVATE_RANGE;
 
 typedef struct _UDF_COW
 {
@@ -141,6 +151,9 @@ UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old)
 
 VOID
 UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
+
+VOID
+UDFCowDataForgetPrivate(IN PUDF_DATALOC_INFO Dloc);
 
 VOID
 UDFCowDataDlocGone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
