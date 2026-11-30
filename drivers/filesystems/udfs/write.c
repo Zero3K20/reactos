@@ -819,13 +819,35 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 /* File data copy-on-write: put recorded data being
                  * overwritten in new blocks (cow.c). */
                 {
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+                    LARGE_INTEGER phaseStart, phaseEnd, frequency;
+                    LONGLONG relocationTicks, dataIoTicks, feTicks = 0;
+                    BOOLEAN relocated, feAttempted = FALSE;
+                    LONG relocationGen;
+                    NTSTATUS feStatus = STATUS_SUCCESS;
+#endif
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+                    phaseStart = KeQueryPerformanceCounter(&frequency);
+#endif
                     PUDF_COW_FREE Replaced = Vcb->Cow ? UDFCowRelocateData(IrpContext,
                                                                            Vcb,
                                                                            Fcb,
                                                                            StartingOffset,
                                                                            TruncatedLength)
                                                       : NULL;
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+                    phaseEnd = KeQueryPerformanceCounter(NULL);
+                    relocationTicks = phaseEnd.QuadPart - phaseStart.QuadPart;
+                    dataIoTicks = 0;
+                    relocated = Replaced != NULL;
+                    relocationGen = relocated ? Replaced->Gen : 0;
+                    phaseStart = phaseEnd;
+#endif
                     Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength);
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+                    phaseEnd = KeQueryPerformanceCounter(NULL);
+                    dataIoTicks = phaseEnd.QuadPart - phaseStart.QuadPart;
+#endif
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
                     /* Record the new mapping now so the next checkpoint
                      * carries it, rather than when the file is closed
@@ -841,18 +863,50 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                         Taken = !Owned && ExAcquireResourceExclusiveLite(Main, FALSE);
                         if (Owned || Taken)
                         {
-                            (VOID) UDFFlushFE(IrpContext,
-                                              Vcb,
-                                              Fcb->FileInfo,
-                                              UDFGetRefPartNumByPhysLba(Vcb,
-                                                                        Fcb->FileInfo->Dloc->FELoc
-                                                                            .Mapping[0]
-                                                                            .extLocation));
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+                            phaseStart = KeQueryPerformanceCounter(NULL);
+                            feAttempted = TRUE;
+#endif
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+                            feStatus =
+#else
+                            (VOID)
+#endif
+                                UDFFlushFE(IrpContext,
+                                           Vcb,
+                                           Fcb->FileInfo,
+                                           UDFGetRefPartNumByPhysLba(
+                                               Vcb,
+                                               Fcb->FileInfo->Dloc->FELoc.Mapping[0].extLocation));
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+                            phaseEnd = KeQueryPerformanceCounter(NULL);
+                            feTicks = phaseEnd.QuadPart - phaseStart.QuadPart;
+#endif
                             if (Taken)
                                 ExReleaseResourceLite(Main);
                         }
                         KeLeaveCriticalRegion();
                     }
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+                    if (Vcb->Cow)
+                    {
+                        UDFPrint(("UDF COW write: offset=%I64x length=%lu relocated=%u gen=%ld "
+                                  "relocate_ticks=%I64d data_ticks=%I64d fe_attempted=%u "
+                                  "fe_ticks=%I64d frequency=%I64d "
+                                  "io_status=%08lx fe_status=%08lx\n",
+                                  StartingOffset,
+                                  TruncatedLength,
+                                  relocated,
+                                  relocationGen,
+                                  relocationTicks,
+                                  dataIoTicks,
+                                  feAttempted,
+                                  feTicks,
+                                  frequency.QuadPart,
+                                  Status,
+                                  feStatus));
+                    }
+#endif
                 }
                 IrpContext->IoContext = NULL;
                 NumberBytesWritten = (ULONG)Irp->IoStatus.Information;
