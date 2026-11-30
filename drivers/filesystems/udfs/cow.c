@@ -1338,7 +1338,7 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
                      PEXTENT_MAP New,
                      uint32 BSh,
                      PEXTENT_MAP *Result,
-                     PEXTENT_MAP *Freed,
+                     PEXTENT_MAP FreedMap,
                      uint32 *ResultCount,
                      uint32 *ResultHintIndex,
                      uint32 *ResultHintFirst)
@@ -1346,19 +1346,14 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
     uint32 newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
     uint32 pos = HintFirst, end = First + Count;
     BOOLEAN hintSet = FALSE;
-    PEXTENT_MAP res, fr;
+    PEXTENT_MAP res;
 
     for (newCount = 0; New[newCount].extLength & UDF_EXTENT_LENGTH_MASK; newCount++)
         ;
     res = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool,
                                         (3 * OldCount + newCount + 4) * sizeof(EXTENT_MAP));
-    fr = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (OldCount + 1) * sizeof(EXTENT_MAP));
-    if (!res || !fr)
+    if (!res)
     {
-        if (res)
-            MyFreePool__(res);
-        if (fr)
-            MyFreePool__(fr);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -1394,8 +1389,8 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
             res[out].extLocation = Old[i].extLocation;
             res[out++].extLength = ((a - s) << BSh) | flags;
         }
-        fr[freed].extLocation = Old[i].extLocation + (a - s);
-        fr[freed++].extLength = (b - a) << BSh;
+        FreedMap[freed].extLocation = Old[i].extLocation + (a - s);
+        FreedMap[freed++].extLength = (b - a) << BSh;
         /* bytes of this extent inside the range (a short tail stays short) */
         left = min(bytes, (b - s) << BSh) - ((a - s) << BSh);
         while (left)
@@ -1426,11 +1421,10 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
     }
     /* Keep the terminator and any trailing mapping entries. */
     res[out] = Old[OldCount];
-    fr[freed].extLocation = 0;
-    fr[freed].extLength = 0;
+    FreedMap[freed].extLocation = 0;
+    FreedMap[freed].extLength = 0;
     *ResultCount = out;
     *Result = res;
-    *Freed = fr;
     return STATUS_SUCCESS;
 }
 
@@ -1489,11 +1483,11 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN ULONG Length)
 {
     PUDF_DATALOC_INFO dloc;
-    PEXTENT_MAP map, newMap = NULL, freed = NULL;
+    PEXTENT_MAP map, newMap = NULL;
     EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
     PUDF_COW_PRIVATE_RANGE privateRange;
-    uint32 first, count, need = 0, pos, i, n, ref, BSh = Vcb->SectorShift;
+    uint32 first, count, need = 0, freedCount = 0, pos, i, ref, BSh = Vcb->SectorShift;
     uint32 mapCount, hintIndex, hintFirst, resultCount, resultHintIndex, resultHintFirst;
     uint32 cacheIndex, cacheFirst;
     NTSTATUS status;
@@ -1562,6 +1556,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             CowInRuns(Vcb->Cow, map[i].extLocation + blocks - 1))
             return NULL;
         need += min(e, first + count) - max(s, first);
+        freedCount++;
     }
     if (i == mapCount && !cacheCursorSet)
     {
@@ -1596,6 +1591,15 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             MyFreePool__(alloc.Mapping);
         return NULL; // no room for a copy: write in place
     }
+    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
+                                           sizeof(UDF_COW_FREE) + freedCount * sizeof(EXTENT_MAP));
+    if (!node)
+    {
+        UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
+        MyFreePool__(alloc.Mapping);
+        return NULL;
+    }
+    node->Next = NULL;
     status = CowBuildRelocatedMap(map,
                                   mapCount,
                                   hintIndex,
@@ -1605,7 +1609,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                                   alloc.Mapping,
                                   BSh,
                                   &newMap,
-                                  &freed,
+                                  node->Map,
                                   &resultCount,
                                   &resultHintIndex,
                                   &resultHintFirst);
@@ -1613,23 +1617,9 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
+        MyFreePool__(node);
         return NULL;
     }
-    for (n = 0; freed[n].extLength; n++)
-        ;
-    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
-                                           sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
-    if (!node)
-    {
-        UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
-        MyFreePool__(alloc.Mapping);
-        MyFreePool__(newMap);
-        MyFreePool__(freed);
-        return NULL;
-    }
-    RtlCopyMemory(node->Map, freed, (n + 1) * sizeof(EXTENT_MAP));
-    node->Next = NULL;
-    MyFreePool__(freed);
     MyFreePool__(alloc.Mapping);
 
     /* Switch the mapping; the new generation makes the next file entry
