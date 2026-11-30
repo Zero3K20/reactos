@@ -6866,9 +6866,22 @@ retry_flush_FE:
 NTSTATUS
 UDFFlushFE(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, uint32 PartNum)
 {
+    PUDF_DATALOC_INFO dloc;
     NTSTATUS status = UDFDrainNewFileData(IrpContext, Vcb, FileInfo);
+
     if (NT_SUCCESS(status))
-        status = UDFFlushFEInternal(IrpContext, Vcb, FileInfo, PartNum, NULL, NULL);
+    {
+        dloc = FileInfo->Dloc;
+        /* A regular file with no pending metadata has nothing to publish.
+         * Keep directories on the full path because they may need retagging. */
+        if (!dloc->DirIndex && !dloc->DataLoc.Modified && !dloc->AllocLoc.Modified &&
+            !dloc->FELoc.Modified &&
+            !FlagOn(dloc->FE_Flags, UDF_FE_FLAG_FE_MODIFIED | UDF_FE_FLAG_NEW_UNPUBLISHED) &&
+            !UDFDirectoryAppendPending(FileInfo))
+            status = STATUS_SUCCESS;
+        else
+            status = UDFFlushFEInternal(IrpContext, Vcb, FileInfo, PartNum, NULL, NULL);
+    }
     UDFRememberMetadataWritebackError(IrpContext, Vcb, FileInfo, status);
     return status;
 }
