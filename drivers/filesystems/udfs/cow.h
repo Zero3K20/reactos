@@ -44,6 +44,7 @@
 #define UDF_COW_MAX_RUNS 64       // Metadata File extents handled
 #define UDF_COW_HEADROOM 131072   // 64 MB of free metadata blocks covered
 #define UDF_COW_QUIESCE_TRIES 150 // x 20 ms waiting for the volume resource
+#define UDF_COW_DIAGNOSTICS 0     // set to 1 to log per-write COW diagnostics
 
 typedef struct _UDF_COW_RUN
 {
