@@ -1547,6 +1547,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             cacheFirst = s;
             cacheCursorSet = TRUE;
         }
+        if (bytes & (Vcb->SectorSize - 1))
+            cacheable = FALSE;
         if (!haveHint && (map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
             cacheable = FALSE;
         if (e <= first || s >= first + count ||
