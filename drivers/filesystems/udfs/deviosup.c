@@ -459,14 +459,38 @@ UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
     PUDF_FILE_INFO FileInfo = Fcb->FileInfo;
     PEXTENT_INFO ExtInfo = &FileInfo->Dloc->DataLoc;
     PEXTENT_MAP Extent = ExtInfo->Mapping;
+    PUDF_DATALOC_INFO Dloc = FileInfo->Dloc;
 
     uint32 SectorOff, Flags, Index;
     SIZE_T AvailLength;
 
-    UNREFERENCED_PARAMETER(IrpContext);
+    uint32 Lba;
 
-    uint32 Lba =
-        UDFExtentOffsetToLba(Vcb, Extent, FileOffset, &SectorOff, &AvailLength, &Flags, &Index);
+    if (IrpContext->MajorFunction == IRP_MJ_WRITE && Vcb->Cow &&
+        Dloc->CowDataHintMapping == Extent &&
+        Dloc->CowDataHintIndex <= Dloc->CowDataHintCount &&
+        !(Extent[Dloc->CowDataHintCount].extLength & UDF_EXTENT_LENGTH_MASK))
+    {
+        Lba = UDFExtentOffsetToLbaFrom(Vcb,
+                                       Extent,
+                                       FileOffset,
+                                       Dloc->CowDataHintIndex,
+                                       Dloc->CowDataHintFirst,
+                                       &SectorOff,
+                                       &AvailLength,
+                                       &Flags,
+                                       &Index);
+    }
+    else
+    {
+        Lba = UDFExtentOffsetToLba(Vcb,
+                                   Extent,
+                                   FileOffset,
+                                   &SectorOff,
+                                   &AvailLength,
+                                   &Flags,
+                                   &Index);
+    }
 
     if (Lba == LBA_OUT_OF_EXTENT)
     {
