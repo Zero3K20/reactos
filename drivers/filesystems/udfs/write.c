@@ -430,15 +430,10 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
 
             MainResourceAcquired = TRUE;
 
-            // Flush and then attempt to purge the cache
-            if ((StartingOffset + TruncatedLength) > Fcb->Header.FileSize.QuadPart)
-            {
-                NumberBytesWritten = TruncatedLength;
-            }
-            else
-            {
-                NumberBytesWritten = (ULONG)(Fcb->Header.FileSize.QuadPart - StartingOffset);
-            }
+            // Only existing bytes overlapped by this write can have stale
+            // cached contents. Do not flush and purge the entire file tail.
+            NumberBytesWritten = (ULONG)min((LONGLONG)TruncatedLength,
+                                            Fcb->Header.FileSize.QuadPart - StartingOffset);
 
             CcFlushCache(&Fcb->FcbNonpaged->SegmentObject,
                          WriteToEof ? &Fcb->Header.FileSize : (PLARGE_INTEGER)&StartingOffset,
