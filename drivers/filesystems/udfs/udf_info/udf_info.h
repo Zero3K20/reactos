@@ -23,6 +23,7 @@ UDFExtentOffsetToLba(IN PVCB Vcb,
                      OUT uint32 *Flags,
                      OUT uint32 *Index);
 
+// Start from a known map index and logical block; offsets before the hint rescan from the beginning.
 uint32
 UDFExtentOffsetToLbaFrom(IN PVCB Vcb,
                          IN PEXTENT_MAP Extent,
