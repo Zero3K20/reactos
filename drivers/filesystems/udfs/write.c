@@ -844,12 +844,16 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                     dataIoTicks = phaseEnd.QuadPart - phaseStart.QuadPart;
 #endif
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
-                    /* Record the new mapping now so the next checkpoint
-                     * carries it, rather than when the file is closed
-                     * (a file can stay open for the whole session). Only
-                     * when the main resource is ours or free: taking it
-                     * after the paging resource must not block. */
-                    if (Replaced && NT_SUCCESS(Status))
+                    /* Keep replaced blocks allocated until the latest
+                     * mapping is published. Batch ordinary writes; preserve
+                     * immediate publication for write-through requests.
+                     * Only take the main resource if it cannot block while
+                     * the paging resource is held. */
+                    if (Replaced && NT_SUCCESS(Status) &&
+                        (FlagOn(FileObject->Flags, FO_WRITE_THROUGH) ||
+                         FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH) ||
+                         (ULONG)(Fcb->FileInfo->Dloc->CowDataGen -
+                                 Fcb->FileInfo->Dloc->CowDataGenBuilt) >= UDF_COW_FE_BATCH))
                     {
                         PERESOURCE Main = &Fcb->FcbNonpaged->FcbResource;
                         BOOLEAN Owned, Taken;
