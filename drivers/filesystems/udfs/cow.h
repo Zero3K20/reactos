@@ -41,6 +41,7 @@
 #define UDF_COW_UNIT_BLOCKS 8     // 4 KB units with 512-byte blocks
 #define UDF_COW_INTERVAL_SEC 5    // checkpoint period
 #define UDF_COW_DIRTY_KICK 2560   // ~10 MB changed: checkpoint early
+#define UDF_COW_FE_BATCH 16       // publish file data mappings after this many relocations
 #define UDF_COW_MAX_RUNS 64       // Metadata File extents handled
 #define UDF_COW_HEADROOM 131072   // 64 MB of free metadata blocks covered
 #define UDF_COW_QUIESCE_TRIES 150 // x 20 ms waiting for the volume resource
