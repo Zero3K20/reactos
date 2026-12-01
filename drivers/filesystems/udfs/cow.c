@@ -1532,6 +1532,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     PUDF_COW_FREE node;
     PUDF_COW_PRIVATE_RANGE privateRange;
     uint32 first, count, need = 0, freedCount = 0, pos, i, ref, BSh = Vcb->SectorShift;
+    uint32 unitBlocks;
     uint32 mapCount, hintIndex, hintFirst, resultCount, resultHintIndex, resultHintFirst;
     uint32 cacheIndex, cacheFirst;
     NTSTATUS status;
@@ -1543,6 +1544,24 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     map = dloc->DataLoc.Mapping;
     first = (uint32)(Offset >> BSh);
     count = (Length + Vcb->SectorSize - 1) >> BSh;
+
+    /* Relocate small writes at 4 KB granularity so subsequent writes to
+     * another sector in the same unit can reuse the private mapping. */
+    unitBlocks = BSh < 12 ? (1u << (12 - BSh)) : 1;
+    if (count < unitBlocks)
+    {
+        uint32 end;
+
+        if (count > (uint32)-1 - first)
+            return NULL;
+        end = first + count;
+        first &= ~(unitBlocks - 1);
+        if (end > (uint32)-1 - (unitBlocks - 1))
+            return NULL;
+        end = (end + unitBlocks - 1) & ~(unitBlocks - 1);
+        count = end - first;
+    }
+
     if (CowDataRangeIsPrivate(Vcb, dloc, first, count))
         return NULL;
 
