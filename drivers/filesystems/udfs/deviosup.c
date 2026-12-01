@@ -53,6 +53,7 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
                   _In_ ULONG UserBufferOffset,
                   _In_ LONGLONG StartingOffset,
                   _In_ ULONG ByteCount,
+                  _In_opt_ PIO_RUN FirstLookup,
                   _Inout_ PIO_RUN IoRuns,
                   _Out_ PULONG RunCount,
                   _Out_ PULONG ThisByteCount,
@@ -113,6 +114,8 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
     struct UDF_IO_RUN IoRuns[UDF_MAX_PARALLEL_IOS];
     ULONG RunCount = 0;
     ULONG CleanupRunCount = 0;
+    struct UDF_IO_RUN FirstLookup;
+    PIO_RUN FirstLookupPtr = NULL;
 
     PVOID UserBuffer;
     ULONG UserBufferOffset = 0;
@@ -232,6 +235,13 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
             else
             {
                 ASSERT(!UdfSectorOffset(Vcb, DiskOffset));
+                if (ScanRemaining == ByteCount && CurrentByteCount == ScanRemaining)
+                {
+                    // This recorded extent covers the whole request, so no conversion can replace its mapping.
+                    FirstLookup.DiskOffset = DiskOffset;
+                    FirstLookup.DiskByteCount = CurrentByteCount;
+                    FirstLookupPtr = &FirstLookup;
+                }
             }
 
             ASSERT(!UdfSectorOffset(Vcb, ScanUserOffset));
@@ -285,10 +295,12 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
                                           UserBufferOffset,
                                           CurrentOffset,
                                           RemainingByteCount,
+                                          FirstLookupPtr,
                                           IoRuns,
                                           &CleanupRunCount,
                                           &ThisByteCount,
                                           &SparseRuns);
+            FirstLookupPtr = NULL;
 
             RunCount = CleanupRunCount;
 
@@ -667,6 +679,7 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
                   _In_ ULONG UserBufferOffset,
                   _In_ LONGLONG StartingOffset,
                   _In_ ULONG ByteCount,
+                  _In_opt_ PIO_RUN FirstLookup,
                   _Inout_ PIO_RUN IoRuns,
                   _Out_ PULONG RunCount,
                   _Out_ PULONG ThisByteCount,
@@ -710,8 +723,21 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
         //  Map the current file offset to a disk offset.
         //
 
-        Recorded =
-            UDFLookupAllocation(IrpContext, Fcb, CurrentFileOffset, &DiskOffset, &CurrentByteCount);
+        if (FirstLookup)
+        {
+            Recorded = TRUE;
+            DiskOffset = FirstLookup->DiskOffset;
+            CurrentByteCount = FirstLookup->DiskByteCount;
+            FirstLookup = NULL;
+        }
+        else
+        {
+            Recorded = UDFLookupAllocation(IrpContext,
+                                           Fcb,
+                                           CurrentFileOffset,
+                                           &DiskOffset,
+                                           &CurrentByteCount);
+        }
 
         //
         //  Limit to the data requested.
