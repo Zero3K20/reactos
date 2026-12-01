@@ -1380,6 +1380,7 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
                      uint32 First,
                      uint32 Count,
                      PEXTENT_MAP New,
+                     uint32 RelocatedExtentCount,
                      uint32 BSh,
                      PEXTENT_MAP *Result,
                      PEXTENT_MAP FreedMap,
@@ -1388,14 +1389,20 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
                      uint32 *ResultHintFirst)
 {
     uint32 newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
+    SIZE_T resultCapacity;
     uint32 pos = HintFirst, end = First + Count;
     BOOLEAN hintSet = FALSE;
     PEXTENT_MAP res;
 
     for (newCount = 0; New[newCount].extLength & UDF_EXTENT_LENGTH_MASK; newCount++)
         ;
+    /* Each relocated old extent can add at most a prefix and suffix. New
+     * allocation runs may be split at those extent boundaries. */
+    resultCapacity = (SIZE_T)OldCount + 2 * (SIZE_T)RelocatedExtentCount + newCount + 2;
+    if (resultCapacity > ((SIZE_T)-1) / sizeof(EXTENT_MAP))
+        return STATUS_INSUFFICIENT_RESOURCES;
     res = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool,
-                                        (3 * OldCount + newCount + 4) * sizeof(EXTENT_MAP));
+                                        resultCapacity * sizeof(EXTENT_MAP));
     if (!res)
     {
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -1420,6 +1427,14 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
             *ResultHintIndex = out;
             *ResultHintFirst = s;
             hintSet = TRUE;
+        }
+        if (s >= end)
+        {
+            /* The remaining mapping is unchanged; copy it without per-entry
+             * relocation checks. Include the old terminator in the copy. */
+            RtlCopyMemory(res + out, Old + i, (OldCount - i + 1) * sizeof(EXTENT_MAP));
+            out += OldCount - i;
+            break;
         }
         if (e <= First || s >= end || flags != (EXTENT_RECORDED_ALLOCATED << 30))
         {
@@ -1597,12 +1612,18 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             cacheable = FALSE;
         if (e <= first || s >= first + count ||
             (map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
+        {
+            if (haveHint && e >= first + count)
+                break;
             continue;
+        }
         if (!map[i].extLocation || CowInRuns(Vcb->Cow, map[i].extLocation) ||
             CowInRuns(Vcb->Cow, map[i].extLocation + blocks - 1))
             return NULL;
         need += min(e, first + count) - max(s, first);
         freedCount++;
+        if (haveHint && e >= first + count)
+            break;
     }
     if (i == mapCount && !cacheCursorSet)
     {
@@ -1653,6 +1674,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                                   first,
                                   count,
                                   alloc.Mapping,
+                                  freedCount,
                                   BSh,
                                   &newMap,
                                   node->Map,
