@@ -1,0 +1,7 @@
+; UDF Filesystem driver
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs_new","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs_new","Group",0x00000000,"File System"
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs_new","ImagePath",0x00020000,"system32\drivers\udfs_new.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs_new","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs_new","Type",0x00010001,0x00000002
