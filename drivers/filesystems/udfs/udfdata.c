@@ -17,19 +17,12 @@
 
 #include "udffs.h"
 
-_IRQL_requires_max_(APC_LEVEL) __drv_dispatchType(DRIVER_DISPATCH) __drv_dispatchType(IRP_MJ_CREATE)
-    __drv_dispatchType(IRP_MJ_CLOSE) __drv_dispatchType(IRP_MJ_READ)
-        __drv_dispatchType(IRP_MJ_WRITE) __drv_dispatchType(IRP_MJ_QUERY_INFORMATION)
-            __drv_dispatchType(IRP_MJ_SET_INFORMATION)
-                __drv_dispatchType(IRP_MJ_QUERY_VOLUME_INFORMATION)
-                    __drv_dispatchType(IRP_MJ_DIRECTORY_CONTROL)
-                        __drv_dispatchType(IRP_MJ_FILE_SYSTEM_CONTROL)
-                            __drv_dispatchType(IRP_MJ_DEVICE_CONTROL)
-                                __drv_dispatchType(IRP_MJ_LOCK_CONTROL)
-                                    __drv_dispatchType(IRP_MJ_CLEANUP)
-                                        __drv_dispatchType(IRP_MJ_PNP)
-                                            __drv_dispatchType(IRP_MJ_SHUTDOWN) NTSTATUS NTAPI
-    UDFFsdDispatch(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
+typedef NTSTATUS (*PUDF_COMMON_DISPATCH)(PIRP_CONTEXT IrpContext, PIRP Irp);
+
+static NTSTATUS
+UDFFsdDispatch(_In_ PDEVICE_OBJECT DeviceObject,
+               _Inout_ PIRP Irp,
+               _In_ PUDF_COMMON_DISPATCH CommonDispatch)
 
 /*++
 
@@ -37,11 +30,9 @@ Routine Description:
 
     This is the driver entry to all of the Fsd dispatch points.
 
-    Conceptually the Io routine will call this routine on all requests
-    to the file system.  We case on the type of request and invoke the
-    correct handler for this type of request.  There is an exception filter
-    to catch any exceptions in the CDFS code as well as the CDFS process
-    exception routine.
+    Each major function has its own entry point, which calls this routine
+    with the corresponding common-operation handler.  This routine manages
+    the IRP context, retry, and exception handling shared by those entry points.
 
     This routine allocates and initializes the IrpContext for this request as
     well as updating the top-level thread context as necessary.  We may loop
@@ -85,6 +76,7 @@ Return Value:
     ASSERT_OPTIONAL_IRP(Irp);
 
     UNREFERENCED_PARAMETER(DeviceObject);
+    ASSERT(CommonDispatch != NULL);
 
     FsRtlEnterFileSystem();
 
@@ -152,122 +144,7 @@ Return Value:
                 UDFCleanupIrpContext(IrpContext, FALSE);
             }
 
-            // Case on the major irp code.
-
-            switch (IrpContext->MajorFunction)
-            {
-
-                case IRP_MJ_CREATE:
-
-                    Status = UDFCommonCreate(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_CLOSE:
-
-                    Status = UDFCommonClose(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_READ:
-
-                    // If this is an Mdl complete request, don't go through
-                    // common read.
-
-                    if (FlagOn(IrpContext->MinorFunction, IRP_MN_COMPLETE))
-                    {
-
-                        Status = UDFCompleteMdl(IrpContext, Irp);
-                    }
-                    else
-                    {
-
-                        Status = UDFCommonRead(IrpContext, Irp);
-                    }
-
-                    break;
-
-                case IRP_MJ_WRITE:
-
-                    // If this is an Mdl complete request, don't go through
-                    // common write.
-
-                    if (FlagOn(IrpContext->MinorFunction, IRP_MN_COMPLETE))
-                    {
-
-                        Status = UDFCompleteMdl(IrpContext, Irp);
-                    }
-                    else
-                    {
-
-                        Status = UDFCommonWrite(IrpContext, Irp);
-                    }
-
-                    break;
-
-                case IRP_MJ_QUERY_INFORMATION:
-
-                    Status = UDFCommonQueryInfo(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_SET_INFORMATION:
-
-                    Status = UDFCommonSetInfo(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_FLUSH_BUFFERS:
-
-                    Status = UDFCommonFlush(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_QUERY_VOLUME_INFORMATION:
-
-                    Status = UDFCommonQueryVolInfo(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_SET_VOLUME_INFORMATION:
-
-                    Status = UDFCommonSetVolInfo(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_DIRECTORY_CONTROL:
-
-                    Status = UDFCommonDirControl(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_FILE_SYSTEM_CONTROL:
-
-                    Status = UDFCommonFsControl(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_DEVICE_CONTROL:
-
-                    Status = UDFCommonDevControl(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_LOCK_CONTROL:
-
-                    Status = UDFCommonLockControl(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_CLEANUP:
-
-                    Status = UDFCommonCleanup(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_PNP:
-
-                    Status = UDFCommonPnp(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_SHUTDOWN:
-
-                    Status = UDFCommonShutdown(IrpContext, Irp);
-                    break;
-
-                default:
-
-                    Status = STATUS_INVALID_DEVICE_REQUEST;
-                    UDFCompleteRequest(IrpContext, Irp, Status);
-            }
+            Status = CommonDispatch(IrpContext, Irp);
         }
         _SEH2_EXCEPT(UDFExceptionFilter(IrpContext, _SEH2_GetExceptionInformation()))
         {
@@ -288,3 +165,46 @@ Return Value:
 
     return Status;
 }
+
+static NTSTATUS
+UDFDispatchRead(PIRP_CONTEXT IrpContext, PIRP Irp)
+{
+    if (FlagOn(IrpContext->MinorFunction, IRP_MN_COMPLETE))
+        return UDFCompleteMdl(IrpContext, Irp);
+
+    return UDFCommonRead(IrpContext, Irp);
+}
+
+static NTSTATUS
+UDFDispatchWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
+{
+    if (FlagOn(IrpContext->MinorFunction, IRP_MN_COMPLETE))
+        return UDFCompleteMdl(IrpContext, Irp);
+
+    return UDFCommonWrite(IrpContext, Irp);
+}
+
+#define UDF_DEFINE_FSD_DISPATCH(Name, CommonDispatch)                                            \
+    NTSTATUS NTAPI Name(PDEVICE_OBJECT DeviceObject, PIRP Irp)                                  \
+    {                                                                                            \
+        return UDFFsdDispatch(DeviceObject, Irp, CommonDispatch);                               \
+    }
+
+UDF_DEFINE_FSD_DISPATCH(UDFFsdCreate, UDFCommonCreate)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdClose, UDFCommonClose)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdRead, UDFDispatchRead)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdWrite, UDFDispatchWrite)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdQueryInformation, UDFCommonQueryInfo)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdSetInformation, UDFCommonSetInfo)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdFlushBuffers, UDFCommonFlush)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdQueryVolumeInformation, UDFCommonQueryVolInfo)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdSetVolumeInformation, UDFCommonSetVolInfo)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdDirectoryControl, UDFCommonDirControl)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdFileSystemControl, UDFCommonFsControl)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdDeviceControl, UDFCommonDevControl)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdLockControl, UDFCommonLockControl)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdCleanup, UDFCommonCleanup)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdPnp, UDFCommonPnp)
+UDF_DEFINE_FSD_DISPATCH(UDFFsdShutdown, UDFCommonShutdown)
+
+#undef UDF_DEFINE_FSD_DISPATCH

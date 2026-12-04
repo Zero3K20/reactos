@@ -562,19 +562,27 @@ UDFFastUnlockAllByKey(_In_ PFILE_OBJECT FileObject,
 * Prototypes for the file misc.cpp
 *************************************************************************/
 
-_IRQL_requires_max_(APC_LEVEL) __drv_dispatchType(DRIVER_DISPATCH) __drv_dispatchType(IRP_MJ_CREATE)
-    __drv_dispatchType(IRP_MJ_CLOSE) __drv_dispatchType(IRP_MJ_READ)
-        __drv_dispatchType(IRP_MJ_WRITE) __drv_dispatchType(IRP_MJ_QUERY_INFORMATION)
-            __drv_dispatchType(IRP_MJ_SET_INFORMATION)
-                __drv_dispatchType(IRP_MJ_QUERY_VOLUME_INFORMATION)
-                    __drv_dispatchType(IRP_MJ_DIRECTORY_CONTROL)
-                        __drv_dispatchType(IRP_MJ_FILE_SYSTEM_CONTROL)
-                            __drv_dispatchType(IRP_MJ_DEVICE_CONTROL)
-                                __drv_dispatchType(IRP_MJ_LOCK_CONTROL)
-                                    __drv_dispatchType(IRP_MJ_CLEANUP)
-                                        __drv_dispatchType(IRP_MJ_PNP)
-                                            __drv_dispatchType(IRP_MJ_SHUTDOWN) NTSTATUS NTAPI
-    UDFFsdDispatch(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp);
+#define UDF_FSD_DISPATCH_PROTOTYPE(Name)                                                         \
+    NTSTATUS NTAPI Name(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
+
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdCreate);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdClose);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdRead);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdWrite);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdQueryInformation);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdSetInformation);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdFlushBuffers);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdQueryVolumeInformation);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdSetVolumeInformation);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdDirectoryControl);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdFileSystemControl);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdDeviceControl);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdLockControl);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdCleanup);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdPnp);
+UDF_FSD_DISPATCH_PROTOTYPE(UDFFsdShutdown);
+
+#undef UDF_FSD_DISPATCH_PROTOTYPE
 
 LONG
 UDFExceptionFilter(PIRP_CONTEXT IrpContext, PEXCEPTION_POINTERS ExceptionPointer);
