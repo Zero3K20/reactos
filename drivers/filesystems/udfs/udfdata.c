@@ -17,6 +17,130 @@
 
 #include "udffs.h"
 
+/* Shared foreground/worker routing. Common routines retain IRP ownership. */
+NTSTATUS
+UDFDispatchRequest(PIRP_CONTEXT IrpContext, PIRP Irp)
+{
+    NTSTATUS Status;
+
+    switch (IrpContext->MajorFunction)
+    {
+
+        case IRP_MJ_CREATE:
+
+            Status = UDFCommonCreate(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_CLOSE:
+
+            Status = UDFCommonClose(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_READ:
+
+            // If this is an Mdl complete request, don't go through
+            // common read.
+
+            if (FlagOn(IrpContext->MinorFunction, IRP_MN_COMPLETE))
+            {
+
+                Status = UDFCompleteMdl(IrpContext, Irp);
+            }
+            else
+            {
+
+                Status = UDFCommonRead(IrpContext, Irp);
+            }
+
+            break;
+
+        case IRP_MJ_WRITE:
+
+            // If this is an Mdl complete request, don't go through
+            // common write.
+
+            if (FlagOn(IrpContext->MinorFunction, IRP_MN_COMPLETE))
+            {
+
+                Status = UDFCompleteMdl(IrpContext, Irp);
+            }
+            else
+            {
+
+                Status = UDFCommonWrite(IrpContext, Irp);
+            }
+
+            break;
+
+        case IRP_MJ_QUERY_INFORMATION:
+
+            Status = UDFCommonQueryInfo(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_SET_INFORMATION:
+
+            Status = UDFCommonSetInfo(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_FLUSH_BUFFERS:
+
+            Status = UDFCommonFlush(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_QUERY_VOLUME_INFORMATION:
+
+            Status = UDFCommonQueryVolInfo(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_SET_VOLUME_INFORMATION:
+
+            Status = UDFCommonSetVolInfo(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_DIRECTORY_CONTROL:
+
+            Status = UDFCommonDirControl(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_FILE_SYSTEM_CONTROL:
+
+            Status = UDFCommonFsControl(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_DEVICE_CONTROL:
+
+            Status = UDFCommonDevControl(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_LOCK_CONTROL:
+
+            Status = UDFCommonLockControl(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_CLEANUP:
+
+            Status = UDFCommonCleanup(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_PNP:
+
+            Status = UDFCommonPnp(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_SHUTDOWN:
+
+            Status = UDFCommonShutdown(IrpContext, Irp);
+            break;
+
+        default:
+
+            Status = STATUS_INVALID_DEVICE_REQUEST;
+            UDFCompleteRequest(IrpContext, Irp, Status);
+    }
+
+    return Status;
+}
+
 _IRQL_requires_max_(APC_LEVEL) __drv_dispatchType(DRIVER_DISPATCH) __drv_dispatchType(IRP_MJ_CREATE)
     __drv_dispatchType(IRP_MJ_CLOSE) __drv_dispatchType(IRP_MJ_READ)
         __drv_dispatchType(IRP_MJ_WRITE) __drv_dispatchType(IRP_MJ_QUERY_INFORMATION)
@@ -69,6 +193,7 @@ Return Value:
     struct THREAD_CONTEXT ThreadContext = {0};
     PIRP_CONTEXT IrpContext = NULL;
     BOOLEAN Wait;
+    PVOLUME_DEVICE_OBJECT DirectVolume = NULL;
 
 #ifdef UDF_SANITY
     PVOID PreviousTopLevel;
@@ -84,205 +209,115 @@ Return Value:
 
     ASSERT_OPTIONAL_IRP(Irp);
 
-    UNREFERENCED_PARAMETER(DeviceObject);
+    Status = UDFReferenceDirectRequest(DeviceObject,
+                                       IoGetCurrentIrpStackLocation(Irp)->MajorFunction,
+                                       IoGetCurrentIrpStackLocation(Irp)->FileObject,
+                                       BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) &&
+                                       !FlagOn(IoGetCurrentIrpStackLocation(Irp)->MinorFunction, IRP_MN_COMPLETE),
+                                       &DirectVolume);
+    if (!NT_SUCCESS(Status))
+    {
+        Irp->IoStatus.Information = 0;
+        UDFCompleteRequest(NULL, Irp, Status);
+        return Status;
+    }
 
     FsRtlEnterFileSystem();
-
-#ifdef UDF_SANITY
-    PreviousTopLevel = IoGetTopLevelIrp();
-#endif
-
-    // Loop until this request has been completed or posted.
-
-    do
+    _SEH2_TRY
     {
 
-        // Use a try-except to handle the exception cases.
+#ifdef UDF_SANITY
+        PreviousTopLevel = IoGetTopLevelIrp();
+#endif
 
-        _SEH2_TRY
+        // Loop until this request has been completed or posted.
+
+        do
         {
 
-            // If the IrpContext is NULL then this is the first pass through
-            // this loop.
+            // Use a try-except to handle the exception cases.
 
-            if (IrpContext == NULL)
+            _SEH2_TRY
             {
 
-                // Decide if this request is waitable an allocate the IrpContext.
-                // If the file object in the stack location is NULL then this
-                // is a mount which is always waitable.  Otherwise we look at
-                // the file object flags.
+                // If the IrpContext is NULL then this is the first pass through
+                // this loop.
 
-                if (IoGetCurrentIrpStackLocation(Irp)->FileObject == NULL)
+                if (IrpContext == NULL)
                 {
 
-                    Wait = TRUE;
+                    // Decide if this request is waitable an allocate the IrpContext.
+                    // If the file object in the stack location is NULL then this
+                    // is a mount which is always waitable.  Otherwise we look at
+                    // the file object flags.
+
+                    if (IoGetCurrentIrpStackLocation(Irp)->FileObject == NULL)
+                    {
+
+                        Wait = TRUE;
+                    }
+                    else
+                    {
+
+                        Wait = CanFsdWait(Irp);
+                    }
+
+                    IrpContext = UDFCreateIrpContext(Irp, Wait);
+                    if (IrpContext == NULL)
+                    {
+                        Irp->IoStatus.Information = 0;
+                        ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
+                    }
+
+                    // Update the thread context information.
+
+                    UDFSetThreadContext(IrpContext, &ThreadContext);
+
+#ifdef UDF_SANITY
+                    NT_ASSERT(SafeNodeType(IrpContext->TopLevel) == UDF_NODE_TYPE_IRP_CONTEXT);
+#endif
+
+                    // Otherwise cleanup the IrpContext for the retry.
                 }
                 else
                 {
 
-                    Wait = CanFsdWait(Irp);
+                    // Set the MORE_PROCESSING flag to make sure the IrpContext
+                    // isn't inadvertently deleted here.  Then cleanup the
+                    // IrpContext to perform the retry.
+
+                    SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_MORE_PROCESSING);
+                    UDFCleanupIrpContext(IrpContext, FALSE);
                 }
 
-                IrpContext = UDFCreateIrpContext(Irp, Wait);
-                if (IrpContext == NULL)
-                {
-                    Irp->IoStatus.Information = 0;
-                    ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
-                }
+                // Case on the major irp code.
 
-                // Update the thread context information.
-
-                UDFSetThreadContext(IrpContext, &ThreadContext);
-
-#ifdef UDF_SANITY
-                NT_ASSERT(SafeNodeType(IrpContext->TopLevel) == UDF_NODE_TYPE_IRP_CONTEXT);
-#endif
-
-                // Otherwise cleanup the IrpContext for the retry.
+                Status = UDFDispatchRequest(IrpContext, Irp);
             }
-            else
+            _SEH2_EXCEPT(UDFExceptionFilter(IrpContext, _SEH2_GetExceptionInformation()))
             {
 
-                // Set the MORE_PROCESSING flag to make sure the IrpContext
-                // isn't inadvertently deleted here.  Then cleanup the
-                // IrpContext to perform the retry.
-
-                SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_MORE_PROCESSING);
-                UDFCleanupIrpContext(IrpContext, FALSE);
+                Status = UDFProcessException(IrpContext, Irp, _SEH2_GetExceptionCode());
             }
+            _SEH2_END;
 
-            // Case on the major irp code.
-
-            switch (IrpContext->MajorFunction)
-            {
-
-                case IRP_MJ_CREATE:
-
-                    Status = UDFCommonCreate(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_CLOSE:
-
-                    Status = UDFCommonClose(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_READ:
-
-                    // If this is an Mdl complete request, don't go through
-                    // common read.
-
-                    if (FlagOn(IrpContext->MinorFunction, IRP_MN_COMPLETE))
-                    {
-
-                        Status = UDFCompleteMdl(IrpContext, Irp);
-                    }
-                    else
-                    {
-
-                        Status = UDFCommonRead(IrpContext, Irp);
-                    }
-
-                    break;
-
-                case IRP_MJ_WRITE:
-
-                    // If this is an Mdl complete request, don't go through
-                    // common write.
-
-                    if (FlagOn(IrpContext->MinorFunction, IRP_MN_COMPLETE))
-                    {
-
-                        Status = UDFCompleteMdl(IrpContext, Irp);
-                    }
-                    else
-                    {
-
-                        Status = UDFCommonWrite(IrpContext, Irp);
-                    }
-
-                    break;
-
-                case IRP_MJ_QUERY_INFORMATION:
-
-                    Status = UDFCommonQueryInfo(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_SET_INFORMATION:
-
-                    Status = UDFCommonSetInfo(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_FLUSH_BUFFERS:
-
-                    Status = UDFCommonFlush(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_QUERY_VOLUME_INFORMATION:
-
-                    Status = UDFCommonQueryVolInfo(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_SET_VOLUME_INFORMATION:
-
-                    Status = UDFCommonSetVolInfo(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_DIRECTORY_CONTROL:
-
-                    Status = UDFCommonDirControl(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_FILE_SYSTEM_CONTROL:
-
-                    Status = UDFCommonFsControl(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_DEVICE_CONTROL:
-
-                    Status = UDFCommonDevControl(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_LOCK_CONTROL:
-
-                    Status = UDFCommonLockControl(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_CLEANUP:
-
-                    Status = UDFCommonCleanup(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_PNP:
-
-                    Status = UDFCommonPnp(IrpContext, Irp);
-                    break;
-
-                case IRP_MJ_SHUTDOWN:
-
-                    Status = UDFCommonShutdown(IrpContext, Irp);
-                    break;
-
-                default:
-
-                    Status = STATUS_INVALID_DEVICE_REQUEST;
-                    UDFCompleteRequest(IrpContext, Irp, Status);
-            }
-        }
-        _SEH2_EXCEPT(UDFExceptionFilter(IrpContext, _SEH2_GetExceptionInformation()))
-        {
-
-            Status = UDFProcessException(IrpContext, Irp, _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-
-    } while (Status == STATUS_CANT_WAIT);
+        } while (Status == STATUS_CANT_WAIT);
 
 #ifdef UDF_SANITY
-    NT_ASSERT((PreviousTopLevel == IoGetTopLevelIrp()));
+        NT_ASSERT((PreviousTopLevel == IoGetTopLevelIrp()));
 #endif
 
-    FsRtlExitFileSystem();
+    }
+    _SEH2_FINALLY
+    {
+        // No IRP or IRP_CONTEXT access after the common handler returns.
+        // A final scan is queued, never performed while the dispatch or a
+        // recursive Cache Manager callback could hold a file resource.
+        BOOLEAN Recheck = !_SEH2_AbnormalTermination();
+        FsRtlExitFileSystem();
+        UDFDereferenceDirectRequest(DirectVolume, Recheck);
+    }
+    _SEH2_END;
 
     NT_ASSERT(SaveIrql == KeGetCurrentIrql());
 

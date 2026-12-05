@@ -278,231 +278,189 @@ UDFAttributesToUDF(IN PDIR_INDEX_ITEM FileDirNdx, IN tag *FileEntry, IN ULONG NT
 /*
     This routine fills PFILE_BOTH_DIR_INFORMATION structure (NT)
  */
+/* Directory records have a fixed maximum name capacity at all callers.
+ * Copy the counted length, not the allocation capacity (which may include
+ * a terminator or unused storage). Names-only queries need no FE read. */
+static NTSTATUS
+UDFCopyDirectoryName(PDIR_INDEX_ITEM Entry, PFILE_BOTH_DIR_INFORMATION Info)
+{
+    const UNICODE_STRING *Name = &Entry->FName;
+    if (!Name->Buffer || !Name->Length || Name->Length % sizeof(WCHAR) ||
+        Name->Length > Name->MaximumLength || Name->Length > UDF_NAME_LEN * sizeof(WCHAR))
+        return STATUS_FILE_CORRUPT_ERROR;
+    Info->FileNameLength = Name->Length;
+    RtlCopyMemory(Info->FileName, Name->Buffer, Name->Length);
+    return STATUS_SUCCESS;
+}
+
+/* Validate on-disk sizes before doing signed NT size arithmetic. */
+static NTSTATUS
+UDFDirectoryEntrySizes(PVCB Vcb, ULONGLONG Length, PFILE_BOTH_DIR_INFORMATION Info)
+{
+    ULONG SectorSize = Vcb->SectorSize;
+    if (!SectorSize || (SectorSize & (SectorSize - 1)) ||
+        Length > (ULONGLONG)MAXLONGLONG - (SectorSize - 1))
+        return STATUS_FILE_CORRUPT_ERROR;
+    Info->EndOfFile.QuadPart = (LONGLONG)Length;
+    Info->AllocationSize.QuadPart = (LONGLONG)((Length + SectorSize - 1) &
+                                               ~((ULONGLONG)SectorSize - 1));
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 UDFFileDirInfoToNT(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN PDIR_INDEX_ITEM FileDirNdx,
-                   OUT PFILE_BOTH_DIR_INFORMATION NTFileInfo)
+                   OUT PFILE_BOTH_DIR_INFORMATION NTFileInfo,
+                   IN BOOLEAN NamesOnly)
 {
-    PFILE_ENTRY FileEntry;
-    UNICODE_STRING UdfName;
+    PFILE_ENTRY FileEntry = NULL;
+    PFILE_ENTRY AllocatedEntry = NULL;
     UNICODE_STRING DosName;
     PEXTENDED_FILE_ENTRY ExFileEntry;
     USHORT Ident;
-    BOOLEAN ReadSizes = FALSE;
     NTSTATUS status;
     PFCB Fcb;
 
-    UDFPrint(("@=%#x, FileDirNdx %x\n", &Vcb, FileDirNdx));
-
-    ASSERT((ULONG_PTR)NTFileInfo > 0x1000);
-    RtlZeroMemory(NTFileInfo, sizeof(FILE_BOTH_DIR_INFORMATION));
-
-    DosName.Buffer = (PWCHAR) & (NTFileInfo->ShortName);
-    DosName.MaximumLength = sizeof(NTFileInfo->ShortName); // 12*sizeof(WCHAR)
+    if (!FileDirNdx || !NTFileInfo)
+        return STATUS_INVALID_PARAMETER;
+    RtlZeroMemory(NTFileInfo, FIELD_OFFSET(FILE_BOTH_DIR_INFORMATION, FileName));
+    status = UDFCopyDirectoryName(FileDirNdx, NTFileInfo);
+    if (!NT_SUCCESS(status) || NamesOnly)
+        return status;
 
     _SEH2_TRY
     {
-        UDFPrint(("  DirInfoToNT: %wZ\n", &FileDirNdx->FName));
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        UDFPrint(("  DirInfoToNT: exception when printing file name\n"));
-    }
-    _SEH2_END;
-
-    if (FileDirNdx->FileInfo)
-    {
-        UDFPrint(("    FileInfo\n"));
-        // validate FileInfo
-        ValidateFileInfo(FileDirNdx->FileInfo);
-        if (UDFGetFileNameLinkCount(FileDirNdx->FileInfo) > 1)
-            FileDirNdx->FI_Flags |= UDF_FI_FLAG_LINKED;
-        FileEntry = (PFILE_ENTRY)(FileDirNdx->FileInfo->Dloc->FileEntry);
-        // read required sizes from Fcb (if any) if file is not linked
-        // otherwise we should read them from FileEntry
-        if (FileDirNdx->FileInfo->Fcb)
+        if (FileDirNdx->FileInfo)
         {
-            UDFPrint(("    Fcb\n"));
+            ValidateFileInfo(FileDirNdx->FileInfo);
+            if (!FileDirNdx->FileInfo->Dloc)
+                try_return(status = STATUS_FILE_CORRUPT_ERROR);
+            FileEntry = (PFILE_ENTRY)FileDirNdx->FileInfo->Dloc->FileEntry;
+            if (!FileEntry || (FileEntry->descTag.tagIdent != TID_FILE_ENTRY &&
+                               FileEntry->descTag.tagIdent != TID_EXTENDED_FILE_ENTRY))
+                try_return(status = STATUS_FILE_CORRUPT_ERROR);
+            if (UDFGetFileNameLinkCount(FileDirNdx->FileInfo) > 1)
+                FileDirNdx->FI_Flags |= UDF_FI_FLAG_LINKED;
             Fcb = FileDirNdx->FileInfo->Fcb;
-            NTFileInfo->CreationTime.QuadPart = Fcb->CreationTime.QuadPart;
-            NTFileInfo->LastWriteTime.QuadPart = Fcb->LastWriteTime.QuadPart;
-            NTFileInfo->LastAccessTime.QuadPart = Fcb->LastAccessTime.QuadPart;
-            NTFileInfo->ChangeTime.QuadPart = Fcb->ChangeTime.QuadPart;
-
-            NTFileInfo->AllocationSize.QuadPart =
-                UDFGetFileAllocationSize(Vcb, FileDirNdx->FileInfo);
-            NTFileInfo->EndOfFile.QuadPart = UDFGetFileSize(FileDirNdx->FileInfo);
-
-            if (FileDirNdx->FI_Flags & UDF_FI_FLAG_SYS_ATTR)
+            if (Fcb)
             {
-                UDFPrint(("    SYS_ATTR\n"));
-                NTFileInfo->FileAttributes = FileDirNdx->SysAttr;
-                goto get_name_only;
+                NTFileInfo->CreationTime = Fcb->CreationTime;
+                NTFileInfo->LastWriteTime = Fcb->LastWriteTime;
+                NTFileInfo->LastAccessTime = Fcb->LastAccessTime;
+                NTFileInfo->ChangeTime = Fcb->ChangeTime;
+                NTFileInfo->AllocationSize.QuadPart = UDFGetFileAllocationSize(Vcb, FileDirNdx->FileInfo);
+                NTFileInfo->EndOfFile.QuadPart = UDFGetFileSize(FileDirNdx->FileInfo);
+                if ((FileDirNdx->FI_Flags & UDF_FI_FLAG_SYS_ATTR) &&
+                    !(FileDirNdx->FI_Flags & UDF_FI_FLAG_LINKED))
+                {
+                    NTFileInfo->FileAttributes = FileDirNdx->SysAttr;
+                    goto get_short_name;
+                }
+                goto get_attr_only;
             }
-
-            FileDirNdx->CreationTime = NTFileInfo->CreationTime.QuadPart;
-            FileDirNdx->LastWriteTime = NTFileInfo->LastWriteTime.QuadPart;
-            FileDirNdx->LastAccessTime = NTFileInfo->LastAccessTime.QuadPart;
-            FileDirNdx->ChangeTime = NTFileInfo->ChangeTime.QuadPart;
-            FileDirNdx->AllocationSize = NTFileInfo->AllocationSize.QuadPart;
-            FileDirNdx->FileSize = NTFileInfo->EndOfFile.QuadPart;
-
-            goto get_attr_only;
         }
-        ASSERT(FileEntry);
-    }
-    else if (!(FileDirNdx->FI_Flags & UDF_FI_FLAG_SYS_ATTR) ||
-             (FileDirNdx->FI_Flags & UDF_FI_FLAG_LINKED))
-    {
-        LONG_AD feloc;
-
-        UDFPrint(("  !SYS_ATTR\n"));
-        FileEntry = (PFILE_ENTRY)MyAllocatePool__(NonPagedPool, Vcb->SectorSize);
-        if (!FileEntry)
-            return STATUS_INSUFFICIENT_RESOURCES;
-
-        feloc.extLength = Vcb->SectorSize;
-        feloc.extLocation = FileDirNdx->FileEntryLoc;
-
-        if (!NT_SUCCESS(status = UDFReadFileEntry(IrpContext, Vcb, &feloc, FileEntry, &Ident)))
+        else if ((FileDirNdx->FI_Flags & UDF_FI_FLAG_SYS_ATTR) &&
+                 !(FileDirNdx->FI_Flags & UDF_FI_FLAG_LINKED))
         {
-            UDFPrint(("    !UDFReadFileEntry\n"));
-            MyFreePool__(FileEntry);
-            FileEntry = NULL;
-            goto get_name_only;
+            NTFileInfo->CreationTime.QuadPart = FileDirNdx->CreationTime;
+            NTFileInfo->LastWriteTime.QuadPart = FileDirNdx->LastWriteTime;
+            NTFileInfo->LastAccessTime.QuadPart = FileDirNdx->LastAccessTime;
+            NTFileInfo->ChangeTime.QuadPart = FileDirNdx->ChangeTime;
+            NTFileInfo->FileAttributes = FileDirNdx->SysAttr;
+            NTFileInfo->AllocationSize.QuadPart = FileDirNdx->AllocationSize;
+            NTFileInfo->EndOfFile.QuadPart = FileDirNdx->FileSize;
+            goto get_short_name;
         }
-        ReadSizes = TRUE;
-    }
-    else
-    {
-        UDFPrint(("  FileDirNdx\n"));
-        NTFileInfo->CreationTime.QuadPart = FileDirNdx->CreationTime;
-        NTFileInfo->LastWriteTime.QuadPart = FileDirNdx->LastWriteTime;
-        NTFileInfo->LastAccessTime.QuadPart = FileDirNdx->LastAccessTime;
-        NTFileInfo->ChangeTime.QuadPart = FileDirNdx->ChangeTime;
-        NTFileInfo->FileAttributes = FileDirNdx->SysAttr;
-        NTFileInfo->AllocationSize.QuadPart = FileDirNdx->AllocationSize;
-        NTFileInfo->EndOfFile.QuadPart = FileDirNdx->FileSize;
-        NTFileInfo->EaSize = 0;
-        FileEntry = NULL;
-        goto get_name_only;
-    }
+        else
+        {
+            LONG_AD feloc;
+            if (Vcb->SectorSize < sizeof(EXTENDED_FILE_ENTRY) ||
+                (Vcb->SectorSize & (Vcb->SectorSize - 1)))
+                try_return(status = STATUS_FILE_CORRUPT_ERROR);
+            AllocatedEntry = (PFILE_ENTRY)MyAllocatePool__(NonPagedPool, Vcb->SectorSize);
+            if (!AllocatedEntry)
+                try_return(status = STATUS_INSUFFICIENT_RESOURCES);
+            FileEntry = AllocatedEntry;
+            feloc.extLength = Vcb->SectorSize;
+            feloc.extLocation = FileDirNdx->FileEntryLoc;
+            status = UDFReadFileEntry(IrpContext, Vcb, &feloc, FileEntry, &Ident);
+            if (status == STATUS_PENDING)
+                status = STATUS_IO_DEVICE_ERROR;
+            if (!NT_SUCCESS(status))
+                try_return(status);
+        }
 
-    UDFPrint(("  direct\n"));
-    if (FileEntry->descTag.tagIdent == TID_FILE_ENTRY)
-    {
-        UDFPrint(("  TID_FILE_ENTRY\n"));
-        if (ReadSizes)
+        /* An attached FileInfo without an FCB still has an authoritative FE.
+         * Do not cache zero timestamps/sizes merely because it was not read here. */
+        if (FileEntry->descTag.tagIdent == TID_FILE_ENTRY)
         {
-            UDFPrint(("    ReadSizes\n"));
-            // Times
-            FileDirNdx->CreationTime = NTFileInfo->CreationTime.QuadPart =
-                FileDirNdx->LastWriteTime = NTFileInfo->LastWriteTime.QuadPart =
-                    UDFTimeToNT(&(FileEntry->modificationTime));
-            FileDirNdx->LastAccessTime = NTFileInfo->LastAccessTime.QuadPart =
-                UDFTimeToNT(&(FileEntry->accessTime));
-            FileDirNdx->ChangeTime = NTFileInfo->ChangeTime.QuadPart =
-                UDFTimeToNT(&(FileEntry->attrTime));
-            // FileSize
-            FileDirNdx->FileSize = NTFileInfo->EndOfFile.QuadPart = FileEntry->informationLength;
-            UDFPrint(("    informationLength=%I64x, lengthAllocDescs=%lx\n",
-                      FileEntry->informationLength,
-                      (ULONG)FileEntry->lengthAllocDescs));
-            // AllocSize
-            FileDirNdx->AllocationSize = NTFileInfo->AllocationSize.QuadPart =
-                (FileEntry->informationLength + Vcb->SectorSize - 1) &
-                ~((LONGLONG)(Vcb->SectorSize) - 1);
+            status = UDFDirectoryEntrySizes(Vcb, FileEntry->informationLength, NTFileInfo);
+            if (!NT_SUCCESS(status))
+                try_return(status);
+            NTFileInfo->CreationTime.QuadPart = NTFileInfo->LastWriteTime.QuadPart =
+                UDFTimeToNT(&FileEntry->modificationTime);
+            NTFileInfo->LastAccessTime.QuadPart = UDFTimeToNT(&FileEntry->accessTime);
+            NTFileInfo->ChangeTime.QuadPart = UDFTimeToNT(&FileEntry->attrTime);
         }
-        //        NTFileInfo->EaSize = 0;//FileEntry->lengthExtendedAttr;
-    }
-    else if (FileEntry->descTag.tagIdent == TID_EXTENDED_FILE_ENTRY)
-    {
-        ExFileEntry = (PEXTENDED_FILE_ENTRY)FileEntry;
-        UDFPrint(("  PEXTENDED_FILE_ENTRY\n"));
-        if (ReadSizes)
+        else if (FileEntry->descTag.tagIdent == TID_EXTENDED_FILE_ENTRY)
         {
-            UDFPrint(("    ReadSizes\n"));
-            // Times
-            FileDirNdx->CreationTime = NTFileInfo->CreationTime.QuadPart =
-                UDFTimeToNT(&(ExFileEntry->createTime));
-            FileDirNdx->LastWriteTime = NTFileInfo->LastWriteTime.QuadPart =
-                UDFTimeToNT(&(ExFileEntry->modificationTime));
-            FileDirNdx->LastAccessTime = NTFileInfo->LastAccessTime.QuadPart =
-                UDFTimeToNT(&(ExFileEntry->accessTime));
-            FileDirNdx->ChangeTime = NTFileInfo->ChangeTime.QuadPart =
-                UDFTimeToNT(&(ExFileEntry->attrTime));
-            // FileSize
-            FileDirNdx->FileSize = NTFileInfo->EndOfFile.QuadPart = ExFileEntry->informationLength;
-            UDFPrint(("    informationLength=%I64x, lengthAllocDescs=%lx\n",
-                      ExFileEntry->informationLength,
-                      (ULONG)ExFileEntry->lengthAllocDescs));
-            // AllocSize
-            FileDirNdx->AllocationSize = NTFileInfo->AllocationSize.QuadPart =
-                (ExFileEntry->informationLength + Vcb->SectorSize - 1) &
-                ~((LONGLONG)(Vcb->SectorSize) - 1);
+            ExFileEntry = (PEXTENDED_FILE_ENTRY)FileEntry;
+            status = UDFDirectoryEntrySizes(Vcb, ExFileEntry->informationLength, NTFileInfo);
+            if (!NT_SUCCESS(status))
+                try_return(status);
+            NTFileInfo->CreationTime.QuadPart = UDFTimeToNT(&ExFileEntry->createTime);
+            NTFileInfo->LastWriteTime.QuadPart = UDFTimeToNT(&ExFileEntry->modificationTime);
+            NTFileInfo->LastAccessTime.QuadPart = UDFTimeToNT(&ExFileEntry->accessTime);
+            NTFileInfo->ChangeTime.QuadPart = UDFTimeToNT(&ExFileEntry->attrTime);
         }
-        //        NTFileInfo->EaSize = 0;//ExFileEntry->lengthExtendedAttr;
-    }
-    else
-    {
-        UDFPrint(("  ???\n"));
-        goto get_name_only;
-    }
+        else
+            try_return(status = STATUS_FILE_CORRUPT_ERROR);
 
 get_attr_only:
+        if (!NTFileInfo->CreationTime.QuadPart)
+            NTFileInfo->CreationTime.QuadPart = Vcb->VolCreationTime;
+        if (!NTFileInfo->LastAccessTime.QuadPart)
+            NTFileInfo->LastAccessTime = NTFileInfo->CreationTime;
+        if (!NTFileInfo->LastWriteTime.QuadPart)
+            NTFileInfo->LastWriteTime = NTFileInfo->CreationTime;
+        if (!NTFileInfo->ChangeTime.QuadPart)
+            NTFileInfo->ChangeTime = NTFileInfo->CreationTime;
+        NTFileInfo->FileAttributes = UDFAttributesToNT(FileDirNdx, (tag *)FileEntry);
+        FileDirNdx->CreationTime = NTFileInfo->CreationTime.QuadPart;
+        FileDirNdx->LastWriteTime = NTFileInfo->LastWriteTime.QuadPart;
+        FileDirNdx->LastAccessTime = NTFileInfo->LastAccessTime.QuadPart;
+        FileDirNdx->ChangeTime = NTFileInfo->ChangeTime.QuadPart;
+        FileDirNdx->AllocationSize = NTFileInfo->AllocationSize.QuadPart;
+        FileDirNdx->FileSize = NTFileInfo->EndOfFile.QuadPart;
+        FileDirNdx->SysAttr = NTFileInfo->FileAttributes;
+        FileDirNdx->FI_Flags |= UDF_FI_FLAG_SYS_ATTR;
 
-    UDFPrint(("  get_attr"));
-    // do some substitutions
-    if (!FileDirNdx->CreationTime)
-    {
-        FileDirNdx->CreationTime = NTFileInfo->CreationTime.QuadPart = Vcb->VolCreationTime;
-    }
-    if (!FileDirNdx->LastAccessTime)
-    {
-        FileDirNdx->LastAccessTime = NTFileInfo->LastAccessTime.QuadPart = FileDirNdx->CreationTime;
-    }
-    if (!FileDirNdx->LastWriteTime)
-    {
-        FileDirNdx->LastWriteTime = NTFileInfo->LastWriteTime.QuadPart = FileDirNdx->CreationTime;
-    }
-    if (!FileDirNdx->ChangeTime)
-    {
-        FileDirNdx->ChangeTime = NTFileInfo->ChangeTime.QuadPart = FileDirNdx->CreationTime;
-    }
+get_short_name:
+        if (!(FileDirNdx->FI_Flags & UDF_FI_FLAG_DOS))
+        {
+            DosName.Buffer = NTFileInfo->ShortName;
+            DosName.MaximumLength = sizeof(NTFileInfo->ShortName);
+            DosName.Length = 0;
+            UDFGetDirNdxShortName(Vcb, FileDirNdx,
+                                  BooleanFlagOn(FileDirNdx->FI_Flags, UDF_FI_FLAG_KEEP_NAME),
+                                  &DosName);
+            NTFileInfo->ShortNameLength = (UCHAR)DosName.Length;
+        }
+        if (FileDirNdx->FileCharacteristics & FILE_DIRECTORY)
+            NTFileInfo->AllocationSize.QuadPart = NTFileInfo->EndOfFile.QuadPart = 0;
+        status = STATUS_SUCCESS;
 
-    FileDirNdx->SysAttr = NTFileInfo->FileAttributes =
-        UDFAttributesToNT(FileDirNdx, (tag *)FileEntry);
-    FileDirNdx->FI_Flags |= UDF_FI_FLAG_SYS_ATTR;
-
-get_name_only:
-    // get filename in standard Unicode format
-    UdfName = FileDirNdx->FName;
-    NTFileInfo->FileNameLength = UdfName.Length;
-    RtlCopyMemory((PCHAR) & (NTFileInfo->FileName), (PCHAR)(UdfName.Buffer), UdfName.MaximumLength);
-    if (!(FileDirNdx->FI_Flags & UDF_FI_FLAG_DOS))
-    {
-        UDFPrint(("  !UDF_FI_FLAG_DOS"));
-        UDFGetDirNdxShortName(Vcb,
-                              FileDirNdx,
-                              (FileDirNdx->FI_Flags & UDF_FI_FLAG_KEEP_NAME) ? TRUE : FALSE,
-                              &DosName);
-        NTFileInfo->ShortNameLength = (UCHAR)DosName.Length;
+    try_exit:
+        NOTHING;
     }
-    // report zero EOF & AllocSize for Dirs
-    if (FileDirNdx->FileCharacteristics & FILE_DIRECTORY)
+    _SEH2_FINALLY
     {
-        UDFPrint(("  FILE_DIRECTORY"));
-        NTFileInfo->AllocationSize.QuadPart = NTFileInfo->EndOfFile.QuadPart = 0;
+        if (AllocatedEntry)
+            MyFreePool__(AllocatedEntry);
     }
-    UDFPrint(("  AllocationSize=%I64x, NTFileInfo->EndOfFile=%I64x",
-              NTFileInfo->AllocationSize.QuadPart,
-              NTFileInfo->EndOfFile.QuadPart));
-    // free tmp buffer (if any)
-    UDFPrint(("\n"));
-    if (FileEntry && !FileDirNdx->FileInfo)
-        MyFreePool__(FileEntry);
-    return STATUS_SUCCESS;
+    _SEH2_END;
+    return status;
 } // end UDFFileDirInfoToNT()
 
 /*

@@ -20,29 +20,37 @@
 
 #define UDF_BUG_CHECK_ID UDF_FILE_UDF_INFO_REMAP
 
-BOOLEAN
-__fastcall UDFCheckArea(PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN lba_t LBA, IN uint32 BCount)
+NTSTATUS
+__fastcall UDFCheckArea(PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN lba_t LBA,
+                        IN uint32 BCount, OUT PBOOLEAN Good)
 {
     uint8 *buff;
-    NTSTATUS RC;
+    NTSTATUS RC = STATUS_SUCCESS;
     uint32 i, d;
     BOOLEAN ext_ok = TRUE;
     EXTENT_MAP Map[2];
     uint32 PS = Vcb->SparingBlockSize ? Vcb->SparingBlockSize : 1;
 
-    buff = (uint8 *)DbgAllocatePoolWithTag(NonPagedPool, PS << Vcb->SectorShift, 'bNWD');
-    if (buff)
+    *Good = FALSE;
+    if (Vcb->SectorShift >= 31 || Vcb->SectorSize != (1u << Vcb->SectorShift) ||
+        (PS & (PS - 1)) || PS > (UDF_EXTENT_LENGTH_MASK >> Vcb->SectorShift) ||
+        BCount > MAXULONG - LBA)
+        return STATUS_INVALID_PARAMETER;
+    if (!BCount)
+    {
+        *Good = TRUE;
+        return STATUS_SUCCESS;
+    }
+    buff = (uint8 *)DbgAllocatePoolWithTag(NonPagedPool,
+                                            min(PS, BCount) << Vcb->SectorShift, 'bNWD');
+    if (!buff)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    _SEH2_TRY
     {
         for (i = 0; i < BCount; i += d)
         {
-            if (!((LBA + i) & (PS - 1)) && (i + PS <= BCount))
-            {
-                d = PS;
-            }
-            else
-            {
-                d = 1;
-            }
+            d = !((LBA + i) & (PS - 1)) && PS <= BCount - i ? PS : 1;
             RC = UDFReadWriteSectors(IrpContext,
                                      Vcb,
                                      ((LONGLONG)(LBA + i)) << Vcb->SectorShift,
@@ -50,18 +58,33 @@ __fastcall UDFCheckArea(PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN lba_t LBA, IN u
                                      TRUE,
                                      buff,
                                      FALSE);
-
-            if (RC != STATUS_SUCCESS)
+            if (RC == STATUS_SUCCESS)
+                continue;
+            // A resource, verification or device-state failure is not
+            // evidence of a damaged packet.  Stop without marking it bad.
+            if (RC != STATUS_DEVICE_DATA_ERROR && RC != STATUS_CRC_ERROR &&
+                RC != STATUS_DATA_ERROR)
             {
-                Map[0].extLocation = LBA + i;
-                Map[0].extLength = d << Vcb->SectorShift;
-                UDFMarkSpaceAsXXXNoProtect(Vcb, 0, &(Map[0]), AS_DISCARDED | AS_BAD); // free
-                ext_ok = FALSE;
+                if (NT_SUCCESS(RC))
+                    RC = STATUS_UNEXPECTED_IO_ERROR;
+                break;
             }
+            Map[0].extLocation = LBA + i;
+            Map[0].extLength = d << Vcb->SectorShift;
+            Map[1].extLength = Map[1].extLocation = 0;
+            UDFMarkSpaceAsXXXNoProtect(Vcb, 0, &(Map[0]), AS_DISCARDED | AS_BAD);
+            ext_ok = FALSE;
+            RC = STATUS_SUCCESS;
         }
+    }
+    _SEH2_FINALLY
+    {
         DbgFreePool(buff);
     }
-    return ext_ok;
+    _SEH2_END;
+    if (RC == STATUS_SUCCESS)
+        *Good = ext_ok;
+    return RC;
 } // end UDFCheckArea()
 
 /*
@@ -79,6 +102,8 @@ UDFRemapPacket(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Lba, IN BOOLEA
 
         max = Vcb->SparingCount;
         BS = Vcb->SparingBlockSize;
+        if (!BS || (BS & (BS - 1)))
+            return STATUS_FILE_CORRUPT_ERROR;
 
         // use sparing table for relocation
         if (Vcb->SparingCountFree == (ULONG)-1)
@@ -86,15 +111,20 @@ UDFRemapPacket(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Lba, IN BOOLEA
             UDFPrint(("calculate free spare areas\n"));
         re_check:
             UDFPrint(("verify spare area\n"));
-            Vcb->SparingCountFree = 0;
+            Vcb->SparingCountFree = MAXULONG;
+            uint32 FreeCount = 0;
             Map = Vcb->SparingTable;
             for (i = 0; i < max; i++, Map++)
             {
                 if (Map->origLocation == SPARING_LOC_AVAILABLE)
                 {
-                    if (UDFCheckArea(IrpContext, Vcb, Map->mappedLocation, BS))
+                    BOOLEAN Good;
+                    NTSTATUS status = UDFCheckArea(IrpContext, Vcb, Map->mappedLocation, BS, &Good);
+                    if (!NT_SUCCESS(status))
+                        return status;
+                    if (Good)
                     {
-                        Vcb->SparingCountFree++;
+                        FreeCount++;
                     }
                     else
                     {
@@ -104,6 +134,7 @@ UDFRemapPacket(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Lba, IN BOOLEA
                     }
                 }
             }
+            Vcb->SparingCountFree = FreeCount;
         }
         if (!Vcb->SparingCountFree)
         {
@@ -116,7 +147,7 @@ UDFRemapPacket(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Lba, IN BOOLEA
         for (i = 0; i < max; i++, Map++)
         {
             orig = Map->origLocation;
-            if (Lba == (orig & ~(BS - 1)))
+            if (orig < SPARING_LOC_CORRUPTED && Lba == (orig & ~(BS - 1)))
             {
                 // already remapped
 
@@ -136,7 +167,7 @@ UDFRemapPacket(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Lba, IN BOOLEA
                     // look for another remap area
                     Map->origLocation = SPARING_LOC_CORRUPTED;
                     Vcb->SparingTableModified = TRUE;
-                    Vcb->SparingCountFree--;
+                    // A previously occupied packet was not counted as free.
                     break;
                 }
             }
@@ -174,23 +205,23 @@ __fastcall UDFUnmapRange(IN PVCB Vcb, IN uint32 Lba, IN uint32 BCount)
 
         max = Vcb->SparingCount;
         BS = Vcb->SparingBlockSize;
+        if (!BS || (BS & (BS - 1)) || BCount > MAXULONG - Lba)
+            return STATUS_INVALID_PARAMETER;
         Map = Vcb->SparingTable;
         for (i = 0; i < max; i++, Map++)
         {
             orig = Map->origLocation;
-            switch (orig)
-            {
-                case SPARING_LOC_AVAILABLE:
-                case SPARING_LOC_CORRUPTED:
-                    continue;
-            }
-            if (orig >= Lba && (orig + BS) <= (Lba + BCount))
+            if (orig >= SPARING_LOC_CORRUPTED)
+                continue;
+            if (!(orig & (BS - 1)) && orig >= Lba &&
+                (ULONGLONG)orig + BS <= (ULONGLONG)Lba + BCount)
             {
                 // unmap
                 UDFPrint(("unmap %x -> %x\n", orig, Map->mappedLocation));
                 Map->origLocation = SPARING_LOC_AVAILABLE;
                 Vcb->SparingTableModified = TRUE;
-                Vcb->SparingCountFree++;
+                if (Vcb->SparingCountFree != MAXULONG)
+                    Vcb->SparingCountFree++;
             }
         }
     }
@@ -202,95 +233,92 @@ __fastcall UDFUnmapRange(IN PVCB Vcb, IN uint32 Lba, IN uint32 BCount)
  */
 uint32 __fastcall UDFRelocateSector(IN PVCB Vcb, IN uint32 Lba)
 {
-    uint32 i, max, BS, orig;
+    uint32 i, BS, orig;
 
     if (Vcb->SparingTable)
     {
-        // use sparing table for relocation
-        uint32 _Lba;
         PSPARING_MAP Map = Vcb->SparingTable;
-
-        max = Vcb->SparingCount;
         BS = Vcb->SparingBlockSize;
-        _Lba = Lba & ~(BS - 1);
-        for (i = 0; i < max; i++, Map++)
+        if (!BS || (BS & (BS - 1)))
+            return LBA_OUT_OF_EXTENT;
+        for (i = 0; i < Vcb->SparingCount; i++, Map++)
         {
             orig = Map->origLocation;
-            if (_Lba == (orig & ~(BS - 1)))
-            {
-                //if ( (Lba >= (orig = Map->origLocation)) && (Lba < orig + BS) ) {
-                return Map->mappedLocation + Lba - orig;
-            }
+            if (orig >= SPARING_LOC_CORRUPTED ||
+                (Lba & ~(BS - 1)) != (orig & ~(BS - 1)))
+                continue;
+            if ((orig & (BS - 1)) || Lba - orig >= MAXULONG - Map->mappedLocation)
+                return LBA_OUT_OF_EXTENT;
+            return Map->mappedLocation + Lba - orig;
         }
     }
     else if (Vcb->Vat)
     {
-        // use VAT for relocation
-        uint32 *Map = Vcb->Vat;
-        uint32 root;
-        // check if given Lba lays in the partition covered by VAT
+        uint32 root, entry;
+        if (!Vcb->Partitions || Vcb->VatPartNdx >= Vcb->PartitionMaps ||
+            Vcb->VatCount > Vcb->FSBM_BitCount)
+            return LBA_OUT_OF_EXTENT;
+        root = Vcb->Partitions[Vcb->VatPartNdx].PartitionRoot;
+        if (Lba < root)
+            return Lba;
         if (Lba >= Vcb->NWA)
             return Vcb->NWA;
-        if (Lba < (root = Vcb->Partitions[Vcb->VatPartNdx].PartitionRoot))
+        i = Lba - root;
+        if (i >= Vcb->VatCount)
             return Lba;
-        Map = &(Vcb->Vat[(i = Lba - root)]);
-        if ((i < Vcb->VatCount) && (i = (*Map)))
-        {
-            if (i != UDF_VAT_FREE_ENTRY)
-            {
-                return i + root;
-            }
-            else
-            {
-                return 0x7fffffff;
-            }
-        }
+        entry = Vcb->Vat[i];
+        if (entry == UDF_VAT_FREE_ENTRY)
+            return 0x7fffffff;
+        if (entry)
+            return entry >= MAXULONG - root ? LBA_OUT_OF_EXTENT : entry + root;
     }
     return Lba;
 } // end UDFRelocateSector()
 
-/*
-    This routine checks if the extent specified requires relocation
- */
+/* Report any translation (or invalid geometry) in the half-open range.
+ * Never inspect the unrecorded tail of a VAT or reserved sparing markers. */
 BOOLEAN
 __fastcall UDFAreSectorsRelocated(IN PVCB Vcb, IN uint32 Lba, IN uint32 BlockCount)
 {
+    ULONGLONG end = (ULONGLONG)Lba + BlockCount;
+    uint32 i;
 
+    if (!BlockCount)
+        return FALSE;
+    if (end > MAXULONG)
+        return TRUE;
     if (Vcb->SparingTable)
     {
-        // use sparing table for relocation
-        uint32 i, BS, orig;
-        BS = Vcb->SparingBlockSize;
-        PSPARING_MAP Map;
-
-        Map = Vcb->SparingTable;
+        uint32 BS = Vcb->SparingBlockSize;
+        PSPARING_MAP Map = Vcb->SparingTable;
+        if (!BS || (BS & (BS - 1)))
+            return TRUE;
         for (i = 0; i < Vcb->SparingCount; i++, Map++)
         {
-            if (((Lba >= (orig = Map->origLocation)) && (Lba < orig + BS)) ||
-                ((Lba + BlockCount - 1 >= orig) && (Lba + BlockCount - 1 < orig + BS)) ||
-                ((orig >= Lba) && (orig < Lba + BlockCount)) ||
-                ((orig + BS >= Lba) && (orig + BS < Lba + BlockCount)))
-            {
+            uint32 orig = Map->origLocation;
+            if (orig >= SPARING_LOC_CORRUPTED)
+                continue;
+            orig &= ~(BS - 1);
+            if ((ULONGLONG)Lba < (ULONGLONG)orig + BS && orig < end)
                 return TRUE;
-            }
         }
     }
     else if (Vcb->Vat)
     {
-        // use VAT for relocation
-        uint32 i, root, j;
-        uint32 *Map;
-        if (Lba < (root = Vcb->Partitions[Vcb->VatPartNdx].PartitionRoot))
-            return FALSE;
-        if (Lba + BlockCount >= Vcb->NWA)
+        uint32 root, first, last;
+        if (!Vcb->Partitions || Vcb->VatPartNdx >= Vcb->PartitionMaps ||
+            Vcb->VatCount > Vcb->FSBM_BitCount)
             return TRUE;
-        Map = &(Vcb->Vat[Lba - root /*+i*/]);
-        for (i = 0; i < BlockCount; i++, Map++)
-        {
-            if ((j = (*Map)) && (j != Lba - root + i) &&
-                ((j != UDF_VAT_FREE_ENTRY) || ((Lba + i) < Vcb->SessionEndLba)))
+        root = Vcb->Partitions[Vcb->VatPartNdx].PartitionRoot;
+        if (end <= root)
+            return FALSE;
+        if (end > Vcb->NWA)
+            return TRUE;
+        first = max(Lba, root) - root;
+        last = min((uint32)end - root, Vcb->VatCount);
+        for (i = first; i < last; i++)
+            if (Vcb->Vat[i] && Vcb->Vat[i] != i)
                 return TRUE;
-        }
     }
     return FALSE;
 } // end UDFAreSectorsRelocated()
@@ -302,31 +330,47 @@ __fastcall UDFAreSectorsRelocated(IN PVCB Vcb, IN uint32 Lba, IN uint32 BlockCou
 PEXTENT_MAP
 __fastcall UDFRelocateSectors(IN PVCB Vcb, IN uint32 Lba, IN uint32 BlockCount)
 {
+    if (!BlockCount)
+        return UDF_NO_EXTENT_MAP;
+    if (!Vcb->SectorSize || Vcb->SectorShift >= 32 ||
+        Vcb->SectorSize != (1UL << Vcb->SectorShift) ||
+        BlockCount > MAXULONG - Lba || BlockCount > (MAXULONG >> Vcb->SectorShift))
+        return NULL;
     if (!UDFAreSectorsRelocated(Vcb, Lba, BlockCount))
         return UDF_NO_EXTENT_MAP;
 
-    PEXTENT_MAP Extent = NULL, Extent2;
+    PEXTENT_MAP Extent = NULL;
     uint32 NewLba, LastLba, j, i;
-    EXTENT_AD locExt;
+    EXTENT_MAP Pair[2];
 
+    if (BlockCount > (UDF_EXTENT_LENGTH_MASK >> Vcb->SectorShift))
+        return NULL;
     LastLba = UDFRelocateSector(Vcb, Lba);
+    if (LastLba == LBA_OUT_OF_EXTENT)
+        return NULL;
     for (i = 0, j = 1; i < BlockCount; i++, j++)
     {
         // create new entry if the extent in not contigous
-        if (((NewLba = UDFRelocateSector(Vcb, Lba + i + 1)) != (LastLba + 1)) ||
-            (i == (BlockCount - 1)))
+        NewLba = LastLba;
+        if (i != BlockCount - 1)
+            NewLba = UDFRelocateSector(Vcb, Lba + i + 1);
+        if (NewLba == LBA_OUT_OF_EXTENT)
         {
-            locExt.extLength = j << Vcb->SectorShift;
-            locExt.extLocation = LastLba - j + 1;
-            Extent2 = UDFExtentToMapping(&locExt);
+            if (Extent)
+                MyFreePool__(Extent);
+            return NULL;
+        }
+        if (i == BlockCount - 1 || NewLba != LastLba + 1)
+        {
+            Pair[0].extLength = j << Vcb->SectorShift;
+            Pair[0].extLocation = LastLba - j + 1;
+            Pair[1].extLength = Pair[1].extLocation = 0;
             if (!Extent)
+                Extent = UDFExtentToMapping(&Pair[0]);
+            else if (!UDFTryMergeMappings(&Extent, Pair))
             {
-                Extent = Extent2;
-            }
-            else
-            {
-                Extent = UDFMergeMappings(Extent, Extent2);
-                MyFreePool__(Extent2);
+                MyFreePool__(Extent);
+                return NULL;
             }
             if (!Extent)
                 return NULL;

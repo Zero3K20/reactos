@@ -1,3 +1,4 @@
+/* Adapted from the supplied FastFAT source (Microsoft Corporation, 1989-2000). */
 ////////////////////////////////////////////////////////////////////
 // Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
 // (1999-2013), Kiev, Ukraine
@@ -64,6 +65,12 @@ UDFCommonQueryInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
     Length = IrpSp->Parameters.QueryFile.Length;
     FileInformationClass = IrpSp->Parameters.QueryFile.FileInformationClass;
     Buffer = Irp->AssociatedIrp.SystemBuffer;
+    Irp->IoStatus.Information = 0;
+    if (!Buffer || Length < 0)
+    {
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INFO_LENGTH_MISMATCH);
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
 
     // Decode the file object
 
@@ -84,165 +91,157 @@ UDFCommonQueryInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
     _SEH2_TRY
     {
 
-        // We only support query on file and directory handles.
-
-        switch (TypeOfOpen)
+        if (FileInformationClass == FileStreamInformation)
         {
+            UDFAcquireFcbExclusive(IrpContext, Fcb, FALSE);
+        }
+        else
+        {
+            UDFAcquireFcbShared(IrpContext, Fcb, FALSE);
+        }
+        ReleaseFcb = TRUE;
 
-            case UserDirectoryOpen:
-            case UserFileOpen:
+        // Make sure the Fcb is in a usable condition.  This will raise
+        // an error condition if the volume is unusable
 
-                if (FileInformationClass == FileStreamInformation)
-                {
-                    UDFAcquireFcbExclusive(IrpContext, Fcb, FALSE);
-                }
-                else
-                {
-                    UDFAcquireFcbShared(IrpContext, Fcb, FALSE);
-                }
-                ReleaseFcb = TRUE;
+        UDFVerifyFcbOperation(IrpContext, Fcb, Ccb);
 
-                // Make sure the Fcb is in a usable condition.  This will raise
-                // an error condition if the volume is unusable
-
-                UDFVerifyFcbOperation(IrpContext, Fcb, Ccb);
-
-                // Do whatever the caller asked us to do
-                switch (FileInformationClass)
-                {
-                    case FileBasicInformation:
-                        Status = UDFGetBasicInformation(IrpSp->FileObject,
-                                                        Fcb,
-                                                        (PFILE_BASIC_INFORMATION)Buffer,
-                                                        &Length);
-                        break;
-                    case FileStandardInformation:
-                        Status = UDFGetStandardInformation(Fcb,
-                                                           (PFILE_STANDARD_INFORMATION)Buffer,
-                                                           &Length);
-                        break;
-                    case FileNetworkOpenInformation:
-                        Status = UDFGetNetworkInformation(Fcb,
-                                                          (PFILE_NETWORK_OPEN_INFORMATION)Buffer,
-                                                          &Length);
-                        break;
-                    case FileInternalInformation:
-                        Status = UDFGetInternalInformation(IrpContext,
-                                                           Fcb,
-                                                           (PFILE_INTERNAL_INFORMATION)Buffer,
-                                                           &Length);
-                        break;
-                    case FileEaInformation:
-                        Status = UDFGetEaInformation(IrpContext,
-                                                     Fcb,
-                                                     (PFILE_EA_INFORMATION)Buffer,
-                                                     &Length);
-                        break;
-                    case FileNameInformation:
-
-                        // We don't allow this operation on a file opened by file Id.
-
-                        if (FlagOn(Ccb->Flags, CCB_FLAG_OPEN_BY_ID))
-                        {
-
-                            Status = STATUS_INVALID_PARAMETER;
-                            break;
-                        }
-
-                        Status = UDFGetFullNameInformation(IrpSp->FileObject,
-                                                           (PFILE_NAME_INFORMATION)Buffer,
-                                                           &Length);
-                        break;
-                    case FileAlternateNameInformation:
-                        Status =
-                            UDFGetAltNameInformation(Fcb, (PFILE_NAME_INFORMATION)Buffer, &Length);
-                        break;
-                        //TODO: impl
-                        //            case FileCompressionInformation:
-                        //                // Status = UDFGetCompressionInformation(...);
-                        //                break;
-                    case FilePositionInformation:
-                        Status = UDFGetPositionInformation(IrpSp->FileObject,
-                                                           (PFILE_POSITION_INFORMATION)Buffer,
-                                                           &Length);
-                        break;
-                    case FileStreamInformation:
-                        Status = UDFGetFileStreamInformation(IrpContext,
-                                                             Fcb,
-                                                             (PFILE_STREAM_INFORMATION)Buffer,
-                                                             (PULONG)&Length);
-                        break;
-                    case FileAllInformation:
-                    {
-                        // We don't allow this operation on a file opened by file Id.
-
-                        if (FlagOn(Ccb->Flags, CCB_FLAG_OPEN_BY_ID))
-                        {
-
-                            Status = STATUS_INVALID_PARAMETER;
-                            break;
-                        }
-
-                        PFILE_ALL_INFORMATION PtrAllInfo = (PFILE_ALL_INFORMATION)Buffer;
-
-                        Length -= (sizeof(FILE_MODE_INFORMATION) + sizeof(FILE_ACCESS_INFORMATION) +
-                                   sizeof(FILE_ALIGNMENT_INFORMATION));
-
-                        // Get the remaining stuff.
-                        if (!NT_SUCCESS(Status =
-                                            UDFGetBasicInformation(IrpSp->FileObject,
-                                                                   Fcb,
-                                                                   &(PtrAllInfo->BasicInformation),
-                                                                   &Length)) ||
-                            !NT_SUCCESS(
-                                Status =
-                                    UDFGetStandardInformation(Fcb,
-                                                              &(PtrAllInfo->StandardInformation),
-                                                              &Length)) ||
-                            !NT_SUCCESS(
-                                Status =
-                                    UDFGetInternalInformation(IrpContext,
-                                                              Fcb,
-                                                              &(PtrAllInfo->InternalInformation),
-                                                              &Length)) ||
-                            !NT_SUCCESS(Status = UDFGetEaInformation(IrpContext,
-                                                                     Fcb,
-                                                                     &(PtrAllInfo->EaInformation),
-                                                                     &Length)) ||
-                            !NT_SUCCESS(
-                                Status =
-                                    UDFGetPositionInformation(IrpSp->FileObject,
-                                                              &(PtrAllInfo->PositionInformation),
-                                                              &Length)) ||
-                            !NT_SUCCESS(
-                                Status = UDFGetFullNameInformation(IrpSp->FileObject,
-                                                                   &(PtrAllInfo->NameInformation),
-                                                                   &Length)))
-                            break;
-                    }
-
-                    break;
-
-                    default:
-
-                        Status = STATUS_INVALID_PARAMETER;
-                        try_return(Status);
-                }
-
+        // Do whatever the caller asked us to do
+        switch (FileInformationClass)
+        {
+            case FileBasicInformation:
+                Status = UDFGetBasicInformation(IrpSp->FileObject,
+                                                Fcb,
+                                                (PFILE_BASIC_INFORMATION)Buffer,
+                                                &Length);
                 break;
+            case FileStandardInformation:
+                Status = UDFGetStandardInformation(Fcb,
+                                                   (PFILE_STANDARD_INFORMATION)Buffer,
+                                                   &Length);
+                break;
+            case FileNetworkOpenInformation:
+                Status = UDFGetNetworkInformation(Fcb,
+                                                  (PFILE_NETWORK_OPEN_INFORMATION)Buffer,
+                                                  &Length);
+                break;
+            case FileInternalInformation:
+                Status = UDFGetInternalInformation(IrpContext,
+                                                   Fcb,
+                                                   (PFILE_INTERNAL_INFORMATION)Buffer,
+                                                   &Length);
+                break;
+            case FileEaInformation:
+                Status = UDFGetEaInformation(IrpContext,
+                                             Fcb,
+                                             (PFILE_EA_INFORMATION)Buffer,
+                                             &Length);
+                break;
+            case FileNameInformation:
+
+                // We don't allow this operation on a file opened by file Id.
+
+                if (FlagOn(Ccb->Flags, CCB_FLAG_OPEN_BY_ID))
+                {
+
+                    Status = STATUS_INVALID_PARAMETER;
+                    break;
+                }
+
+                Status = UDFGetFullNameInformation(IrpSp->FileObject,
+                                                   (PFILE_NAME_INFORMATION)Buffer,
+                                                   &Length);
+                break;
+            case FileAlternateNameInformation:
+                Status =
+                    UDFGetAltNameInformation(Fcb, (PFILE_NAME_INFORMATION)Buffer, &Length);
+                break;
+            case FilePositionInformation:
+                Status = UDFGetPositionInformation(IrpSp->FileObject,
+                                                   (PFILE_POSITION_INFORMATION)Buffer,
+                                                   &Length);
+                break;
+            case FileStreamInformation:
+                Status = UDFGetFileStreamInformation(IrpContext,
+                                                     Fcb,
+                                                     (PFILE_STREAM_INFORMATION)Buffer,
+                                                     (PULONG)&Length);
+                break;
+            case FileAllInformation:
+            {
+                // We don't allow this operation on a file opened by file Id.
+
+                if (FlagOn(Ccb->Flags, CCB_FLAG_OPEN_BY_ID))
+                {
+
+                    Status = STATUS_INVALID_PARAMETER;
+                    break;
+                }
+
+                PFILE_ALL_INFORMATION PtrAllInfo = (PFILE_ALL_INFORMATION)Buffer;
+
+                if (Length < (LONG)FIELD_OFFSET(FILE_ALL_INFORMATION, NameInformation.FileName))
+                {
+                    Status = STATUS_BUFFER_OVERFLOW;
+                    break;
+                }
+
+                Length -= (sizeof(FILE_MODE_INFORMATION) + sizeof(FILE_ACCESS_INFORMATION) +
+                           sizeof(FILE_ALIGNMENT_INFORMATION));
+
+                // Get the remaining stuff.
+                if (!NT_SUCCESS(Status =
+                                    UDFGetBasicInformation(IrpSp->FileObject,
+                                                           Fcb,
+                                                           &(PtrAllInfo->BasicInformation),
+                                                           &Length)) ||
+                    !NT_SUCCESS(
+                        Status =
+                            UDFGetStandardInformation(Fcb,
+                                                      &(PtrAllInfo->StandardInformation),
+                                                      &Length)) ||
+                    !NT_SUCCESS(
+                        Status =
+                            UDFGetInternalInformation(IrpContext,
+                                                      Fcb,
+                                                      &(PtrAllInfo->InternalInformation),
+                                                      &Length)) ||
+                    !NT_SUCCESS(Status = UDFGetEaInformation(IrpContext,
+                                                             Fcb,
+                                                             &(PtrAllInfo->EaInformation),
+                                                             &Length)) ||
+                    !NT_SUCCESS(
+                        Status =
+                            UDFGetPositionInformation(IrpSp->FileObject,
+                                                      &(PtrAllInfo->PositionInformation),
+                                                      &Length)) ||
+                    !NT_SUCCESS(
+                        Status = UDFGetFullNameInformation(IrpSp->FileObject,
+                                                           &(PtrAllInfo->NameInformation),
+                                                           &Length)))
+                    break;
+            }
+
+            break;
 
             default:
 
                 Status = STATUS_INVALID_PARAMETER;
+                break;
         }
 
         // Set the information field to the number of bytes actually filled in
         // and then complete the request
 
-        Irp->IoStatus.Information = IrpSp->Parameters.QueryFile.Length - Length;
+        // FatCommonQueryInformation bounds the remaining length before completion.
+        if (Length < 0)
+        {
+            Length = 0;
+            Status = STATUS_BUFFER_OVERFLOW;
+        }
+        if (NT_SUCCESS(Status) || Status == STATUS_BUFFER_OVERFLOW)
+            Irp->IoStatus.Information = IrpSp->Parameters.QueryFile.Length - Length;
 
-    try_exit:
-        NOTHING;
     }
     _SEH2_FINALLY
     {
@@ -261,6 +260,79 @@ UDFCommonQueryInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
 
     return Status;
 } // end UDFCommonQueryInfo()
+
+/* FatSetPositionInfo: use the device alignment mask for non-buffered opens. */
+static NTSTATUS
+UDFSetPositionInfo(PIRP Irp, PFILE_OBJECT FileObject)
+{
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    PFILE_POSITION_INFORMATION Buffer = Irp->AssociatedIrp.SystemBuffer;
+
+    PAGED_CODE();
+
+    if (!Buffer || IrpSp->Parameters.SetFile.Length < sizeof(FILE_POSITION_INFORMATION))
+        return STATUS_INFO_LENGTH_MISMATCH;
+
+    if (Buffer->CurrentByteOffset.QuadPart < 0)
+        return STATUS_INVALID_PARAMETER;
+
+    if (FlagOn(FileObject->Flags, FO_NO_INTERMEDIATE_BUFFERING) &&
+        (Buffer->CurrentByteOffset.LowPart & IrpSp->DeviceObject->AlignmentRequirement))
+        return STATUS_INVALID_PARAMETER;
+
+    FileObject->CurrentByteOffset = Buffer->CurrentByteOffset;
+    return STATUS_SUCCESS;
+}
+
+/* Validate buffered input before any metadata or CCB changes. */
+static NTSTATUS
+UDFValidateSetInfoBuffer(FILE_INFORMATION_CLASS Class, PVOID Buffer, ULONG Length)
+{
+    ULONG Minimum;
+    ULONG NameLength;
+
+    switch (Class)
+    {
+        case FileBasicInformation:
+            Minimum = sizeof(FILE_BASIC_INFORMATION);
+            break;
+        case FileDispositionInformation:
+            Minimum = sizeof(FILE_DISPOSITION_INFORMATION);
+            break;
+        case FilePositionInformation:
+            Minimum = sizeof(FILE_POSITION_INFORMATION);
+            break;
+        case FileAllocationInformation:
+        case FileEndOfFileInformation:
+            Minimum = sizeof(LARGE_INTEGER);
+            break;
+        case FileRenameInformation:
+            Minimum = FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName);
+            if (!Buffer || Length < Minimum)
+                return STATUS_INFO_LENGTH_MISMATCH;
+            NameLength = ((PFILE_RENAME_INFORMATION)Buffer)->FileNameLength;
+            if (NameLength > Length - Minimum)
+                return STATUS_INFO_LENGTH_MISMATCH;
+            if (NameLength & (sizeof(WCHAR) - 1))
+                return STATUS_OBJECT_NAME_INVALID;
+            break;
+#ifdef UDF_ALLOW_HARD_LINKS
+        case FileLinkInformation:
+            Minimum = FIELD_OFFSET(FILE_LINK_INFORMATION, FileName);
+            if (!Buffer || Length < Minimum)
+                return STATUS_INFO_LENGTH_MISMATCH;
+            NameLength = ((PFILE_LINK_INFORMATION)Buffer)->FileNameLength;
+            if (NameLength > Length - Minimum)
+                return STATUS_INFO_LENGTH_MISMATCH;
+            if (NameLength & (sizeof(WCHAR) - 1))
+                return STATUS_OBJECT_NAME_INVALID;
+            break;
+#endif
+        default:
+            return STATUS_INVALID_PARAMETER;
+    }
+    return Buffer && Length >= Minimum ? STATUS_SUCCESS : STATUS_INFO_LENGTH_MISMATCH;
+}
 
 /*************************************************************************
 *
@@ -301,6 +373,7 @@ UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
     FileObject = IrpSp->FileObject;
+    Irp->IoStatus.Information = 0;
 
     // Decode the file object
 
@@ -322,30 +395,6 @@ UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
     _SEH2_TRY
     {
 
-        // Case on the type of open we're dealing with
-
-        switch (TypeOfOpen)
-        {
-
-            case UserVolumeOpen:
-
-                // We cannot query the user volume open.
-
-                try_return(Status = STATUS_INVALID_PARAMETER);
-                break;
-            case UserFileOpen:
-
-                break;
-
-            case UserDirectoryOpen:
-
-                break;
-
-            default:
-
-                try_return(Status = STATUS_INVALID_PARAMETER);
-        }
-
         CanWait = (IrpContext->Flags & IRP_CONTEXT_FLAG_WAIT) ? TRUE : FALSE;
 
         // The NT I/O Manager always allocates and supplies a system
@@ -356,10 +405,37 @@ UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
 
         // Now, obtain some parameters.
         FunctionalityRequested = IrpSp->Parameters.SetFile.FileInformationClass;
+        Status = UDFValidateSetInfoBuffer(FunctionalityRequested, Buffer,
+                                          IrpSp->Parameters.SetFile.Length);
+        if (!NT_SUCCESS(Status))
+            try_return(Status);
+
+        // FatSetAllocationInfo / FatSetEndOfFileInfo: validate size before
+        // mutating allocation or initializing caching. UDF uses signed 64-bit sizes.
+        if (FunctionalityRequested == FileAllocationInformation ||
+            FunctionalityRequested == FileEndOfFileInformation)
+        {
+            if (!Buffer || IrpSp->Parameters.SetFile.Length < sizeof(LARGE_INTEGER))
+                try_return(Status = STATUS_INFO_LENGTH_MISMATCH);
+            if (((PLARGE_INTEGER)Buffer)->QuadPart < 0)
+                try_return(Status = STATUS_INVALID_PARAMETER);
+        }
         if ((Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY) &&
             (FunctionalityRequested != FilePositionInformation))
         {
             try_return(Status = STATUS_ACCESS_DENIED);
+        }
+
+        // Post before acquiring resources or draining cached metadata.
+        // Once a resize or namespace mutation starts it must not be replayed
+        // merely because a later resource acquisition cannot wait.
+        if (!CanWait && (FunctionalityRequested == FileRenameInformation ||
+                         FunctionalityRequested == FileLinkInformation ||
+                         FunctionalityRequested == FileAllocationInformation ||
+                         FunctionalityRequested == FileEndOfFileInformation))
+        {
+            PostRequest = TRUE;
+            try_return(Status = STATUS_PENDING);
         }
 
         if (FunctionalityRequested == FileRenameInformation ||
@@ -382,6 +458,10 @@ UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
             UDFAcquireFcbExclusive(IrpContext, Fcb, FALSE);
             MainResourceAcquired = TRUE;
         }
+
+        // Rename/link routines acquire their own ordered locks. The quick
+        // verification helper does not acquire another resource.
+        UDFVerifyFcbOperation(IrpContext, Fcb, Ccb);
 
         /* Drain an owned cached generation before namespace or allocation
          * changes. Rename/link have not acquired their ordered parent/child
@@ -408,27 +488,8 @@ UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
                                                 (PFILE_BASIC_INFORMATION)Buffer);
                 break;
             case FilePositionInformation:
-            {
-                // Check if no intermediate buffering has been specified.
-                // If it was specified, do not allow non-aligned set file
-                // position requests to succeed.
-                PFILE_POSITION_INFORMATION PtrFileInfoBuffer;
-
-                PtrFileInfoBuffer = (PFILE_POSITION_INFORMATION)Buffer;
-
-                if (FileObject->Flags & FO_NO_INTERMEDIATE_BUFFERING)
-                {
-                    if (PtrFileInfoBuffer->CurrentByteOffset.LowPart &
-                        IrpSp->DeviceObject->AlignmentRequirement)
-                    {
-                        // Invalid alignment.
-                        try_return(Status = STATUS_INVALID_PARAMETER);
-                    }
-                }
-
-                FileObject->CurrentByteOffset = PtrFileInfoBuffer->CurrentByteOffset;
+                Status = UDFSetPositionInfo(Irp, FileObject);
                 break;
-            }
             case FileDispositionInformation:
                 Status = UDFSetDispositionInfo(IrpContext,
                                                FileObject,
@@ -437,11 +498,6 @@ UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
                                                (PFILE_DISPOSITION_INFORMATION)Buffer);
                 break;
             case FileRenameInformation:
-                if (!CanWait)
-                {
-                    PostRequest = TRUE;
-                    try_return(Status = STATUS_PENDING);
-                }
                 Status = UDFSetRenameInfo(IrpContext,
                                           Fcb,
                                           Ccb,
@@ -455,11 +511,6 @@ UDFCommonSetInfo(PIRP_CONTEXT IrpContext, PIRP Irp)
                 break;
 #ifdef UDF_ALLOW_HARD_LINKS
             case FileLinkInformation:
-                if (!CanWait)
-                {
-                    PostRequest = TRUE;
-                    try_return(Status = STATUS_PENDING);
-                }
                 Status = UDFHardLink(IrpContext,
                                      IrpSp,
                                      Fcb,
@@ -563,6 +614,8 @@ UDFGetBasicInformation(IN PFILE_OBJECT FileObject,
     PUDF_FILE_INFO FileInfo;
     PDIR_INDEX_ITEM DirNdx;
 
+    UNREFERENCED_PARAMETER(FileObject);
+
     AdPrint(("UDFGetBasicInformation: \n"));
 
     _SEH2_TRY
@@ -613,7 +666,7 @@ UDFGetBasicInformation(IN PFILE_OBJECT FileObject,
         // file, compressed file, temporary file, etc. if the FSD supports
         // such file attribute values.
         PtrBuffer->FileAttributes |= UDFAttributesToNT(DirNdx, NULL);
-        if (FileObject->Flags & FO_TEMPORARY_FILE)
+        if (FlagOn(Fcb->FcbState, FCB_STATE_TEMPORARY))
         {
             PtrBuffer->FileAttributes |= FILE_ATTRIBUTE_TEMPORARY;
         }
@@ -688,11 +741,7 @@ UDFGetStandardInformation(IN PFCB Fcb,
         }
         else
         {
-            if (Fcb->Header.AllocationSize.LowPart == 0xffffffff)
-            {
-                Fcb->Header.AllocationSize.QuadPart =
-                    UDFSysGetAllocSize(Fcb->Vcb, UDFGetFileSize(FileInfo));
-            }
+            // UDF initializes the full 64-bit allocation size at open.
             PtrBuffer->AllocationSize = Fcb->Header.AllocationSize;
             PtrBuffer->EndOfFile = Fcb->Header.FileSize;
 
@@ -763,11 +812,7 @@ UDFGetNetworkInformation(IN PFCB Fcb,
         }
         else
         {
-            if (Fcb->Header.AllocationSize.LowPart == 0xffffffff)
-            {
-                Fcb->Header.AllocationSize.QuadPart =
-                    UDFSysGetAllocSize(Fcb->Vcb, UDFGetFileSize(FileInfo));
-            }
+            // UDF initializes the full 64-bit allocation size at open.
             PtrBuffer->AllocationSize = Fcb->Header.AllocationSize;
             PtrBuffer->EndOfFile = Fcb->Header.FileSize;
         }
@@ -777,6 +822,10 @@ UDFGetNetworkInformation(IN PFCB Fcb,
         PtrBuffer->FileAttributes |=
             UDFAttributesToNT(UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo), FileInfo->Index),
                               NULL);
+        if (FlagOn(Fcb->FcbState, FCB_STATE_TEMPORARY))
+            SetFlag(PtrBuffer->FileAttributes, FILE_ATTRIBUTE_TEMPORARY);
+        else
+            ClearFlag(PtrBuffer->FileAttributes, FILE_ATTRIBUTE_TEMPORARY);
         if (!PtrBuffer->FileAttributes)
         {
             PtrBuffer->FileAttributes = FILE_ATTRIBUTE_NORMAL;
@@ -838,34 +887,17 @@ UDFGetEaInformation(PIRP_CONTEXT IrpContext,
                     IN PFILE_EA_INFORMATION PtrBuffer,
                     IN OUT PLONG PtrReturnedLength)
 {
-    NTSTATUS RC = STATUS_SUCCESS;
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(IrpContext);
+    UNREFERENCED_PARAMETER(Fcb);
 
-    AdPrint(("UDFGetEaInformation\n"));
+    if (*PtrReturnedLength < (LONG)sizeof(FILE_EA_INFORMATION))
+        return STATUS_BUFFER_OVERFLOW;
 
-    _SEH2_TRY
-    {
-
-        if (*PtrReturnedLength < (LONG)sizeof(FILE_EA_INFORMATION))
-        {
-            try_return(RC = STATUS_BUFFER_OVERFLOW);
-        }
-
-        // Zero out the supplied buffer.
-        PtrBuffer->EaSize = 0;
-
-    try_exit:
-        NOTHING;
-    }
-    _SEH2_FINALLY
-    {
-        if (NT_SUCCESS(RC))
-        {
-            // Return the amount of information filled in.
-            *PtrReturnedLength -= sizeof(FILE_EA_INFORMATION);
-        }
-    }
-    _SEH2_END;
-    return (RC);
+    // FatQueryEaInfo: zero EA size; FAT EA storage is not imported.
+    RtlZeroMemory(PtrBuffer, sizeof(FILE_EA_INFORMATION));
+    *PtrReturnedLength -= sizeof(FILE_EA_INFORMATION);
+    return STATUS_SUCCESS;
 } // end UDFGetEaInformation()
 
 /*
@@ -890,6 +922,7 @@ UDFGetFullNameInformation(IN PFILE_OBJECT FileObject,
     /* Calculate amount of bytes to copy not to overflow the buffer */
     BytesToCopy = min(FileObject->FileName.Length,
                       *PtrReturnedLength - FIELD_OFFSET(FILE_NAME_INFORMATION, FileName[0]));
+    BytesToCopy &= ~(sizeof(WCHAR) - 1);
 
     /* Fill in the bytes */
     RtlCopyMemory(PtrBuffer->FileName, FileObject->FileName.Buffer, BytesToCopy);
@@ -922,32 +955,34 @@ UDFGetAltNameInformation(IN PFCB Fcb,
     ULONG BytesToCopy;
     UNICODE_STRING ShortName;
     WCHAR ShortNameBuffer[13];
+    NTSTATUS Status = STATUS_SUCCESS;
 
-    AdPrint(("UDFGetAltNameInformation: \n"));
+    PAGED_CODE();
+
+    if (*PtrReturnedLength < (LONG)FIELD_OFFSET(FILE_NAME_INFORMATION, FileName[0]))
+        return STATUS_BUFFER_OVERFLOW;
 
     *PtrReturnedLength -= FIELD_OFFSET(FILE_NAME_INFORMATION, FileName[0]);
     DirNdx = UDFDirIndex(UDFGetDirIndexByFileInfo(Fcb->FileInfo), Fcb->FileInfo->Index);
-
-    ShortName.MaximumLength = 13 * sizeof(WCHAR);
-    ShortName.Buffer = (PWCHAR)&ShortNameBuffer;
-
+    ShortName.Length = 0;
+    ShortName.MaximumLength = sizeof(ShortNameBuffer);
+    ShortName.Buffer = ShortNameBuffer;
     UDFGetDirNdxShortName(Fcb->Vcb, DirNdx, Fcb->FileInfo->Index < 2, &ShortName);
 
+    // FatQueryShortNameInfo returns as much of the alias as fits.
     if (*PtrReturnedLength < ShortName.Length)
     {
-        return (STATUS_BUFFER_OVERFLOW);
+        BytesToCopy = (ULONG)*PtrReturnedLength;
+        Status = STATUS_BUFFER_OVERFLOW;
     }
     else
     {
         BytesToCopy = ShortName.Length;
-        *PtrReturnedLength -= ShortName.Length;
     }
-
-    RtlCopyMemory(&(PtrBuffer->FileName), ShortName.Buffer, BytesToCopy);
-
+    RtlCopyMemory(PtrBuffer->FileName, ShortName.Buffer, BytesToCopy);
     PtrBuffer->FileNameLength = ShortName.Length;
-
-    return (STATUS_SUCCESS);
+    *PtrReturnedLength -= BytesToCopy;
+    return Status;
 } // end UDFGetAltNameInformation()
 
 /*
@@ -981,17 +1016,19 @@ UDFGetFileStreamInformation(IN PIRP_CONTEXT IrpContext,
     NTSTATUS RC = STATUS_SUCCESS;
     PUDF_FILE_INFO FileInfo;
     PUDF_FILE_INFO SDirInfo = NULL;
+    BOOLEAN StreamOpened = FALSE;
+    BOOLEAN OpenReturned = FALSE;
     PVCB Vcb = Fcb->Vcb;
 
     uint_di i;
     ULONG CurrentSize;
+    ULONG NameBytes;
     ULONG AlignedSize;
-    ULONG BufferLength;
+    ULONG BufferLength = *PtrReturnedLength;
     ULONG TotalBytesWritten = 0;
     ULONG PreviousOffset = 0; // padding of the previous entry (aligned - real)
     PDIR_INDEX_HDR hSDirIndex;
     PDIR_INDEX_ITEM SDirIndex;
-    PDIR_INDEX_ITEM DirNdx;
     PFILE_BOTH_DIR_INFORMATION NTFileInfo = NULL;
 
     PFILE_STREAM_INFORMATION CurrentInfo = PtrBuffer;
@@ -1012,30 +1049,9 @@ UDFGetFileStreamInformation(IN PIRP_CONTEXT IrpContext,
             AdPrint(("!!!! UDFGetFileStreamInformation to unopened file !!!!\n"));
             try_return(RC = STATUS_INVALID_PARAMETER);
         }
-        Vcb = Fcb->Vcb;
-
-        DirNdx = UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo), FileInfo->Index);
-        ASSERT(DirNdx);
-
-        NTFileInfo =
-            (PFILE_BOTH_DIR_INFORMATION)MyAllocatePool__(NonPagedPool,
-                                                         sizeof(FILE_BOTH_DIR_INFORMATION) +
-                                                             UDF_NAME_LEN * sizeof(WCHAR));
-        if (!NTFileInfo)
-            try_return(RC = STATUS_INSUFFICIENT_RESOURCES);
-
-        RC = UDFFileDirInfoToNT(IrpContext, Vcb, DirNdx, NTFileInfo);
-
-        if (!NT_SUCCESS(RC))
-        {
-            try_return(RC);
-        }
-
-        // Clear output buffer so alignment padding between entries and the final
-        // NextEntryOffset are guaranteed zero.
-        BufferLength = *PtrReturnedLength;
-        RtlZeroMemory(PtrBuffer, BufferLength);
-
+        // The unnamed stream is the file already opened by this FCB. It
+        // needs neither a parent directory entry (opens by ID may lack one)
+        // nor a separate disk read or metadata scratch allocation.
         CurrentSize = FIELD_OFFSET(FILE_STREAM_INFORMATION, StreamName) + StreamPrefix.Length +
                       StreamSuffix.Length;
 
@@ -1044,9 +1060,13 @@ UDFGetFileStreamInformation(IN PIRP_CONTEXT IrpContext,
             try_return(RC = STATUS_BUFFER_OVERFLOW);
         }
 
+        RtlZeroMemory(CurrentInfo, CurrentSize);
         CurrentInfo->StreamNameLength = StreamPrefix.Length + StreamSuffix.Length;
-        CurrentInfo->StreamSize = NTFileInfo->EndOfFile;
-        CurrentInfo->StreamAllocationSize = NTFileInfo->AllocationSize;
+        if (!UDFIsADirectory(FileInfo))
+        {
+            CurrentInfo->StreamSize = Fcb->Header.FileSize;
+            CurrentInfo->StreamAllocationSize = Fcb->Header.AllocationSize;
+        }
 
         RtlCopyMemory(&CurrentInfo->StreamName[0], StreamPrefix.Buffer, StreamPrefix.Length);
         RtlCopyMemory(&CurrentInfo->StreamName[1], StreamSuffix.Buffer, StreamSuffix.Length);
@@ -1058,25 +1078,25 @@ UDFGetFileStreamInformation(IN PIRP_CONTEXT IrpContext,
         PreviousOffset = AlignedSize - CurrentSize;
 
         Previous = CurrentInfo;
-        CurrentInfo = (PFILE_STREAM_INFORMATION)((ULONG_PTR)CurrentInfo + AlignedSize);
 
-        if (UDFIsAStreamDir(FileInfo) || UDFIsAStream(FileInfo) || !UDFHasAStreamDir(FileInfo) ||
-            !NT_SUCCESS(UDFOpenStreamDir__(IrpContext, Vcb, FileInfo, &SDirInfo)))
-        {
-            if (SDirInfo)
-            {
-                UDFCleanUpFile__(Vcb, SDirInfo);
-
-                MyFreePool__(SDirInfo);
-                SDirInfo = NULL;
-            }
-
-            *PtrReturnedLength = BufferLength - TotalBytesWritten;
-
+        if (UDFIsAStreamDir(FileInfo) || UDFIsAStream(FileInfo) || !UDFHasAStreamDir(FileInfo))
             try_return(RC = STATUS_SUCCESS);
-        }
 
-        hSDirIndex = SDirInfo->Dloc->DirIndex;
+        RC = UDFOpenStreamDir__(IrpContext, Vcb, FileInfo, &SDirInfo);
+        OpenReturned = RC != STATUS_PENDING;
+        if (RC == STATUS_PENDING)
+            RC = STATUS_IO_DEVICE_ERROR;
+        if (!NT_SUCCESS(RC))
+        {
+            // A missing/deleted stream directory is not an I/O failure. Do
+            // not turn a partial or failed disk open into a successful list.
+            if (!SDirInfo && (RC == STATUS_NOT_FOUND || RC == STATUS_FILE_DELETED))
+                RC = STATUS_SUCCESS;
+            try_return(RC);
+        }
+        StreamOpened = TRUE;
+        if (!SDirInfo || !SDirInfo->Dloc || !(hSDirIndex = SDirInfo->Dloc->DirIndex))
+            try_return(RC = STATUS_FILE_CORRUPT_ERROR);
 
         for (i = 2; (SDirIndex = UDFDirIndex(hSDirIndex, i)); i++)
         {
@@ -1084,8 +1104,9 @@ UDFGetFileStreamInformation(IN PIRP_CONTEXT IrpContext,
                 !SDirIndex->FName.Buffer)
                 continue;
 
+            NameBytes = SDirIndex->FName.Length;
             CurrentSize = FIELD_OFFSET(FILE_STREAM_INFORMATION, StreamName) + StreamPrefix.Length +
-                          SDirIndex->FName.Length + StreamSuffix.Length;
+                          NameBytes + StreamSuffix.Length;
 
             // Need room for the previous entry's alignment padding plus this entry.
             if (PreviousOffset + CurrentSize > BufferLength - TotalBytesWritten)
@@ -1094,23 +1115,38 @@ UDFGetFileStreamInformation(IN PIRP_CONTEXT IrpContext,
                 break;
             }
 
-            RC = UDFFileDirInfoToNT(IrpContext, Vcb, SDirIndex, NTFileInfo);
+            if (!NTFileInfo)
+            {
+                NTFileInfo = (PFILE_BOTH_DIR_INFORMATION)MyAllocatePool__(NonPagedPool,
+                    sizeof(FILE_BOTH_DIR_INFORMATION) + UDF_NAME_LEN * sizeof(WCHAR));
+                if (!NTFileInfo)
+                    try_return(RC = STATUS_INSUFFICIENT_RESOURCES);
+            }
+            RC = UDFFileDirInfoToNT(IrpContext, Vcb, SDirIndex, NTFileInfo, FALSE);
 
             if (!NT_SUCCESS(RC))
             {
                 try_return(RC);
             }
 
+            // The prepared metadata includes a checked, counted name. Do
+            // not copy a second, potentially inconsistent name from the index.
+            if (NTFileInfo->FileNameLength != NameBytes)
+                try_return(RC = STATUS_FILE_CORRUPT_ERROR);
+
+            // Only commit the previous padding when another record fits.
+            RtlZeroMemory((PUCHAR)PtrBuffer + TotalBytesWritten, PreviousOffset + CurrentSize);
+            CurrentInfo = (PFILE_STREAM_INFORMATION)((PUCHAR)PtrBuffer + TotalBytesWritten + PreviousOffset);
             CurrentInfo->StreamNameLength =
-                StreamPrefix.Length + SDirIndex->FName.Length + StreamSuffix.Length;
+                StreamPrefix.Length + NameBytes + StreamSuffix.Length;
             CurrentInfo->StreamSize = NTFileInfo->EndOfFile;
             CurrentInfo->StreamAllocationSize = NTFileInfo->AllocationSize;
 
             RtlCopyMemory(&CurrentInfo->StreamName[0], StreamPrefix.Buffer, StreamPrefix.Length);
             RtlCopyMemory(&CurrentInfo->StreamName[1],
-                          SDirIndex->FName.Buffer,
-                          SDirIndex->FName.Length);
-            RtlCopyMemory(&CurrentInfo->StreamName[1 + SDirIndex->FName.Length / sizeof(WCHAR)],
+                          NTFileInfo->FileName,
+                          NameBytes);
+            RtlCopyMemory(&CurrentInfo->StreamName[1 + NameBytes / sizeof(WCHAR)],
                           StreamSuffix.Buffer,
                           StreamSuffix.Length);
 
@@ -1123,25 +1159,40 @@ UDFGetFileStreamInformation(IN PIRP_CONTEXT IrpContext,
             PreviousOffset = AlignedSize - CurrentSize;
 
             Previous = CurrentInfo;
-            CurrentInfo = (PFILE_STREAM_INFORMATION)((ULONG_PTR)CurrentInfo + AlignedSize);
         }
 
+    try_exit:
         // Returned length is the real bytes used (no trailing padding).
         *PtrReturnedLength = BufferLength - TotalBytesWritten;
-
-    try_exit:
-        NOTHING;
     }
     _SEH2_FINALLY
     {
-        if (SDirInfo)
-        {
-            UDFCloseFile__(IrpContext, Vcb, SDirInfo);
-            if (UDFCleanUpFile__(Vcb, SDirInfo))
-                MyFreePool__(SDirInfo);
-        }
+        // Scratch storage is independent of stream ownership. Release it
+        // before a close or cleanup operation that can raise.
         if (NTFileInfo)
             MyFreePool__(NTFileInfo);
+        if (SDirInfo)
+        {
+            if (StreamOpened)
+            {
+                NTSTATUS CloseStatus = UDFCloseFile__(IrpContext, Vcb, SDirInfo);
+                if (CloseStatus == STATUS_PENDING)
+                    CloseStatus = STATUS_IO_DEVICE_ERROR;
+                if (NT_SUCCESS(CloseStatus))
+                {
+                    if (UDFCleanUpFile__(Vcb, SDirInfo) & UDF_FREE_FILEINFO)
+                        MyFreePool__(SDirInfo);
+                }
+                else if (NT_SUCCESS(RC) || RC == STATUS_BUFFER_OVERFLOW)
+                    RC = CloseStatus;
+            }
+            else if (OpenReturned &&
+                     (UDFCleanUpFile__(Vcb, SDirInfo) & UDF_FREE_FILEINFO))
+            {
+                // A returned failed open did not grant a closeable reference.
+                MyFreePool__(SDirInfo);
+            }
+        }
     }
     _SEH2_END;
     return (RC);
@@ -1163,6 +1214,14 @@ UDFSetBasicInformation(IN PIRP_CONTEXT IrpContext,
     PDIR_INDEX_ITEM DirNdx;
 
     AdPrint(("UDFSetBasicInformation\n"));
+
+    // FatSetBasicInfo rejects directory attributes on a file and temporary
+    // directories. Check both before changing any UDF timestamps or flags.
+    if ((FlagOn(PtrBuffer->FileAttributes, FILE_ATTRIBUTE_DIRECTORY) &&
+         !FlagOn(Fcb->FcbState, UDF_FCB_DIRECTORY)) ||
+        (FlagOn(PtrBuffer->FileAttributes, FILE_ATTRIBUTE_TEMPORARY) &&
+         FlagOn(Fcb->FcbState, UDF_FCB_DIRECTORY)))
+        return STATUS_INVALID_PARAMETER;
 
     _SEH2_TRY
     {
@@ -1196,6 +1255,12 @@ UDFSetBasicInformation(IN PIRP_CONTEXT IrpContext,
 
             SetFlag(Ccb->Flags, UDF_CCB_CREATE_TIME_SET);
             PtrBuffer->CreationTime.QuadPart = 0;
+        }
+
+        if (PtrBuffer->ChangeTime.QuadPart == -1)
+        {
+            SetFlag(Ccb->Flags, UDF_CCB_MODIFY_TIME_SET);
+            PtrBuffer->ChangeTime.QuadPart = 0;
         }
 
         // Obtain a pointer to the directory entry associated with
@@ -1267,20 +1332,15 @@ UDFSetBasicInformation(IN PIRP_CONTEXT IrpContext,
             // Our routine ignores unsupported flags
             PtrBuffer->FileAttributes &= ~(FILE_ATTRIBUTE_NORMAL);
 
-            // Similarly, we should pick out other invalid flag values.
-            if ((PtrBuffer->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
-                !(Fcb->FcbState & UDF_FCB_DIRECTORY))
-                try_return(RC = STATUS_INVALID_PARAMETER);
-
             if (PtrBuffer->FileAttributes & FILE_ATTRIBUTE_TEMPORARY)
             {
-                if (Fcb->FcbState & UDF_FCB_DIRECTORY)
-                    try_return(RC = STATUS_INVALID_PARAMETER);
-                FileObject->Flags |= FO_TEMPORARY_FILE;
+                SetFlag(Fcb->FcbState, FCB_STATE_TEMPORARY);
+                SetFlag(FileObject->Flags, FO_TEMPORARY_FILE);
             }
             else
             {
-                FileObject->Flags &= ~FO_TEMPORARY_FILE;
+                ClearFlag(Fcb->FcbState, FCB_STATE_TEMPORARY);
+                ClearFlag(FileObject->Flags, FO_TEMPORARY_FILE);
             }
 
             if (PtrBuffer->FileAttributes & FILE_ATTRIBUTE_READONLY)
@@ -1747,6 +1807,14 @@ UDFSetDispositionInfo(IN PIRP_CONTEXT IrpContext,
 /*
       Change file allocation length.
  */
+/* Compare in allocation units without overflowing a signed byte count. */
+static BOOLEAN
+UDFAllocationFitsFreeUnits(LONGLONG Requested, LONGLONG FreeUnits, ULONG Shift)
+{
+    return Requested >= 0 && FreeUnits >= 0 && Shift < 63 &&
+           (Requested == 0 || ((Requested - 1) >> Shift) < FreeUnits);
+}
+
 NTSTATUS
 UDFSetAllocationInfo(IN PFCB Fcb,
                      IN PCCB Ccb,
@@ -1788,14 +1856,11 @@ UDFSetAllocationInfo(IN PFCB Fcb,
             (FileObject->SectionObjectPointer->SharedCacheMap == NULL) &&
             !FlagOn(Irp->Flags, IRP_PAGING_IO))
         {
-            ASSERT(!FlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE));
+            if (FlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE))
+                try_return(RC = STATUS_FILE_CLOSED);
             //  Now initialize the cache map.
             MmPrint(("    CcInitializeCacheMap()\n"));
-            CcInitializeCacheMap(FileObject,
-                                 (PCC_FILE_SIZES)&Fcb->Header.AllocationSize,
-                                 FALSE,
-                                 &(UdfData.CacheMgrCallBacks),
-                                 Fcb);
+            UDFInitializeFileCacheMap(IrpContext, FileObject, Fcb, FALSE);
 
             CacheMapInitialized = TRUE;
         }
@@ -1806,8 +1871,12 @@ UDFSetAllocationInfo(IN PFCB Fcb,
 
             // Yes. Do the FSD specific stuff i.e. increase reserved
             // space on disk.
-            if (((Vcb->BitmapFcb ? Vcb->FreeAllocUnits : (LONGLONG)UDFGetFreeSpace(Vcb))
-                 << Vcb->SectorShift) < Buffer->AllocationSize.QuadPart)
+            // The metadata and COW reservations reported as free by volume
+            // queries are not ordinary file-data allocation space.
+            LONGLONG FreeUnits = Vcb->CDR_Mode ? UDFGetFreeSpace(Vcb) :
+                                 UDFGetPartFreeSpace(Vcb, 0);
+            if (!UDFAllocationFitsFreeUnits(Buffer->AllocationSize.QuadPart,
+                                             FreeUnits, Vcb->SectorShift))
             {
                 try_return(RC = STATUS_DISK_FULL);
             }
@@ -1840,7 +1909,8 @@ UDFSetAllocationInfo(IN PFCB Fcb,
         // operation. If we have perform a truncate (whether we extended
         // or reduced file size or even leave it intact), we should update
         // file time stamps.
-        FileObject->Flags |= FO_FILE_MODIFIED;
+        if (!ModifiedAllocSize)
+            SetFlag(FileObject->Flags, FO_FILE_MODIFIED);
 
         // Last, but not the lease, we must inform the Cache Manager of file size changes.
         if (ModifiedAllocSize)
@@ -1867,6 +1937,7 @@ UDFSetAllocationInfo(IN PFCB Fcb,
                     if (!NT_SUCCESS(RC))
                         try_return(RC);
                     Fcb->Header.FileSize = Buffer->AllocationSize;
+                    SetFlag(FileObject->Flags, FO_FILE_SIZE_CHANGED);
                     //                    UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo, NULL);
                 }
                 if (Fcb->Header.ValidDataLength.QuadPart > Buffer->AllocationSize.QuadPart)
@@ -1896,9 +1967,9 @@ UDFSetAllocationInfo(IN PFCB Fcb,
             //  the process' virtual address space.
             MmPrint(("    CcSetFileSizes()\n"));
 
-            CcSetFileSizes(FileObject, (PCC_FILE_SIZES) & (Fcb->Header.AllocationSize));
-
+            SetFlag(FileObject->Flags, FO_FILE_MODIFIED);
             Fcb->NtReqFCBFlags |= UDF_NTREQ_FCB_MODIFIED;
+            CcSetFileSizes(FileObject, (PCC_FILE_SIZES) & (Fcb->Header.AllocationSize));
 
             // Inform any pending IRPs (notify change directory).
             if (UDFIsAStream(Fcb->FileInfo))
@@ -1929,18 +2000,34 @@ UDFSetAllocationInfo(IN PFCB Fcb,
     _SEH2_FINALLY
     {
 
-        if (CacheMapInitialized)
+        _SEH2_TRY
         {
-
-            MmPrint(("    CcUninitializeCacheMap()\n"));
-            CcUninitializeCacheMap(FileObject, NULL, NULL);
+            if (CacheMapInitialized)
+                CcUninitializeCacheMap(FileObject, NULL, NULL);
         }
-
-        UDFReleasePagingIo(IrpContext, Fcb);
+        _SEH2_FINALLY
+        {
+            UDFReleasePagingIo(IrpContext, Fcb);
+        }
+        _SEH2_END;
     }
     _SEH2_END;
     return (RC);
 } // end UDFSetAllocationInformation()
+
+/* Only called after a successful engine resize, with paging and FCB
+ * resources held. Do not discard a larger existing allocation reservation. */
+static VOID
+UDFPublishSetEof(PFCB Fcb, PFILE_OBJECT FileObject, LONGLONG NewSize)
+{
+    Fcb->Header.FileSize.QuadPart = NewSize;
+    if (Fcb->Header.ValidDataLength.QuadPart > NewSize)
+        Fcb->Header.ValidDataLength.QuadPart = NewSize;
+    if (Fcb->Header.AllocationSize.QuadPart < NewSize)
+        Fcb->Header.AllocationSize.QuadPart = NewSize;
+    SetFlag(FileObject->Flags, FO_FILE_SIZE_CHANGED | FO_FILE_MODIFIED);
+    Fcb->NtReqFCBFlags |= UDF_NTREQ_FCB_MODIFIED;
+}
 
 /*
     Set end of file (resize).
@@ -1957,8 +2044,6 @@ UDFSetEndOfFileInfo(IN PIRP_CONTEXT IrpContext,
 {
     NTSTATUS RC = STATUS_SUCCESS;
     NTSTATUS CloseStatus = STATUS_SUCCESS;
-    BOOLEAN TruncatedFile = FALSE;
-    BOOLEAN ModifiedAllocSize = FALSE;
     ULONG Attr;
     PDIR_INDEX_ITEM DirNdx;
     LONGLONG OldFileSize;
@@ -2006,14 +2091,11 @@ UDFSetEndOfFileInfo(IN PIRP_CONTEXT IrpContext,
             !(Irp->Flags & IRP_PAGING_IO))
         {
 
-            ASSERT(!FlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE));
+            if (FlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE))
+                try_return(RC = STATUS_FILE_CLOSED);
             //  Now initialize the cache map.
             MmPrint(("    CcInitializeCacheMap()\n"));
-            CcInitializeCacheMap(FileObject,
-                                 (PCC_FILE_SIZES)&Fcb->Header.AllocationSize,
-                                 FALSE,
-                                 &UdfData.CacheMgrCallBacks,
-                                 Fcb);
+            UDFInitializeFileCacheMap(IrpContext, FileObject, Fcb, FALSE);
 
             CacheMapInitialized = TRUE;
         }
@@ -2040,102 +2122,36 @@ UDFSetEndOfFileInfo(IN PIRP_CONTEXT IrpContext,
         // reference FileInfo _before_ call to UDFResizeFile__()
         // and use UDFCloseFile__() _after_ that
 
-        // Are we increasing the allocation size?
         OldFileSize = Fcb->Header.FileSize.QuadPart;
-        if (OldFileSize < PtrBuffer->EndOfFile.QuadPart)
+        if (OldFileSize != PtrBuffer->EndOfFile.QuadPart)
         {
+            if (OldFileSize > PtrBuffer->EndOfFile.QuadPart &&
+                !MmCanFileBeTruncated(&Fcb->FcbNonpaged->SegmentObject,
+                                      &PtrBuffer->EndOfFile))
+                try_return(RC = STATUS_USER_MAPPED_FILE);
 
-            // Yes. Do the FSD specific stuff i.e. increase reserved
-            // space on disk.
-            /*
-            if (FileObject->PrivateCacheMap)
-                ZeroBlock = TRUE;
-*/
-
-            // reference file to pretend that it is opened
             UDFReferenceFile__(Fcb->FileInfo);
             InterlockedIncrement((PLONG)&Fcb->FcbReference);
-            // perform resize operation
-            RC = UDFResizeFile__(IrpContext, Vcb, Fcb->FileInfo, PtrBuffer->EndOfFile.QuadPart);
-            // dereference file
+            RC = UDFResizeFile__(IrpContext, Vcb, Fcb->FileInfo,
+                                 PtrBuffer->EndOfFile.QuadPart);
+            if (NT_SUCCESS(RC))
+            {
+                // Publish the completed mutation before close/writeback or
+                // Cache Manager callbacks can fail. Keep existing allocation
+                // reservations (including on shrink, as before).
+                UDFPublishSetEof(Fcb, FileObject, PtrBuffer->EndOfFile.QuadPart);
+            }
             CloseStatus = UDFCloseFile__(IrpContext, Vcb, Fcb->FileInfo);
             InterlockedDecrement((PLONG)&Fcb->FcbReference);
             if (!NT_SUCCESS(RC))
-            {
                 try_return(RC);
-            }
-            // update values in NtReqFcb
-            Fcb->Header.FileSize.QuadPart =
-                //            NtReqFcb->CommonFCBHeader.ValidDataLength.QuadPart =
-                PtrBuffer->EndOfFile.QuadPart;
-            ModifiedAllocSize = TRUE;
-        }
-        else if (Fcb->Header.FileSize.QuadPart > PtrBuffer->EndOfFile.QuadPart)
-        {
 
-            // This is the painful part. See if the VMM will allow us to proceed.
-            // The VMM will deny the request if:
-            // (a) any image section exists OR
-            // (b) a data section exists and the size of the user mapped view
-            //       is greater than the new size
-            // Otherwise, the VMM should allow the request to proceed.
-
-            MmPrint(("    MmCanFileBeTruncated()\n"));
-            if (!MmCanFileBeTruncated(&Fcb->FcbNonpaged->SegmentObject, &PtrBuffer->EndOfFile))
-            {
-                // VMM said no way!
-                try_return(RC = STATUS_USER_MAPPED_FILE);
-            }
-
-            // Perform directory entry modifications. Release any on-disk
-            // space we may need to in the process.
-            UDFReferenceFile__(Fcb->FileInfo);
-            InterlockedIncrement((PLONG)&Fcb->FcbReference);
-            // perform resize operation
-            RC = UDFResizeFile__(IrpContext, Vcb, Fcb->FileInfo, PtrBuffer->EndOfFile.QuadPart);
-            // dereference file
-            CloseStatus = UDFCloseFile__(IrpContext, Vcb, Fcb->FileInfo);
-            InterlockedDecrement((PLONG)&Fcb->FcbReference);
-
-            ModifiedAllocSize = TRUE;
-            TruncatedFile = TRUE;
-        }
-
-        // This is a good place to check if we have performed a truncate
-        // operation. If we have perform a truncate (whether we extended
-        // or reduced file size), we should update file time stamps.
-
-        // Last, but not the least, we must inform the Cache Manager of file size changes.
-        if (ModifiedAllocSize && NT_SUCCESS(RC))
-        {
-            // If we decreased the allocation size to less than the
-            // current file size, modify the file size value.
-            // Similarly, if we decreased the value to less than the
-            // current valid data length, modify that value as well.
-            if (TruncatedFile)
-            {
-                if (Fcb->Header.ValidDataLength.QuadPart > PtrBuffer->EndOfFile.QuadPart)
-                {
-                    // Decrease the valid data length value.
-                    Fcb->Header.ValidDataLength = PtrBuffer->EndOfFile;
-                }
-                if (Fcb->Header.FileSize.QuadPart > PtrBuffer->EndOfFile.QuadPart)
-                {
-                    // Decrease the file size value.
-                    Fcb->Header.FileSize = PtrBuffer->EndOfFile;
-                }
+            if (OldFileSize > PtrBuffer->EndOfFile.QuadPart)
                 UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo, NULL);
-            }
             else
-            {
-                // Update the FCB Header with the new allocation size.
-                // NT expects AllocationSize to be decreased on Close only
-                Fcb->Header.AllocationSize.QuadPart = PtrBuffer->EndOfFile.QuadPart;
+                UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo,
+                                       &PtrBuffer->EndOfFile.QuadPart);
 
-                UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo, &(PtrBuffer->EndOfFile.QuadPart));
-            }
-
-            FileObject->Flags |= FO_FILE_MODIFIED;
             //                UDFGetFileAllocationSize(Vcb, Fcb->FileInfo);
 
             // If the FCB has not had caching initiated, it is still valid
@@ -2165,14 +2181,6 @@ UDFSetEndOfFileInfo(IN PIRP_CONTEXT IrpContext,
             MmPrint(("    CcSetFileSizes(), thrd:%8.8x\n", PsGetCurrentThread()));
 
             CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
-
-            /*            if (ZeroBlock) {
-                UDFZeroDataEx(NtReqFcb,
-                              OldFileSize,
-                              PtrBuffer->EndOfFile.QuadPart - OldFileSize,
-                              TRUE // CanWait, Vcb, FileObject);
-            }*/
-            Fcb->NtReqFCBFlags |= UDF_NTREQ_FCB_MODIFIED;
 
         notify_size_changes:
 
@@ -2209,14 +2217,16 @@ UDFSetEndOfFileInfo(IN PIRP_CONTEXT IrpContext,
     _SEH2_FINALLY
     {
 
-        if (CacheMapInitialized)
+        _SEH2_TRY
         {
-
-            MmPrint(("    CcUninitializeCacheMap()\n"));
-            CcUninitializeCacheMap(FileObject, NULL, NULL);
+            if (CacheMapInitialized)
+                CcUninitializeCacheMap(FileObject, NULL, NULL);
         }
-
-        UDFReleasePagingIo(IrpContext, Fcb);
+        _SEH2_FINALLY
+        {
+            UDFReleasePagingIo(IrpContext, Fcb);
+        }
+        _SEH2_END;
     }
     _SEH2_END;
     return (RC);
@@ -2344,6 +2354,28 @@ UDFRenameHasOnlyMetadataPeers(IN PFCB Fcb, IN PCCB Ccb, IN PFILE_OBJECT FileObje
 /*
     Rename or move file
  */
+/* Reuse the target-directory name split produced by UDFCommonCreate.
+ * Rename and hard-link requests must use the same checked counted name. */
+static NTSTATUS
+UDFGetTargetName(PFILE_OBJECT Target, PUNICODE_STRING Name)
+{
+    USHORT Start = Target->FileName.Length;
+    USHORT End = Target->FileName.MaximumLength;
+    PWCHAR Buffer = Target->FileName.Buffer;
+
+    if (!Buffer || Start > End || ((Start | End) & (sizeof(WCHAR) - 1)))
+        return STATUS_OBJECT_NAME_INVALID;
+
+    if (Start < End && Buffer[Start / sizeof(WCHAR)] == L'\\')
+        Start += sizeof(WCHAR);
+
+    Name->Length = Name->MaximumLength = End - Start;
+    Name->Buffer = (PWCHAR)((PUCHAR)Buffer + Start);
+    if (!Name->Length || Name->Length > UDF_NAME_LEN * sizeof(WCHAR))
+        return STATUS_OBJECT_NAME_INVALID;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 UDFSetRenameInfo(IN PIRP_CONTEXT IrpContext,
                  IN PFCB Fcb,
@@ -2438,12 +2470,11 @@ UDFSetRenameInfo(IN PIRP_CONTEXT IrpContext,
             PCCB TargetCcb;
             UDFDecodeFileObject(TargetFileObject, &TargetFcb, &TargetCcb);
 
-            ASSERT_FCB(TargetFcb);
-
-            if (!TargetFcb)
-            {
+            if (!TargetFcb || !TargetCcb || !TargetFcb->FileInfo)
                 try_return(RC = STATUS_INVALID_PARAMETER);
-            }
+            if (TargetFcb->Vcb != Vcb)
+                try_return(RC = STATUS_NOT_SAME_DEVICE);
+            ASSERT_FCB(TargetFcb);
 
             // Check if TargetFcb is a directory or a file
             // TargetFileObject should be a directory.
@@ -2494,22 +2525,9 @@ UDFSetRenameInfo(IN PIRP_CONTEXT IrpContext,
         }
         else
         {
-            // TargetFileObject->FileName is set up by UDFCommonCreate for
-            // SL_OPEN_TARGET_DIRECTORY:
-            //   Length      = parent directory path (trimmed to last '\')
-            //   MaximumLength = full original path (parent + '\' + filename)
-            // Extract the filename component starting after Length.
-            USHORT FileNameStart = TargetFileObject->FileName.Length;
-
-            if (FileNameStart < TargetFileObject->FileName.MaximumLength &&
-                TargetFileObject->FileName.Buffer[FileNameStart / sizeof(WCHAR)] == L'\\')
-            {
-                FileNameStart += sizeof(WCHAR);
-            }
-
-            NewName.Length = TargetFileObject->FileName.MaximumLength - FileNameStart;
-            NewName.MaximumLength = NewName.Length;
-            NewName.Buffer = (PWCHAR)((PCHAR)TargetFileObject->FileName.Buffer + FileNameStart);
+            RC = UDFGetTargetName(TargetFileObject, &NewName);
+            if (!NT_SUCCESS(RC))
+                try_return(RC);
         }
 
         IgnoreCase = FlagOn(Ccb->Flags, CCB_FLAG_IGNORE_CASE);
@@ -2932,122 +2950,16 @@ UDFSetRenameInfo(IN PIRP_CONTEXT IrpContext,
     return RC;
 } // end UDFRename()
 
-LONG
-UDFFindFileId(IN PVCB Vcb, IN FILE_ID Id)
-{
-    if (!Vcb->FileIdCache)
-        return (-1);
-    for (ULONG i = 0; i < Vcb->FileIdCount; i++)
-    {
-        if (Vcb->FileIdCache[i].Id.QuadPart == Id.QuadPart)
-            return i;
-    }
-    return (-1);
-} // end UDFFindFileId()
-
-LONG
-UDFFindFreeFileId(IN PVCB Vcb, IN FILE_ID FileId)
-{
-    if (!Vcb->FileIdCache)
-    {
-        if (!(Vcb->FileIdCache = (PUDFFileIDCacheItem)
-                  MyAllocatePool__(NonPagedPool,
-                                   sizeof(UDFFileIDCacheItem) * FILE_ID_CACHE_GRANULARITY)))
-            return (-1);
-        RtlZeroMemory(Vcb->FileIdCache, FILE_ID_CACHE_GRANULARITY * sizeof(UDFFileIDCacheItem));
-        Vcb->FileIdCount = FILE_ID_CACHE_GRANULARITY;
-    }
-    for (ULONG i = 0; i < Vcb->FileIdCount; i++)
-    {
-        if (!Vcb->FileIdCache[i].FullName.Buffer)
-            return i;
-    }
-    if (!MyReallocPool__((PCHAR)(Vcb->FileIdCache),
-                         Vcb->FileIdCount * sizeof(UDFFileIDCacheItem),
-                         (PCHAR *)&(Vcb->FileIdCache),
-                         (Vcb->FileIdCount + FILE_ID_CACHE_GRANULARITY) *
-                             sizeof(UDFFileIDCacheItem)))
-    {
-        return (-1);
-    }
-    RtlZeroMemory(&(Vcb->FileIdCache[Vcb->FileIdCount]),
-                  FILE_ID_CACHE_GRANULARITY * sizeof(UDFFileIDCacheItem));
-    Vcb->FileIdCount += FILE_ID_CACHE_GRANULARITY;
-    return (Vcb->FileIdCount - FILE_ID_CACHE_GRANULARITY);
-} // end UDFFindFreeFileId()
-
-NTSTATUS
-UDFStoreFileId(IN PVCB Vcb, IN PCCB Ccb, IN PUDF_FILE_INFO fi, IN FILE_ID FileId)
-{
-    LONG i;
-    NTSTATUS RC = STATUS_SUCCESS;
-
-    // NOTE: This function appears to be unused legacy code (no callers found).
-    // TODO: If ever used, need to add IrpContext parameter and use UDFBuildFullPathFromLcb
-    // to build the path from LCB instead of FCBName (which no longer exists).
-
-    if ((i = UDFFindFileId(Vcb, FileId)) == (-1))
-    {
-        if ((i = UDFFindFreeFileId(Vcb, FileId)) == (-1))
-            return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    else
-    {
-        return STATUS_SUCCESS;
-    }
-    Vcb->FileIdCache[i].Id = FileId;
-    Vcb->FileIdCache[i].IgnoreCase = BooleanFlagOn(Ccb->Flags, CCB_FLAG_IGNORE_CASE);
-
-    // TODO: Build path from LCB using UDFBuildFullPathFromLcb (requires IrpContext)
-    // For now, return error if this function is ever called
-    RC = STATUS_NOT_IMPLEMENTED;
-
-    return RC;
-} // end UDFStoreFileId()
-
+/* The obsolete pathname cache has no live producer. File-ID opens use
+ * the existing on-disk ID lookup, not a stored pathname. Preserve the
+ * ignored invalidation result for the UDF-format unlink call sites. */
 NTSTATUS
 UDFRemoveFileId(IN PVCB Vcb, IN FILE_ID FileId)
 {
-    LONG i;
-
-    if ((i = UDFFindFileId(Vcb, FileId)) == (-1))
-        return STATUS_INVALID_PARAMETER;
-    MyFreePool__(Vcb->FileIdCache[i].FullName.Buffer);
-    RtlZeroMemory(&(Vcb->FileIdCache[i]), sizeof(UDFFileIDCacheItem));
-    return STATUS_SUCCESS;
-} // end UDFRemoveFileId()
-
-VOID
-UDFReleaseFileIdCache(IN PVCB Vcb)
-{
-    if (!Vcb->FileIdCache)
-        return;
-    for (ULONG i = 0; i < Vcb->FileIdCount; i++)
-    {
-        if (Vcb->FileIdCache[i].FullName.Buffer)
-        {
-            MyFreePool__(Vcb->FileIdCache[i].FullName.Buffer);
-        }
-    }
-    MyFreePool__(Vcb->FileIdCache);
-    Vcb->FileIdCache = NULL;
-    Vcb->FileIdCount = 0;
-} // end UDFReleaseFileIdCache()
-
-NTSTATUS
-UDFGetOpenParamsByFileId(IN PVCB Vcb,
-                         IN FILE_ID FileId,
-                         OUT PUNICODE_STRING *FName,
-                         OUT BOOLEAN *IgnoreCase)
-{
-    LONG i;
-
-    if ((i = UDFFindFileId(Vcb, FileId)) == (-1))
-        return STATUS_NOT_FOUND;
-    (*FName) = &(Vcb->FileIdCache[i].FullName);
-    (*IgnoreCase) = (Vcb->FileIdCache[i].IgnoreCase);
-    return STATUS_SUCCESS;
-} // end UDFGetOpenParamsByFileId()
+    UNREFERENCED_PARAMETER(Vcb);
+    UNREFERENCED_PARAMETER(FileId);
+    return STATUS_INVALID_PARAMETER;
+}
 
 #ifdef UDF_ALLOW_HARD_LINKS
 /*
@@ -3068,6 +2980,7 @@ UDFHardLink(IN PIRP_CONTEXT IrpContext,
     NTSTATUS RC;
     PVCB Vcb = Fcb1->Vcb;
     PFCB Fcb2;
+    PCCB TargetCcb;
     BOOLEAN IgnoreCase;
     BOOLEAN AcquiredDir1 = FALSE;
     BOOLEAN AcquiredFcb1 = FALSE;
@@ -3112,9 +3025,12 @@ UDFHardLink(IN PIRP_CONTEXT IrpContext,
             Dir2 = File1->ParentFile;
             DirObject2 = FileObject1->RelatedFileObject;
         }
-        else if (DirObject2->FsContext2 && (Fcb2 = ((PCCB)(DirObject2->FsContext2))->Fcb))
+        else if (UDFDecodeFileObject(DirObject2, &Fcb2, &TargetCcb) == UserDirectoryOpen &&
+                 Fcb2 != NULL && TargetCcb != NULL)
         {
-            Dir2 = ((PCCB)(DirObject2->FsContext2))->Fcb->FileInfo;
+            if (Fcb2->Vcb != Vcb)
+                try_return(RC = STATUS_NOT_SAME_DEVICE);
+            Dir2 = Fcb2->FileInfo;
         }
         else
         {
@@ -3165,26 +3081,9 @@ UDFHardLink(IN PIRP_CONTEXT IrpContext,
         }
         else
         {
-            // After OpenTargetDirectory, FileName is split:
-            //   Length = parent directory path (trimmed)
-            //   MaximumLength = full original path (including target name)
-            USHORT FullLength = DirObject2->FileName.MaximumLength;
-            USHORT ParentLength = DirObject2->FileName.Length;
-            PWCHAR Buffer = DirObject2->FileName.Buffer;
-            USHORT FileNameStart;
-
-            if (ParentLength < FullLength && Buffer[ParentLength / sizeof(WCHAR)] == L'\\')
-            {
-                FileNameStart = ParentLength + sizeof(WCHAR);
-            }
-            else
-            {
-                FileNameStart = ParentLength;
-            }
-
-            NewName.Length = FullLength - FileNameStart;
-            NewName.MaximumLength = NewName.Length;
-            NewName.Buffer = (PWCHAR)((PCHAR)Buffer + FileNameStart);
+            RC = UDFGetTargetName(DirObject2, &NewName);
+            if (!NT_SUCCESS(RC))
+                try_return(RC);
         }
 
         IgnoreCase = FlagOn(Ccb1->Flags, CCB_FLAG_IGNORE_CASE);

@@ -218,6 +218,10 @@ UDFQueryFsVolumeInfo(IN PIRP_CONTEXT IrpContext,
 
     PAGED_CODE();
 
+    if (!Buffer || *Length < FIELD_OFFSET(FILE_FS_VOLUME_INFORMATION, VolumeLabel))
+        return STATUS_INFO_LENGTH_MISMATCH;
+    RtlZeroMemory(Buffer, FIELD_OFFSET(FILE_FS_VOLUME_INFORMATION, VolumeLabel));
+
     // Fill in the data from the Vcb.
 
     Buffer->VolumeCreationTime.QuadPart = Vcb->VolCreationTime;
@@ -244,7 +248,9 @@ UDFQueryFsVolumeInfo(IN PIRP_CONTEXT IrpContext,
 
     // Copy over what we can of the volume label, and adjust *Length
 
-    Buffer->VolumeLabelLength = BytesToCopy;
+    // FastFAT reports the complete label length even on overflow.
+    Buffer->VolumeLabelLength = Vcb->VolIdent.Length;
+    BytesToCopy &= ~(sizeof(WCHAR) - 1);
 
     if (BytesToCopy)
     {
@@ -256,6 +262,32 @@ UDFQueryFsVolumeInfo(IN PIRP_CONTEXT IrpContext,
 
     return Status;
 } // end UDFQueryFsVolumeInfo()
+
+/* A size query must not clear the bitmap writeback flag.  The physical
+ * population cache is invalidated by bitmap mutation, independently of
+ * flushing; metadata and COW counts are collected on every snapshot. */
+static VOID
+UDFQuerySpaceSnapshot(PVCB Vcb, PLONGLONG Total, PLONGLONG Free)
+{
+    LONGLONG TotalUnits, FreeUnits;
+
+    UDFAcquireResourceExclusive(&Vcb->BitMapResource1, TRUE);
+    _SEH2_TRY
+    {
+        TotalUnits = UDFGetTotalSpace(Vcb);
+        FreeUnits = UDFGetFreeSpace(Vcb);
+        Vcb->TotalAllocUnits = TotalUnits;
+        Vcb->FreeAllocUnits = FreeUnits;
+        Vcb->LowFreeSpace = (FreeUnits < 16384);
+        *Total = TotalUnits ? TotalUnits : max(1, Vcb->FSBM_BitCount);
+        *Free = FreeUnits;
+    }
+    _SEH2_FINALLY
+    {
+        UDFReleaseResource(&Vcb->BitMapResource1);
+    }
+    _SEH2_END;
+}
 
 /*
     This routine implements the query volume size call.
@@ -276,23 +308,15 @@ UDFQueryFsSizeInfo(IN PIRP_CONTEXT IrpContext,
 {
     PAGED_CODE();
 
+    if (!Buffer || *Length < sizeof(FILE_FS_SIZE_INFORMATION))
+        return STATUS_INFO_LENGTH_MISMATCH;
+    RtlZeroMemory(Buffer, sizeof(FILE_FS_SIZE_INFORMATION));
+
     UDFPrint(("  UDFQueryFsSizeInfo: \n"));
     //  Fill in the output buffer.
-    if (Vcb->BitmapModified)
-    {
-        Vcb->TotalAllocUnits = Buffer->TotalAllocationUnits.QuadPart = UDFGetTotalSpace(Vcb);
-        Vcb->FreeAllocUnits = Buffer->AvailableAllocationUnits.QuadPart = UDFGetFreeSpace(Vcb);
-        Vcb->BitmapModified = FALSE;
-    }
-    else
-    {
-        Buffer->TotalAllocationUnits.QuadPart = Vcb->TotalAllocUnits;
-        Buffer->AvailableAllocationUnits.QuadPart = Vcb->FreeAllocUnits;
-    }
-    Vcb->LowFreeSpace = (Vcb->FreeAllocUnits < 16384);
-    if (!Buffer->TotalAllocationUnits.QuadPart)
-        Buffer->TotalAllocationUnits.QuadPart = max(1, Vcb->FSBM_BitCount);
-    Buffer->SectorsPerAllocationUnit = Vcb->SectorSize >> Vcb->SectorShift;
+    UDFQuerySpaceSnapshot(Vcb, &Buffer->TotalAllocationUnits.QuadPart,
+                          &Buffer->AvailableAllocationUnits.QuadPart);
+    Buffer->SectorsPerAllocationUnit = 1;
     Buffer->BytesPerSector = Vcb->SectorSize;
 
     UDFPrint(("  Space: Total %I64x, Free %I64x\n",
@@ -323,24 +347,16 @@ UDFQueryFsFullSizeInfo(IN PIRP_CONTEXT IrpContext,
 {
     PAGED_CODE();
 
+    if (!Buffer || *Length < sizeof(FILE_FS_FULL_SIZE_INFORMATION))
+        return STATUS_INFO_LENGTH_MISMATCH;
+    RtlZeroMemory(Buffer, sizeof(FILE_FS_FULL_SIZE_INFORMATION));
+
     UDFPrint(("  UDFQueryFsFullSizeInfo: \n"));
     //  Fill in the output buffer.
-    if (Vcb->BitmapModified)
-    {
-        Vcb->TotalAllocUnits = Buffer->TotalAllocationUnits.QuadPart = UDFGetTotalSpace(Vcb);
-        Vcb->FreeAllocUnits = Buffer->CallerAvailableAllocationUnits.QuadPart =
-            Buffer->ActualAvailableAllocationUnits.QuadPart = UDFGetFreeSpace(Vcb);
-        Vcb->BitmapModified = FALSE;
-    }
-    else
-    {
-        Buffer->TotalAllocationUnits.QuadPart = Vcb->TotalAllocUnits;
-        Buffer->CallerAvailableAllocationUnits.QuadPart =
-            Buffer->ActualAvailableAllocationUnits.QuadPart = Vcb->FreeAllocUnits;
-    }
-    if (!Buffer->TotalAllocationUnits.QuadPart)
-        Buffer->TotalAllocationUnits.QuadPart = max(1, Vcb->FSBM_BitCount);
-    Buffer->SectorsPerAllocationUnit = Vcb->SectorSize >> Vcb->SectorShift;
+    UDFQuerySpaceSnapshot(Vcb, &Buffer->TotalAllocationUnits.QuadPart,
+                          &Buffer->ActualAvailableAllocationUnits.QuadPart);
+    Buffer->CallerAvailableAllocationUnits = Buffer->ActualAvailableAllocationUnits;
+    Buffer->SectorsPerAllocationUnit = 1;
     Buffer->BytesPerSector = Vcb->SectorSize;
 
     UDFPrint(("  Space: Total %I64x, Free %I64x\n",
@@ -370,6 +386,10 @@ UDFQueryFsDeviceInfo(IN PIRP_CONTEXT IrpContext,
                      IN OUT PULONG Length)
 {
     PAGED_CODE();
+
+    if (!Buffer || *Length < sizeof(FILE_FS_DEVICE_INFORMATION))
+        return STATUS_INFO_LENGTH_MISMATCH;
+    RtlZeroMemory(Buffer, sizeof(FILE_FS_DEVICE_INFORMATION));
 
     UDFPrint(("  UDFQueryFsDeviceInfo: \n"));
     //  Update the output buffer.
@@ -417,6 +437,10 @@ UDFQueryFsAttributeInfo(IN PIRP_CONTEXT IrpContext,
     ULONG FsTypeTitleLen;
 
     PAGED_CODE();
+
+    if (!Buffer || *Length < FIELD_OFFSET(FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName))
+        return STATUS_INFO_LENGTH_MISMATCH;
+    RtlZeroMemory(Buffer, FIELD_OFFSET(FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName));
     UDFPrint(("  UDFQueryFsAttributeInfo: \n"));
     //  Fill out the fixed portion of the buffer.
     Buffer->FileSystemAttributes =
@@ -428,8 +452,6 @@ UDFQueryFsAttributeInfo(IN PIRP_CONTEXT IrpContext,
     Buffer->MaximumComponentNameLength = UDF_X_NAME_LEN - 1;
 
     *Length -= FIELD_OFFSET(FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName);
-    //  Make sure we can copy full unicode characters.
-    *Length &= ~1;
     //  Determine how much of the file system name will fit.
 
 #define UDF_FS_TITLE_UDF L"UDF"
@@ -453,6 +475,7 @@ UDFQueryFsAttributeInfo(IN PIRP_CONTEXT IrpContext,
         Status = STATUS_BUFFER_OVERFLOW;
     }
 
+    BytesToCopy &= ~(sizeof(WCHAR) - 1);
     *Length -= BytesToCopy;
     //  Do the file system name.
     Buffer->FileSystemNameLength = BytesToCopy;
@@ -503,29 +526,6 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
     ASSERT_FCB(Fcb);
     ASSERT_VCB(Vcb);
 
-    if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
-    {
-
-        if (Vcb->VcbState & VCB_STATE_MEDIA_WRITE_PROTECT)
-        {
-
-            Status = STATUS_MEDIA_WRITE_PROTECTED;
-        }
-        else if (Vcb->VcbState & VCB_STATE_MOUNTED_DIRTY)
-        {
-
-            Status = STATUS_VOLUME_DIRTY;
-        }
-        else
-        {
-
-            Status = STATUS_ACCESS_DENIED;
-        }
-
-        UDFCompleteRequest(IrpContext, Irp, Status);
-        return Status;
-    }
-
     // Acquire the Vcb for this volume.
 
     UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
@@ -535,6 +535,23 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
     _SEH2_TRY
     {
 
+        UDFVerifyVcb(IrpContext, Vcb);
+
+        Status = UDFVolumeWriteFailureStatus(Vcb);
+        if (!NT_SUCCESS(Status))
+        {
+            // A previous uncertain write must remain visible.
+        }
+        else if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
+        {
+            if (Vcb->VcbState & VCB_STATE_MEDIA_WRITE_PROTECT)
+                Status = STATUS_MEDIA_WRITE_PROTECTED;
+            else if (Vcb->VcbState & VCB_STATE_MOUNTED_DIRTY)
+                Status = STATUS_VOLUME_DIRTY;
+            else
+                Status = STATUS_ACCESS_DENIED;
+        }
+        else
         switch (FsInformationClass)
         {
 
@@ -555,8 +572,8 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
                 break;
         }
 
-        //  Set the information field to the number of bytes actually filled in
-        Irp->IoStatus.Information = IrpSp->Parameters.SetVolume.Length - Length;
+        // Set-volume requests do not return output bytes (FastFAT).
+        Irp->IoStatus.Information = 0;
     }
     _SEH2_FINALLY
     {
@@ -583,7 +600,14 @@ UDFSetLabelInfo(IN PIRP_CONTEXT IrpContext,
 {
     PAGED_CODE();
 
+    PWCHAR NewLabel, Label;
+    ULONG Characters, i, Width = 1;
+
     UDFPrint(("  UDFSetLabelInfo: \n"));
+    if (!Buffer || *Length < FIELD_OFFSET(FILE_FS_LABEL_INFORMATION, VolumeLabel) ||
+        Buffer->VolumeLabelLength > *Length - FIELD_OFFSET(FILE_FS_LABEL_INFORMATION, VolumeLabel) ||
+        (Buffer->VolumeLabelLength & (sizeof(WCHAR) - 1)))
+        return STATUS_INVALID_PARAMETER;
     if (Buffer->VolumeLabelLength > UDF_VOL_LABEL_LEN * sizeof(WCHAR))
     {
         // Too long Volume Label... NT doesn't like it
@@ -591,17 +615,34 @@ UDFSetLabelInfo(IN PIRP_CONTEXT IrpContext,
         return STATUS_INVALID_VOLUME_LABEL;
     }
 
+    // The PVD dstring has 32 bytes, including compression ID and length.
+    // A label must fit that field before publishing an in-memory change.
+    Label = Buffer->VolumeLabel;
+    Characters = Buffer->VolumeLabelLength / sizeof(WCHAR);
+    for (i = 0; i < Characters; i++)
+    {
+        if (Label[i] & 0xff00)
+        {
+            Width = 2;
+            break;
+        }
+    }
+    if (Characters > (sizeof(((struct PrimaryVolDesc *)0)->volIdent) - 2) / Width)
+        return STATUS_INVALID_VOLUME_LABEL;
+
+    // UDF owns a separately allocated Unicode label, unlike FastFAT's VPB
+    // label array. Allocate first so a failed allocation preserves the label.
+    NewLabel = (PWCHAR)MyAllocatePool__(NonPagedPool, Buffer->VolumeLabelLength + sizeof(WCHAR));
+    if (!NewLabel)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlCopyMemory(NewLabel, Buffer->VolumeLabel, Buffer->VolumeLabelLength);
+    NewLabel[Characters] = 0;
     if (Vcb->VolIdent.Buffer)
         MyFreePool__(Vcb->VolIdent.Buffer);
-    Vcb->VolIdent.Buffer =
-        (PWCHAR)MyAllocatePool__(NonPagedPool, Buffer->VolumeLabelLength + sizeof(WCHAR));
-    if (!Vcb->VolIdent.Buffer)
-        return STATUS_INSUFFICIENT_RESOURCES;
+    Vcb->VolIdent.Buffer = NewLabel;
 
     Vcb->VolIdent.Length = (USHORT)Buffer->VolumeLabelLength;
     Vcb->VolIdent.MaximumLength = (USHORT)Buffer->VolumeLabelLength + sizeof(WCHAR);
-    RtlCopyMemory(Vcb->VolIdent.Buffer, &(Buffer->VolumeLabel), Buffer->VolumeLabelLength);
-    Vcb->VolIdent.Buffer[Buffer->VolumeLabelLength / sizeof(WCHAR)] = 0;
     Vcb->VolIdentChanged = TRUE;
     UDFSetModified(Vcb);
 

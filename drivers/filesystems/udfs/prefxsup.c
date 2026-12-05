@@ -260,7 +260,7 @@ UDFInsertPrefix(IN PIRP_CONTEXT IrpContext,
 {
     PLCB Lcb;
     ULONG Flags = 0;
-    USHORT NameLength = 0;
+    ULONG NameLength = 0;
     ULONG AllocationSize;
     PWCHAR NameBuffer;
 
@@ -288,6 +288,9 @@ UDFInsertPrefix(IN PIRP_CONTEXT IrpContext,
     }
 
     AllocationSize = UDF_LCB_BASE_SIZE + NameLength;
+    // Both the counted names and the node byte size use USHORT fields.
+    if (AllocationSize > MAXUSHORT)
+        return NULL;
 
     //
     // Allocate LCB - use lookaside for small allocations
@@ -350,7 +353,7 @@ UDFInsertPrefix(IN PIRP_CONTEXT IrpContext,
     if (NameLength > 0)
     {
         Lcb->NameBuffer = (PVOID)((PUCHAR)Lcb + UDF_LCB_BASE_SIZE);
-        Lcb->FileName.MaximumLength = NameLength;
+        Lcb->FileName.MaximumLength = (USHORT)NameLength;
 
         NameBuffer = (PWCHAR)Lcb->NameBuffer;
 
@@ -766,6 +769,13 @@ UDFBuildFullPathFromLcb(IN PIRP_CONTEXT IrpContext,
 
             if (ComponentLength > 0)
             {
+                // Like full-name construction in create.c, reject lengths
+                // that cannot fit in a UNICODE_STRING, including the NUL.
+                if ((ULONG)TotalLength + ComponentLength + 2 * sizeof(WCHAR) > MAXUSHORT)
+                {
+                    Status = STATUS_INVALID_PARAMETER;
+                    _SEH2_LEAVE;
+                }
                 TotalLength += ComponentLength + sizeof(WCHAR); // +1 for backslash
             }
 
@@ -1303,7 +1313,10 @@ UDFRenameMovePrefix(IN PIRP_CONTEXT IrpContext,
     USHORT NewLength;
     BOOLEAN OldBufferEmbedded;
 
-    if (!Lcb || !NewName || NewName->Length == 0)
+    if (!Lcb || !NewName || !NewName->Buffer || NewName->Length == 0 ||
+        NewName->Length > NewName->MaximumLength ||
+        NewName->Length % sizeof(WCHAR) != 0 ||
+        NewName->Length > MAXUSHORT - sizeof(WCHAR))
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -1363,29 +1376,9 @@ UDFRenameMovePrefix(IN PIRP_CONTEXT IrpContext,
         }
     }
 
-    // Rebuild IgnoreCaseLinkName — upcased version of new name.
-    // Required for IgnoreCase splay tree lookup (Windows opens case-insensitive).
-    {
-        PWCHAR UpcaseBuffer =
-            (PWCHAR)ExAllocatePoolWithTag(PagedPool, NewLength + sizeof(WCHAR), TAG_FILE_NAME);
-        if (UpcaseBuffer)
-        {
-            Lcb->IgnoreCaseLinkName.Buffer = UpcaseBuffer;
-            Lcb->IgnoreCaseLinkName.Length = NewLength;
-            Lcb->IgnoreCaseLinkName.MaximumLength = NewLength + sizeof(WCHAR);
-            RtlCopyMemory(UpcaseBuffer, NewBuffer, NewLength);
-            UpcaseBuffer[NewLength / sizeof(WCHAR)] = 0;
-            RtlUpcaseUnicodeString(&Lcb->IgnoreCaseLinkName, &Lcb->IgnoreCaseLinkName, FALSE);
-        }
-        else
-        {
-            // Allocation failed — clear IgnoreCaseLinkName.
-            // File will still be findable via list fallback.
-            Lcb->IgnoreCaseLinkName.Buffer = NULL;
-            Lcb->IgnoreCaseLinkName.Length = 0;
-            Lcb->IgnoreCaseLinkName.MaximumLength = 0;
-        }
-    }
+    // Reuse the same FastFAT-style uppercase conversion as file open.
+    RtlZeroMemory(&Lcb->IgnoreCaseLinkName, sizeof(Lcb->IgnoreCaseLinkName));
+    (VOID)UDFUpcaseString(&Lcb->IgnoreCaseLinkName, &Lcb->FileName);
 
     // Clear stale ShortName — old 8.3 name is invalid after rename.
     // The embedded buffer data stays in LCB allocation but won't be used.

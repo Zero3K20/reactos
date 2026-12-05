@@ -34,8 +34,8 @@
  * blocks is committed. The old blocks are released only after a file entry
  * built from the new mapping has been written, and then wait two
  * checkpoints like any other free.
- * Repeated writes to a relocated range may reuse its blocks until two
- * checkpoints have committed the new file entry to both metadata regions.
+ * Repeated writes may reuse relocated blocks only before the next
+ * checkpoint; that checkpoint may already publish the new file entry.
  */
 
 #define UDF_COW_UNIT_BLOCKS 8     // 4 KB units with 512-byte blocks
@@ -60,6 +60,16 @@ typedef struct _UDF_COW_FREE
     LONG Gen;          // file data: mapping generation that dropped them
     EXTENT_MAP Map[1]; // terminated copy of a released mapping
 } UDF_COW_FREE, *PUDF_COW_FREE;
+
+/* Optional rollback owner, valid only for a locked, aligned replacement write. */
+typedef struct _UDF_COW_RELOCATION
+{
+    PEXTENT_MAP OldMapping;
+    PEXTENT_MAP InstalledMapping;
+    PEXTENT_MAP Reservation;
+    LONG BuiltGeneration;
+    ULONG Checkpoint; // volume epoch, including COW restarts
+} UDF_COW_RELOCATION, *PUDF_COW_RELOCATION;
 
 typedef struct _UDF_COW_PRIVATE_RANGE
 {
@@ -89,10 +99,14 @@ typedef struct _UDF_COW
     uint8 *Stale;  // per unit bit: the other region is out of date
     uint32 DirtyUnits;
     // Frees wait two checkpoints: Pending collects them, Waiting holds the
-    // ones detached at the previous checkpoint. Guarded by BitMapResource1.
+    // ones detached at the previous checkpoint. Retiring is the cohort
+    // being applied after checkpoint, including the unlocked TRIM window.
+    // All three are guarded by BitMapResource1.
     PUDF_COW_FREE Pending;
     PUDF_COW_FREE Waiting;
+    PUDF_COW_FREE Retiring;
     PETHREAD ApplyThread;
+    PEXTENT_MAP ApplyMap; // single-use immediate release authorization
     BOOLEAN TrimUnsupported;
     BOOLEAN BitmapUsable; // the partition has an on-disk space bitmap
     BOOLEAN AltOnDisk;    // the second region is marked in use on disk
@@ -100,7 +114,7 @@ typedef struct _UDF_COW
     // checkpoint thread
     KEVENT Wake;
     volatile LONG Stop;
-    PVOID Thread;
+    HANDLE Thread;
     ULONG Checkpoints;
     ULONG DataBlocksMoved; // file data written to new blocks
 } UDF_COW, *PUDF_COW;
@@ -117,11 +131,21 @@ UDFCowMetadataLimit(IN PVCB Vcb);
 uint32
 UDFCowReservedBlocks(IN PVCB Vcb);
 
+VOID
+UDFCowFail(IN PVCB Vcb, IN NTSTATUS Status);
+
+NTSTATUS
+UDFCowFailureStatus(IN PVCB Vcb);
+
 NTSTATUS
 UDFCowSync(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb);
 
 NTSTATUS
 UDFCowStop(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb);
+
+NTSTATUS
+UDFCowGrowMetadata(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Blocks,
+                   IN NTSTATUS (*Grow)(PIRP_CONTEXT, PVCB, uint32));
 
 VOID
 UDFCowTeardown(IN PVCB Vcb);
@@ -146,10 +170,18 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN struct FCB *Fcb,
                    IN LONGLONG Offset,
-                   IN ULONG Length);
+                   IN ULONG Length,
+                   OUT NTSTATUS *RelocateStatus,
+                   OUT PUDF_COW_RELOCATION Rollback OPTIONAL);
 
 VOID
-UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old);
+UDFCowRelocateDone(IN PVCB Vcb,
+                   IN PUDF_DATALOC_INFO Dloc,
+                   IN PUDF_COW_FREE Old,
+                   IN PUDF_COW_RELOCATION Rollback,
+                   IN BOOLEAN Completed,
+                   IN BOOLEAN CanUndo,
+                   IN NTSTATUS Status);
 
 VOID
 UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
@@ -162,5 +194,14 @@ UDFCowDataHintInvalidate(IN PUDF_DATALOC_INFO Dloc);
 
 VOID
 UDFCowDataDlocGone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
+
+/* No disk-space release: the publication state of these mappings is unknown. */
+BOOLEAN
+UDFCowDataDiscardState(IN PUDF_DATALOC_INFO Dloc);
+
+#if defined(UDFS_EXPERIMENTAL_COW_PAGING_GATE) && UDFS_EXPERIMENTAL_COW_PAGING_GATE
+BOOLEAN UDFCowPagingEnter(IN PVCB Vcb);
+VOID UDFCowPagingLeave(IN PVCB Vcb);
+#endif
 
 #endif // _UDF_COW_H_

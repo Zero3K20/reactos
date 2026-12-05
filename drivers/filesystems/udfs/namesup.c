@@ -359,32 +359,17 @@ UDFGetFileNameFromFileInfo(IN PUDF_FILE_INFO FileInfo, OUT PUNICODE_STRING FileN
         return STATUS_SUCCESS;
     }
 
-    // Get name length from FileIdent
+    FileName->Buffer = NULL;
+    FileName->Length = FileName->MaximumLength = 0;
+    if (FileInfo->FileIdentLen < sizeof(FILE_IDENT_DESC) ||
+        (uint32)FileIdent->lengthOfImpUse + FileIdent->lengthFileIdent >
+            FileInfo->FileIdentLen - sizeof(FILE_IDENT_DESC))
+        return STATUS_FILE_CORRUPT_ERROR;
     NameLength = FileIdent->lengthFileIdent;
-    if (NameLength == 0)
-    {
-        // Empty name - return empty string
-        FileName->Buffer = NULL;
-        FileName->Length = 0;
-        FileName->MaximumLength = 0;
+    if (!NameLength)
         return STATUS_SUCCESS;
-    }
-
-    // Get pointer to compressed name
-    // Name is stored after FileIdent structure + ImpUse field
     CompressedName = ((uint8 *)(FileIdent + 1)) + FileIdent->lengthOfImpUse;
-
-    // Decompress the name
-    // UDFDecompressUnicode allocates buffer and fills FileName
-    UDFDecompressUnicode(FileName, CompressedName, NameLength, NULL);
-
-    if (!FileName->Buffer)
-    {
-        // Decompression failed
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    return STATUS_SUCCESS;
+    return UDFDecompressUnicode(FileName, CompressedName, NameLength, NULL);
 } // end UDFGetFileNameFromFileInfo()
 
 /*
@@ -408,7 +393,8 @@ NTSTATUS
 UDFUpcaseString(OUT PUNICODE_STRING DestName, IN PUNICODE_STRING SourceName)
 {
     PWCHAR Buffer;
-    ULONG i;
+    NTSTATUS Status;
+    UNICODE_STRING UpperName;
 
     // Validate parameters
     if (!DestName || !SourceName || !SourceName->Buffer)
@@ -425,6 +411,12 @@ UDFUpcaseString(OUT PUNICODE_STRING DestName, IN PUNICODE_STRING SourceName)
         return STATUS_SUCCESS;
     }
 
+    // FatCommonCreate uses RtlUpcaseUnicodeString on a preallocated buffer.
+    if (SourceName->Length > MAXUSHORT - sizeof(WCHAR) ||
+        SourceName->Length % sizeof(WCHAR) != 0 ||
+        SourceName->Length > SourceName->MaximumLength)
+        return STATUS_INVALID_PARAMETER;
+
     // Allocate buffer for uppercase string
     Buffer =
         (PWCHAR)ExAllocatePoolWithTag(PagedPool, SourceName->Length + sizeof(WCHAR), TAG_FILE_NAME);
@@ -436,19 +428,19 @@ UDFUpcaseString(OUT PUNICODE_STRING DestName, IN PUNICODE_STRING SourceName)
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    // Copy and uppercase each character
-    for (i = 0; i < SourceName->Length / sizeof(WCHAR); i++)
+    UpperName.Buffer = Buffer;
+    UpperName.Length = 0;
+    UpperName.MaximumLength = SourceName->Length + sizeof(WCHAR);
+    Status = RtlUpcaseUnicodeString(&UpperName, SourceName, FALSE);
+    if (!NT_SUCCESS(Status))
     {
-        Buffer[i] = RtlUpcaseUnicodeChar(SourceName->Buffer[i]);
+        ExFreePoolWithTag(Buffer, TAG_FILE_NAME);
+        RtlZeroMemory(DestName, sizeof(*DestName));
+        return Status;
     }
 
-    // Null terminate
-    Buffer[i] = 0;
-
-    // Set output string
-    DestName->Buffer = Buffer;
-    DestName->Length = SourceName->Length;
-    DestName->MaximumLength = SourceName->Length + sizeof(WCHAR);
+    Buffer[UpperName.Length / sizeof(WCHAR)] = 0;
+    *DestName = UpperName;
 
     return STATUS_SUCCESS;
 } // end UDFUpcaseString()

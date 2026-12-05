@@ -48,100 +48,35 @@ UDFBitmapFindNextRunSet(IN PRTL_BITMAP BitMapHeader,
 {
     ULONG Size = BitMapHeader->SizeOfBitMap;
     PULONG Buf = BitMapHeader->Buffer;
-    ULONG Idx = FromIndex;
+    ULONG Pos = FromIndex;
 
-    if (Size == 0)
+    /* Bound each word before advancing, including the final partial word.
+       A legacy bitmap can have almost MAXULONG bits. */
+    while (Pos < Size)
     {
-        *StartingRunIndex = Idx;
-        return 0;
-    }
-
-    ULONG LastWord = (Size - 1) >> 5;
-
-    // Phase 1: skip clear bits, find first set bit
-    // Skip partial first word
-    ULONG Word = Idx >> 5;
-    if ((Idx & 31) && Word <= LastWord)
-    {
-        // Mask off bits below Idx within this word
-        ULONG Val = Buf[Word] & ~((1UL << (Idx & 31)) - 1);
+        ULONG Shift = Pos & 31;
+        ULONG Bits = min(32u - Shift, Size - Pos);
+        ULONG Val = Buf[Pos >> 5] >> Shift;
         if (Val)
         {
-            // Found a set bit — count trailing zeros
-            Idx = (Word << 5);
+            ULONG Skip = 0;
             while (!(Val & 1))
             {
                 Val >>= 1;
-                Idx++;
+                Skip++;
             }
-            goto FoundStart;
+            if (Skip < Bits)
+            {
+                Pos += Skip;
+                break;
+            }
         }
-        Idx = (Word + 1) << 5;
-        Word++;
+        Pos += Bits;
     }
-    // Skip whole zero words
-    while (Word <= LastWord && Buf[Word] == 0)
-    {
-        Word++;
-        Idx += 32;
-    }
-    // Scan within the non-zero word
-    if (Word <= LastWord)
-    {
-        ULONG Val = Buf[Word];
-        Idx = Word << 5;
-        while (!(Val & 1))
-        {
-            Val >>= 1;
-            Idx++;
-        }
-    }
-
-FoundStart:
-    if (Idx >= Size)
-    {
-        *StartingRunIndex = Size;
+    *StartingRunIndex = min(Pos, Size);
+    if (Pos >= Size)
         return 0;
-    }
-    *StartingRunIndex = Idx;
-
-    // Phase 2: count consecutive set bits
-    ULONG End = Idx;
-    Word = End >> 5;
-    // Check partial first word
-    if ((End & 31) && Word <= LastWord)
-    {
-        ULONG Val = Buf[Word] >> (End & 31);
-        while ((End & 31) && (Val & 1))
-        {
-            Val >>= 1;
-            End++;
-        }
-        if (End & 31)
-            goto Done; // Run ended mid-word
-        Word++;
-    }
-    // Skip whole 0xFFFFFFFF words
-    while (Word <= LastWord && Buf[Word] == 0xFFFFFFFF)
-    {
-        Word++;
-        End += 32;
-    }
-    // Scan partial word at run end
-    if (Word <= LastWord)
-    {
-        ULONG Val = Buf[Word];
-        while ((Val & 1))
-        {
-            Val >>= 1;
-            End++;
-        }
-    }
-
-Done:
-    if (End > Size)
-        End = Size;
-    return End - Idx;
+    return (ULONG)UDFGetBitmapLen(Buf, Pos, Size);
 }
 
 /*
@@ -152,57 +87,73 @@ Done:
 VOID
 UDFPinBitmapPage(IN PVCB Vcb, IN ULONG Lbn)
 {
-    // Calculate stream byte offset for this LBN
-    ULONG streamOffset = Vcb->BitmapDataOffset + (Lbn >> 3);
-    ULONG pinBase = streamOffset & ~(BITMAP_PIN_GRANULARITY - 1);
-
-    if (Vcb->BitmapBcb && Vcb->BitmapPinnedOffset == pinBase)
-    {
-        // Already pinned at this offset — reuse
-        return;
-    }
-
-    // Unpin current page if any
-    if (Vcb->BitmapBcb)
-    {
-        CcUnpinData(Vcb->BitmapBcb);
-        Vcb->BitmapBcb = NULL;
-    }
-
-    // Calculate pin length
-    ULONG allocEnd = (ULONG)Vcb->BitmapFcb->Header.AllocationSize.QuadPart;
-    ULONG pinEnd = min(pinBase + BITMAP_PIN_GRANULARITY, allocEnd);
-    ULONG pinLength = pinEnd - pinBase;
-
+    ULONGLONG streamOffset, pinBase, pinEnd, dataStart, dataEnd, allocEnd;
+    ULONG pinLength, startLbn, bitCount, dataOffset, bytes;
     LARGE_INTEGER offset;
+    PVOID buffer = NULL;
+    BOOLEAN ScanBlocked;
+
+    if (!Vcb->BitmapFcb || !Vcb->BitmapStreamFileObject ||
+        Lbn >= Vcb->FSBM_BitCount || Lbn / 8 >= Vcb->FSBM_ByteCount ||
+        Vcb->BitmapFcb->Header.AllocationSize.QuadPart <= 0)
+        ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
+
+    streamOffset = (ULONGLONG)Vcb->BitmapDataOffset + Lbn / 8;
+    pinBase = streamOffset & ~((ULONGLONG)BITMAP_PIN_GRANULARITY - 1);
+    allocEnd = Vcb->BitmapFcb->Header.AllocationSize.QuadPart;
+    if (pinBase > MAXULONG || streamOffset >= allocEnd)
+        ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
+
+    if (Vcb->BitmapBcb && Vcb->BitmapPinnedOffset == pinBase &&
+        Vcb->BitmapRtl.Buffer && Lbn >= Vcb->BitmapPageStartLbn &&
+        Lbn - Vcb->BitmapPageStartLbn < Vcb->BitmapPageBitCount)
+        return;
+
+    UDFUnpinBitmapPage(Vcb);
+    pinEnd = min(pinBase + BITMAP_PIN_GRANULARITY, allocEnd);
+    pinLength = (ULONG)(pinEnd - pinBase);
+    dataStart = max((ULONGLONG)Vcb->BitmapDataOffset, pinBase);
+    dataEnd = min(pinEnd, (ULONGLONG)Vcb->BitmapDataOffset + Vcb->FSBM_ByteCount);
+    if (dataStart >= dataEnd || dataStart > streamOffset || streamOffset >= dataEnd ||
+        dataStart - Vcb->BitmapDataOffset > MAXULONG / 8)
+        ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
+
+    startLbn = (ULONG)((dataStart - Vcb->BitmapDataOffset) * 8);
+    if (startLbn >= Vcb->FSBM_BitCount)
+        ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
+    bitCount = min((ULONG)((dataEnd - dataStart) * 8), Vcb->FSBM_BitCount - startLbn);
+    dataOffset = (ULONG)(dataStart - pinBase);
+    bytes = (bitCount / 32 + (bitCount % 32 != 0)) * sizeof(ULONG);
+    // RTL_BITMAP operations can access the entire last ULONG.
+    if ((dataOffset & (sizeof(ULONG) - 1)) || bytes > pinLength - dataOffset ||
+        Lbn - startLbn >= bitCount)
+        ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
+
     offset.QuadPart = pinBase;
-    PVOID buffer;
-
-    CcPinRead(Vcb->BitmapStreamFileObject, &offset, pinLength, TRUE, &Vcb->BitmapBcb, &buffer);
-
-    Vcb->BitmapPinnedData = (PUCHAR)buffer;
-    Vcb->BitmapPinnedOffset = pinBase;
-    Vcb->BitmapPinnedLength = pinLength;
-
-    // Initialize RTL_BITMAP on the bitmap bit data within this pinned region.
-    // The bitmap stream layout: [SBD header (BitmapDataOffset bytes)] [bit data...]
-    // On page 0, skip the SBD header; on other pages, data starts at pinBase.
-    ULONG dataStart = max(Vcb->BitmapDataOffset, pinBase);
-    ULONG dataEnd = min(pinBase + pinLength, Vcb->BitmapDataOffset + Vcb->FSBM_ByteCount);
-
-    PULONG bitmapBits = (PULONG)(Vcb->BitmapPinnedData + (dataStart - pinBase));
-    ULONG startLbn = (dataStart - Vcb->BitmapDataOffset) << 3;
-    ULONG bitCount = (dataEnd - dataStart) << 3;
-
-    // Clamp to total bitmap size
-    if (startLbn + bitCount > Vcb->FSBM_BitCount)
+    ScanBlocked = Vcb->PhysicalFreeCountScanBlocked;
+    Vcb->PhysicalFreeCountScanBlocked = TRUE;
+    _SEH2_TRY
     {
-        bitCount = Vcb->FSBM_BitCount - startLbn;
-    }
+        if (!CcPinRead(Vcb->BitmapStreamFileObject, &offset, pinLength, TRUE,
+                       &Vcb->BitmapBcb, &buffer) || !Vcb->BitmapBcb || !buffer)
+            ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
+        if (((ULONG_PTR)buffer + dataOffset) & (sizeof(ULONG) - 1))
+            ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
 
-    RtlInitializeBitMap(&Vcb->BitmapRtl, bitmapBits, bitCount);
-    Vcb->BitmapPageStartLbn = startLbn;
-    Vcb->BitmapPageBitCount = bitCount;
+        Vcb->BitmapPinnedData = (PUCHAR)buffer;
+        Vcb->BitmapPinnedOffset = (ULONG)pinBase;
+        Vcb->BitmapPinnedLength = pinLength;
+        RtlInitializeBitMap(&Vcb->BitmapRtl, (PULONG)(Vcb->BitmapPinnedData + dataOffset), bitCount);
+        Vcb->BitmapPageStartLbn = startLbn;
+        Vcb->BitmapPageBitCount = bitCount;
+    }
+    _SEH2_FINALLY
+    {
+        Vcb->PhysicalFreeCountScanBlocked = ScanBlocked;
+        if (_SEH2_AbnormalTermination())
+            UDFUnpinBitmapPage(Vcb);
+    }
+    _SEH2_END;
 }
 
 VOID
@@ -210,10 +161,45 @@ UDFUnpinBitmapPage(IN PVCB Vcb)
 {
     if (Vcb->BitmapBcb)
     {
-        CcUnpinData(Vcb->BitmapBcb);
-        Vcb->BitmapBcb = NULL;
-        Vcb->BitmapPinnedData = NULL;
+        BOOLEAN ScanBlocked = Vcb->PhysicalFreeCountScanBlocked;
+        Vcb->PhysicalFreeCountScanBlocked = TRUE;
+        _SEH2_TRY
+        {
+            CcUnpinData(Vcb->BitmapBcb);
+            Vcb->BitmapBcb = NULL;
+        }
+        _SEH2_FINALLY
+        {
+            Vcb->PhysicalFreeCountScanBlocked = ScanBlocked;
+            if (_SEH2_AbnormalTermination())
+                Vcb->PhysicalFreeCountValid = FALSE;
+        }
+        _SEH2_END;
     }
+    Vcb->BitmapPinnedData = NULL;
+    Vcb->BitmapPinnedLength = 0;
+    Vcb->BitmapRtl.Buffer = NULL;
+    Vcb->BitmapRtl.SizeOfBitMap = 0;
+    Vcb->BitmapPageBitCount = 0;
+}
+
+static void
+UDFNotifyBitmapDirty(PVCB Vcb)
+{
+    BOOLEAN ScanBlocked = Vcb->PhysicalFreeCountScanBlocked;
+    Vcb->PhysicalFreeCountScanBlocked = TRUE;
+    Vcb->BitmapModified = TRUE;
+    _SEH2_TRY
+    {
+        CcSetDirtyPinnedData(Vcb->BitmapBcb, NULL);
+    }
+    _SEH2_FINALLY
+    {
+        Vcb->PhysicalFreeCountScanBlocked = ScanBlocked;
+        if (_SEH2_AbnormalTermination())
+            Vcb->PhysicalFreeCountValid = FALSE;
+    }
+    _SEH2_END;
 }
 
 VOID
@@ -221,7 +207,9 @@ UDFDirtyBitmapPage(IN PVCB Vcb)
 {
     if (Vcb->BitmapBcb)
     {
-        CcSetDirtyPinnedData(Vcb->BitmapBcb, NULL);
+        Vcb->PhysicalFreeCountValid = FALSE;
+        ++Vcb->PhysicalFreeCountEpoch;
+        UDFNotifyBitmapDirty(Vcb);
     }
 }
 
@@ -234,12 +222,16 @@ UDFIsBitmapBitFree(IN PVCB Vcb, IN ULONG Lbn)
 {
     BOOLEAN isFree;
 
-    UDFPinBitmapPage(Vcb, Lbn);
-    ULONG idx = Lbn - Vcb->BitmapPageStartLbn;
-    isFree = RtlCheckBit(&Vcb->BitmapRtl, idx) ? TRUE : FALSE;
-    /* A BCB resource belongs to the pinning thread. Never leave a read
-       helper's pin in the VCB for a later request on another thread. */
-    UDFUnpinBitmapPage(Vcb);
+    _SEH2_TRY
+    {
+        UDFPinBitmapPage(Vcb, Lbn);
+        isFree = RtlCheckBit(&Vcb->BitmapRtl, Lbn - Vcb->BitmapPageStartLbn) ? TRUE : FALSE;
+    }
+    _SEH2_FINALLY
+    {
+        UDFUnpinBitmapPage(Vcb);
+    }
+    _SEH2_END;
     return isFree;
 }
 
@@ -250,64 +242,36 @@ UDFIsBitmapBitFree(IN PVCB Vcb, IN ULONG Lbn)
 SIZE_T
 UDFGetCachedBitmapLen(IN PVCB Vcb, IN ULONG Start, IN ULONG Limit)
 {
+    SIZE_T totalLen = 0;
+    ULONG pos = Start;
+    Limit = min(Limit, Vcb->FSBM_BitCount);
     if (Start >= Limit)
         return 0;
 
-    SIZE_T totalLen = 0;
-    ULONG pos = Start;
-
-    while (pos < Limit)
+    _SEH2_TRY
     {
-        UDFPinBitmapPage(Vcb, pos);
-
-        ULONG localIdx = pos - Vcb->BitmapPageStartLbn;
-        ULONG pageEnd = min(Vcb->BitmapPageStartLbn + Vcb->BitmapPageBitCount, Limit);
-
-        // Find run of set (free) bits starting at localIdx
-        ULONG runStartIdx;
-        ULONG runLen = UDFBitmapFindNextRunSet(&Vcb->BitmapRtl, localIdx, &runStartIdx);
-
-        // If the run doesn't start at our position, the bit at pos is not free
-        if (runLen == 0 || runStartIdx != localIdx)
+        while (pos < Limit)
         {
-            break;
+            ULONG localIdx, pageEnd, runLen;
+            UDFPinBitmapPage(Vcb, pos);
+            localIdx = pos - Vcb->BitmapPageStartLbn;
+            pageEnd = min(Vcb->BitmapPageStartLbn + Vcb->BitmapPageBitCount, Limit);
+            if (!RtlCheckBit(&Vcb->BitmapRtl, localIdx))
+                break;
+            runLen = (ULONG)UDFGetBitmapLen(Vcb->BitmapRtl.Buffer, localIdx,
+                                           pageEnd - Vcb->BitmapPageStartLbn);
+            totalLen += runLen;
+            pos += runLen;
+            if (pos < pageEnd)
+                break;
         }
-
-        // Clamp to page/limit boundary
-        ULONG maxBits = pageEnd - pos;
-        if (runLen > maxBits)
-            runLen = maxBits;
-
-        totalLen += runLen;
-        pos += runLen;
-
-        // If run ended before page boundary, the next bit is used — stop
-        if (pos < pageEnd)
-            break;
     }
-
-    UDFUnpinBitmapPage(Vcb);
-    return totalLen;
-}
-
-static ULONG
-UDFCountFreeBits(IN PRTL_BITMAP Bitmap, IN ULONG Start, IN ULONG Count)
-{
-    ULONG i = 0, n = 0;
-
-    if (RtlAreBitsClear(Bitmap, Start, Count))
-        return 0;
-
-    if (RtlAreBitsSet(Bitmap, Start, Count))
-        return Count;
-
-    for (i = 0; i < Count; i++)
+    _SEH2_FINALLY
     {
-        if (RtlCheckBit(Bitmap, Start + i))
-            n++;
+        UDFUnpinBitmapPage(Vcb);
     }
-
-    return n;
+    _SEH2_END;
+    return totalLen;
 }
 
 /*
@@ -382,7 +346,11 @@ uint32 __fastcall UDFMetadataLbaToPhys(IN PVCB Vcb, IN uint32 Lbn, OUT PSIZE_T A
     SIZE_T avail;
     uint32 lba, flags;
 
-    if (!Vcb->MetadataFileInfo || !Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping)
+    if (AvailLength)
+        *AvailLength = 0;
+    if (!Vcb->MetadataFileInfo || !Vcb->MetadataFileInfo->Dloc ||
+        !Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping ||
+        Vcb->SectorShift >= 30 || Vcb->SectorSize != (1UL << Vcb->SectorShift))
         return LBA_OUT_OF_EXTENT;
 
     lba = UDFExtentOffsetToLba(Vcb,
@@ -393,7 +361,8 @@ uint32 __fastcall UDFMetadataLbaToPhys(IN PVCB Vcb, IN uint32 Lbn, OUT PSIZE_T A
                                &flags,
                                NULL);
 
-    if ((lba == LBA_OUT_OF_EXTENT) || (flags == EXTENT_NOT_RECORDED_NOT_ALLOCATED))
+    if (lba >= LBA_NOT_ALLOCATED || flags == EXTENT_NOT_RECORDED_NOT_ALLOCATED ||
+        flags == EXTENT_NEXT_EXTENT_ALLOCDESC)
     {
         AdPrint(("UDFMetadataLbaToPhys: Metadata File does not have lbn %x\n", Lbn));
         return LBA_OUT_OF_EXTENT;
@@ -408,23 +377,29 @@ uint32 __fastcall UDFMetadataLbaToPhys(IN PVCB Vcb, IN uint32 Lbn, OUT PSIZE_T A
 uint32 __fastcall UDFPhysLbaToMetadata(IN PVCB Vcb, IN uint32 Lba)
 {
     PEXTENT_MAP Map;
+    uint64 off = 0;
+    uint32 Shift = Vcb->SectorShift;
 
-    if (!Vcb->MetadataFileInfo || !(Map = Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping))
+    if (!Vcb->MetadataFileInfo || !Vcb->MetadataFileInfo->Dloc ||
+        !(Map = Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping) ||
+        Shift >= 30 || Vcb->SectorSize != (1UL << Shift))
         return LBA_OUT_OF_EXTENT;
-
-    uint32 len, off = 0;
 
     for (; Map->extLength; Map++)
     {
-        len = (Map->extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
-
-        if (((Map->extLength >> 30) != EXTENT_NOT_RECORDED_NOT_ALLOCATED) &&
-            (Map->extLocation <= Lba) && (Lba < Map->extLocation + len))
-            return off + (Lba - Map->extLocation);
-
-        off += len;
+        uint32 Bytes = Map->extLength & UDF_EXTENT_LENGTH_MASK;
+        uint32 Type = Map->extLength >> 30;
+        uint32 Blocks;
+        if (!Bytes || (Bytes & (Vcb->SectorSize - 1)) || Type == EXTENT_NEXT_EXTENT_ALLOCDESC)
+            return LBA_OUT_OF_EXTENT;
+        Blocks = Bytes >> Shift;
+        if (off + Blocks > LBA_NOT_ALLOCATED)
+            return LBA_OUT_OF_EXTENT;
+        if (Type != EXTENT_NOT_RECORDED_NOT_ALLOCATED &&
+            Lba >= Map->extLocation && Lba - Map->extLocation < Blocks)
+            return (uint32)(off + Lba - Map->extLocation);
+        off += Blocks;
     }
-
     return LBA_OUT_OF_EXTENT;
 }
 
@@ -457,70 +432,115 @@ UDFAllocAlignedMetadataRun(IN PIRP_CONTEXT IrpContext,
     uint32 searchStart, runStart, runLength, candidate, remainder;
     NTSTATUS status = STATUS_DISK_FULL;
     LARGE_INTEGER phaseStart;
+    BOOLEAN reservationStarted = FALSE, uncertain = FALSE;
 
     ExtInfo->Mapping = NULL;
     ExtInfo->Length = 0;
     ExtInfo->Offset = 0;
-    if (PhysEnd <= PhysStart || Blocks > PhysEnd - PhysStart)
+    *AllocStart = 0;
+    if (!Align || !Blocks || PhysEnd <= PhysStart || Blocks > PhysEnd - PhysStart)
         return status;
-
-    UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
-    searchStart = PhysStart;
-    while (searchStart <= PhysEnd - Blocks)
+    if (Vcb->SectorShift >= 30 || Blocks > (UDF_EXTENT_LENGTH_MASK >> Vcb->SectorShift))
+        return STATUS_INVALID_PARAMETER;
+    if (!UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE))
+        return STATUS_CANT_WAIT;
+    _SEH2_TRY
     {
-        phaseStart = KeQueryPerformanceCounter(NULL);
-        runStart = (uint32)UDFFindMinSuitableExtent(Vcb,
-                                                    Blocks,
-                                                    searchStart,
-                                                    PhysEnd,
-                                                    &runLength,
-                                                    EXTENT_FLAG_IGNORE_HINT);
-        Profile->ScanTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
-        Profile->ScanCalls++;
-        if (runLength < Blocks)
-            break;
-        if (runStart < searchStart || runStart >= PhysEnd || runLength > PhysEnd - runStart)
+        searchStart = PhysStart;
+        while (searchStart <= PhysEnd - Blocks)
         {
-            status = STATUS_FILE_CORRUPT_ERROR;
-            break;
-        }
+            phaseStart = KeQueryPerformanceCounter(NULL);
+            runStart = (uint32)UDFFindMinSuitableExtent(Vcb,
+                                                        Blocks,
+                                                        searchStart,
+                                                        PhysEnd,
+                                                        &runLength,
+                                                        EXTENT_FLAG_IGNORE_HINT);
+            Profile->ScanTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
+            Profile->ScanCalls++;
+            if (runLength < Blocks)
+                break;
+            if (runStart < searchStart || runStart >= PhysEnd || runLength > PhysEnd - runStart)
+            {
+                status = STATUS_FILE_CORRUPT_ERROR;
+                break;
+            }
 
-        candidate = runStart;
-        remainder = (candidate - PhysStart) % Align;
-        if (remainder && Align - remainder > runLength - Blocks)
-        {
-            Profile->AlignmentRejects++;
+            candidate = runStart;
+            remainder = (candidate - PhysStart) % Align;
+            if (remainder && Align - remainder > runLength - Blocks)
+            {
+                Profile->AlignmentRejects++;
+                searchStart = runStart + runLength;
+                continue;
+            }
+            if (remainder)
+                candidate += Align - remainder;
+            phaseStart = KeQueryPerformanceCounter(NULL);
+            reservationStarted = TRUE;
+            status = UDFAllocFreeExtent(IrpContext,
+                                        Vcb,
+                                        ((int64)Blocks) << Vcb->SectorShift,
+                                        candidate,
+                                        candidate + Blocks,
+                                        ExtInfo,
+                                        EXTENT_FLAG_VERIFY);
+            Profile->AllocateTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
+            Profile->AllocateCalls++;
+            // Growth, COW start and COW widen all require one exactly
+            // sized unrecorded physical run. Never release or publish an
+            // allocator result whose ownership/completion is uncertain.
+            if (status == STATUS_PENDING || (!NT_SUCCESS(status) && ExtInfo->Mapping))
+            {
+                status = STATUS_IO_DEVICE_ERROR;
+                uncertain = TRUE;
+                break;
+            }
+            if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
+            {
+                status = NT_SUCCESS(status) ? STATUS_MEDIA_WRITE_PROTECTED : status;
+                uncertain = ExtInfo->Mapping != NULL;
+                break;
+            }
+            if (NT_SUCCESS(status))
+            {
+                if (!ExtInfo->Mapping || !candidate || ExtInfo->Offset ||
+                    ExtInfo->Length != ((int64)Blocks << Vcb->SectorShift) ||
+                    ExtInfo->Mapping[0].extLocation != candidate ||
+                    ExtInfo->Mapping[0].extLength != ((Blocks << Vcb->SectorShift) |
+                        ((uint32)EXTENT_NOT_RECORDED_ALLOCATED << 30)) ||
+                    ExtInfo->Mapping[1].extLength || ExtInfo->Mapping[1].extLocation)
+                {
+                    status = STATUS_FILE_CORRUPT_ERROR;
+                    uncertain = TRUE;
+                    break;
+                }
+                *AllocStart = candidate;
+                break;
+            }
+            reservationStarted = FALSE;
+            if (status != STATUS_DISK_FULL)
+                break;
             searchStart = runStart + runLength;
-            continue;
         }
-        if (remainder)
-            candidate += Align - remainder;
-        phaseStart = KeQueryPerformanceCounter(NULL);
-        status = UDFAllocFreeExtent(IrpContext,
-                                    Vcb,
-                                    ((int64)Blocks) << Vcb->SectorShift,
-                                    candidate,
-                                    candidate + Blocks,
-                                    ExtInfo,
-                                    EXTENT_FLAG_VERIFY);
-        Profile->AllocateTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
-        Profile->AllocateCalls++;
-        if (NT_SUCCESS(status))
-        {
-            *AllocStart = candidate;
-            break;
-        }
-        if (ExtInfo->Mapping)
-        {
-            UDFMarkSpaceAsXXX(Vcb, 0, ExtInfo->Mapping, AS_DISCARDED);
-            MyFreePool__(ExtInfo->Mapping);
-            ExtInfo->Mapping = NULL;
-        }
-        if (status != STATUS_DISK_FULL)
-            break;
-        searchStart = runStart + runLength;
     }
-    UDFReleaseResource(&(Vcb->BitMapResource1));
+    _SEH2_FINALLY
+    {
+        PEXTENT_MAP abandoned = NULL;
+        if (uncertain || (_SEH2_AbnormalTermination() && reservationStarted))
+        {
+            abandoned = ExtInfo->Mapping;
+            ExtInfo->Mapping = NULL;
+            ExtInfo->Length = ExtInfo->Offset = 0;
+            *AllocStart = 0;
+            Vcb->PhysicalFreeCountValid = FALSE;
+            UDFCowFail(Vcb, NT_SUCCESS(status) ? STATUS_IO_DEVICE_ERROR : status);
+        }
+        UDFReleaseResource(&(Vcb->BitMapResource1));
+        if (abandoned)
+            MyFreePool__(abandoned);
+    }
+    _SEH2_END;
     return status;
 }
 
@@ -556,12 +576,27 @@ UDFAllocAlignedRun(IN PIRP_CONTEXT IrpContext,
     return status;
 }
 
+/* Metadata growth publishes multiple dependent structures. A successful
+ * synchronous stage is not sufficient if it also latched a volume error. */
+static NTSTATUS
+UDFMetadataGrowthStatus(PVCB Vcb, NTSTATUS Status)
+{
+    if (Status == STATUS_PENDING)
+        return STATUS_IO_DEVICE_ERROR;
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = UDFVolumeWriteFailureStatus(Vcb);
+    if (NT_SUCCESS(Status) && (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY))
+        Status = STATUS_MEDIA_WRITE_PROTECTED;
+    return Status;
+}
+
 static NTSTATUS
 UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 RequestedBlocks)
 {
     uint32 unit, align, grow, preferredGrow, minGrow, maxGrow, nextGrow, fallbacks = 0;
     uint32 oldBlocks, newBlocks, oldMapBytes;
-    uint32 newBitmapBytes, physStart, physEnd, candidate, mirrorCandidate, i;
+    uint32 newBitmapBytes, bitmapCapacity, physStart, physEnd, candidate, mirrorCandidate, i;
     uint32 mainMapBytes, mirrorMapBytes;
     BOOLEAN duplicate;
     PCHAR newBitmap = NULL;
@@ -575,23 +610,42 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     UDF_METADATA_GROWTH_PROFILE profile;
     LARGE_INTEGER frequency, growthStart, phaseStart;
     BOOLEAN profileStarted = FALSE, commitStarted = FALSE;
+    BOOLEAN reservationStarted = FALSE, bitmapHeld = FALSE;
+    int64 oldBytes;
+
+    physical.Mapping = physicalMirror.Mapping = NULL;
+    candidate = mirrorCandidate = 0;
 
     if (!Vcb->MetadataFileInfo || !Vcb->MetadataMirrorFileInfo || !Vcb->MetadataBitmapFileInfo ||
-        !Vcb->MetadataPendingAlloc)
+        !Vcb->MetadataPendingAlloc || !Vcb->MetadataBitmap || !Vcb->Partitions ||
+        Vcb->MetadataRef >= Vcb->PartitionMaps || Vcb->MetadataPhysRef >= Vcb->PartitionMaps ||
+        !Vcb->MetadataFileInfo->Dloc || !Vcb->MetadataMirrorFileInfo->Dloc ||
+        Vcb->SectorShift >= 29 || Vcb->SectorSize != (1UL << Vcb->SectorShift))
         return STATUS_NOT_SUPPORTED;
+
+    status = UDFMetadataGrowthStatus(Vcb, STATUS_SUCCESS);
+    if (!NT_SUCCESS(status))
+        return status;
+    status = STATUS_DISK_FULL;
 
     duplicate = (Vcb->MetadataFlags & UDF_METADATA_DUPLICATED) != 0;
     oldBlocks = Vcb->MetadataBitCount;
-    if (oldBlocks != Vcb->Partitions[Vcb->MetadataRef].PartitionLen ||
-        oldBlocks != (uint32)(UDFGetFileSize(Vcb->MetadataFileInfo) >> Vcb->SectorShift) ||
-        oldBlocks != (uint32)(UDFGetFileSize(Vcb->MetadataMirrorFileInfo) >> Vcb->SectorShift))
+    oldBytes = (int64)oldBlocks << Vcb->SectorShift;
+    if (!oldBlocks || oldBlocks != Vcb->Partitions[Vcb->MetadataRef].PartitionLen ||
+        oldBytes != UDFGetFileSize(Vcb->MetadataFileInfo) ||
+        oldBytes != UDFGetFileSize(Vcb->MetadataMirrorFileInfo) ||
+        Vcb->MetadataBitmapByteCount < oldBlocks / 8 + (oldBlocks % 8 != 0))
         return STATUS_FILE_CORRUPT_ERROR;
 
     oldMainMap = Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping;
     oldMirrorMap = Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping;
     mainMapBytes = UDFGetMappingLength(oldMainMap);
     mirrorMapBytes = UDFGetMappingLength(oldMirrorMap);
-    if (!mainMapBytes || mirrorMapBytes != mainMapBytes)
+    if (!oldMainMap || !oldMirrorMap || oldMainMap == oldMirrorMap ||
+        mainMapBytes < 2 * sizeof(EXTENT_MAP) || mirrorMapBytes != mainMapBytes ||
+        mainMapBytes > MAXULONG - MY_HEAP_ALIGN - sizeof(EXTENT_MAP) ||
+        UDFGetExtentLength(oldMainMap) != oldBytes ||
+        UDFGetExtentLength(oldMirrorMap) != oldBytes)
         return STATUS_NOT_SUPPORTED;
     for (i = 0; i < mainMapBytes / sizeof(EXTENT_MAP); i++)
     {
@@ -629,305 +683,428 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
         return STATUS_DISK_FULL;
     newBlocks = oldBlocks + grow;
     newBitmapBytes = (newBlocks >> 3) + ((newBlocks & 7) != 0);
-    newBitmapBytes = max(newBitmapBytes, Vcb->MetadataBitmapByteCount);
+    bitmapCapacity = newBitmapBytes = max(newBitmapBytes, Vcb->MetadataBitmapByteCount);
 
-    newBitmap = (PCHAR)DbgAllocatePool(NonPagedPool, newBitmapBytes);
-    newPendingAlloc = (PCHAR)DbgAllocatePool(NonPagedPool, newBitmapBytes);
-    zeroBuffer = (int8 *)DbgAllocatePool(NonPagedPool, Vcb->SectorSize * 8);
-    mainMap = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool,
-                                               mainMapBytes + sizeof(EXTENT_MAP),
-                                               MEM_EXTMAP_TAG);
-    mirrorMap = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool,
-                                                 mirrorMapBytes + sizeof(EXTENT_MAP),
-                                                 MEM_EXTMAP_TAG);
-    if (!newBitmap || !newPendingAlloc || !zeroBuffer || !mainMap || !mirrorMap)
+    /* All temporary owners remain local until individually published.
+     * On an exception after allocation begins, keep uncertain disk blocks
+     * reserved, but release memory and any acquired bitmap resource. */
+    _SEH2_TRY
     {
-        status = STATUS_INSUFFICIENT_RESOURCES;
-        goto cleanup;
-    }
-    RtlFillMemory(newBitmap, newBitmapBytes, 0xff);
-    RtlZeroMemory(newPendingAlloc, newBitmapBytes);
-    RtlCopyMemory(newBitmap, Vcb->MetadataBitmap, Vcb->MetadataBitmapByteCount);
-    for (i = oldBlocks; i < newBlocks; i++)
-        newBitmap[i >> 3] |= (uint8)(1 << (i & 7));
-    RtlZeroMemory(zeroBuffer, Vcb->SectorSize * 8);
-
-    physical.Mapping = NULL;
-    physicalMirror.Mapping = NULL;
-    candidate = mirrorCandidate = 0;
-    RtlZeroMemory(&profile, sizeof(profile));
-    growthStart = KeQueryPerformanceCounter(&frequency);
-    profileStarted = TRUE;
-    physStart = UDFPartStart(Vcb, Vcb->MetadataPhysRef);
-    physEnd = UDFPartEnd(Vcb, Vcb->MetadataPhysRef);
-    for (;;)
-    {
-        status = UDFAllocAlignedMetadataRun(IrpContext,
-                                            Vcb,
-                                            grow,
-                                            physStart,
-                                            physEnd,
-                                            align,
-                                            &physical,
-                                            &candidate,
-                                            &profile);
-        if (!NT_SUCCESS(status))
+        newBitmap = (PCHAR)DbgAllocatePool(NonPagedPool, newBitmapBytes);
+        newPendingAlloc = (PCHAR)DbgAllocatePool(NonPagedPool, newBitmapBytes);
+        zeroBuffer = (int8 *)DbgAllocatePool(NonPagedPool, Vcb->SectorSize * 8);
+        mainMap = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool,
+                                                   mainMapBytes + sizeof(EXTENT_MAP),
+                                                   MEM_EXTMAP_TAG);
+        mirrorMap = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool,
+                                                     mirrorMapBytes + sizeof(EXTENT_MAP),
+                                                     MEM_EXTMAP_TAG);
+        if (!newBitmap || !newPendingAlloc || !zeroBuffer || !mainMap || !mirrorMap)
         {
-            if (physical.Mapping)
-            {
-                status = STATUS_FILE_CORRUPT_ERROR;
-                goto release_physical;
-            }
-            if (status == STATUS_DISK_FULL)
-                goto reduce_growth;
+            status = STATUS_INSUFFICIENT_RESOURCES;
             goto cleanup;
         }
-        if (!physical.Mapping)
-        {
-            status = STATUS_DISK_FULL;
-            goto reduce_growth;
-        }
-        if (physical.Mapping[0].extLocation != candidate || physical.Mapping[1].extLength)
+        RtlFillMemory(newBitmap, newBitmapBytes, 0xff);
+        RtlZeroMemory(newPendingAlloc, newBitmapBytes);
+        RtlZeroMemory(zeroBuffer, Vcb->SectorSize * 8);
+
+        RtlZeroMemory(&profile, sizeof(profile));
+        growthStart = KeQueryPerformanceCounter(&frequency);
+        profileStarted = TRUE;
+        physStart = UDFPartStart(Vcb, Vcb->MetadataPhysRef);
+        physEnd = UDFPartEnd(Vcb, Vcb->MetadataPhysRef);
+        if (physEnd <= physStart)
         {
             status = STATUS_FILE_CORRUPT_ERROR;
-            goto release_physical;
+            goto cleanup;
         }
-
-        // Duplicated metadata requires a second, disjoint physical allocation.
-        // Its recorded AD has the same logical length as the primary AD.
-        mirrorCandidate = candidate;
-        if (duplicate)
+        for (;;)
         {
+            reservationStarted = TRUE;
             status = UDFAllocAlignedMetadataRun(IrpContext,
                                                 Vcb,
                                                 grow,
                                                 physStart,
                                                 physEnd,
                                                 align,
-                                                &physicalMirror,
-                                                &mirrorCandidate,
+                                                &physical,
+                                                &candidate,
                                                 &profile);
+            if (status == STATUS_PENDING)
+            {
+                status = STATUS_IO_DEVICE_ERROR;
+                goto failed_after_commit;
+            }
             if (!NT_SUCCESS(status))
             {
+                if (physical.Mapping)
+                {
+                    status = STATUS_FILE_CORRUPT_ERROR;
+                    goto failed_after_commit;
+                }
+                if (!NT_SUCCESS(UDFMetadataGrowthStatus(Vcb, STATUS_SUCCESS)))
+                    goto failed_after_commit;
                 if (status == STATUS_DISK_FULL)
-                    goto release_and_reduce_growth;
-                goto release_physical;
+                    goto reduce_growth;
+                goto cleanup;
             }
-            if (!physicalMirror.Mapping)
-            {
-                status = STATUS_DISK_FULL;
-                goto release_and_reduce_growth;
-            }
-            if (physicalMirror.Mapping[0].extLocation != mirrorCandidate ||
-                physicalMirror.Mapping[1].extLength ||
-                (mirrorCandidate < candidate + grow && candidate < mirrorCandidate + grow))
+            if (!physical.Mapping)
             {
                 status = STATUS_FILE_CORRUPT_ERROR;
-                goto release_physical;
+                goto failed_after_commit;
             }
-        }
-        break;
+            if (candidate < physStart || candidate >= physEnd || grow > physEnd - candidate ||
+                physical.Mapping[0].extLocation != candidate ||
+                (physical.Mapping[0].extLength & UDF_EXTENT_LENGTH_MASK) != (grow << Vcb->SectorShift) ||
+                physical.Mapping[1].extLength)
+            {
+                status = STATUS_FILE_CORRUPT_ERROR;
+                goto failed_after_commit;
+            }
 
-    release_and_reduce_growth:
-        if (physicalMirror.Mapping)
-        {
-            UDFMarkSpaceAsXXX(Vcb, 0, physicalMirror.Mapping, AS_DISCARDED);
-            MyFreePool__(physicalMirror.Mapping);
-            physicalMirror.Mapping = NULL;
-        }
-        UDFMarkSpaceAsXXX(Vcb, 0, physical.Mapping, AS_DISCARDED);
-        MyFreePool__(physical.Mapping);
-        physical.Mapping = NULL;
-    reduce_growth:
-        if (grow <= minGrow)
-            goto cleanup;
-        nextGrow = max(minGrow, (grow / 2 / unit) * unit);
-        if (nextGrow >= grow)
-        {
+            status = UDFMetadataGrowthStatus(Vcb, STATUS_SUCCESS);
+            if (!NT_SUCCESS(status))
+                goto failed_after_commit;
+
+            // Duplicated metadata requires a second, disjoint physical allocation.
+            // Its recorded AD has the same logical length as the primary AD.
+            mirrorCandidate = candidate;
+            if (duplicate)
+            {
+                status = UDFAllocAlignedMetadataRun(IrpContext,
+                                                    Vcb,
+                                                    grow,
+                                                    physStart,
+                                                    physEnd,
+                                                    align,
+                                                    &physicalMirror,
+                                                    &mirrorCandidate,
+                                                    &profile);
+                if (status == STATUS_PENDING)
+                {
+                    status = STATUS_IO_DEVICE_ERROR;
+                    goto failed_after_commit;
+                }
+                if (!NT_SUCCESS(status))
+                {
+                    if (physicalMirror.Mapping ||
+                        !NT_SUCCESS(UDFMetadataGrowthStatus(Vcb, STATUS_SUCCESS)))
+                        goto failed_after_commit;
+                    if (status == STATUS_DISK_FULL)
+                        goto release_and_reduce_growth;
+                    if (status == STATUS_INSUFFICIENT_RESOURCES || status == STATUS_CANT_WAIT)
+                        goto rollback_private;
+                    goto failed_after_commit;
+                }
+                if (!physicalMirror.Mapping)
+                {
+                    status = STATUS_FILE_CORRUPT_ERROR;
+                    goto failed_after_commit;
+                }
+                if (mirrorCandidate < physStart || mirrorCandidate >= physEnd ||
+                    grow > physEnd - mirrorCandidate ||
+                    physicalMirror.Mapping[0].extLocation != mirrorCandidate ||
+                    (physicalMirror.Mapping[0].extLength & UDF_EXTENT_LENGTH_MASK) != (grow << Vcb->SectorShift) ||
+                    physicalMirror.Mapping[1].extLength ||
+                    (mirrorCandidate < candidate + grow && candidate < mirrorCandidate + grow))
+                {
+                    status = STATUS_FILE_CORRUPT_ERROR;
+                    goto failed_after_commit;
+                }
+            }
+            break;
+
+        release_and_reduce_growth:
+            UDFMarkSpaceAsXXX(Vcb, 0, physical.Mapping, AS_DISCARDED);
+            MyFreePool__(physical.Mapping);
+            physical.Mapping = NULL;
+            status = UDFMetadataGrowthStatus(Vcb, STATUS_SUCCESS);
+            if (!NT_SUCCESS(status))
+                goto failed_after_commit;
             status = STATUS_DISK_FULL;
-            goto cleanup;
+        reduce_growth:
+            if (grow <= minGrow)
+                goto cleanup;
+            nextGrow = max(minGrow, (grow / 2 / unit) * unit);
+            if (nextGrow >= grow)
+            {
+                status = STATUS_DISK_FULL;
+                goto cleanup;
+            }
+            grow = nextGrow;
+            fallbacks++;
         }
-        grow = nextGrow;
-        fallbacks++;
-    }
-    newBlocks = oldBlocks + grow;
-    newBitmapBytes = max((newBlocks >> 3) + ((newBlocks & 7) != 0), Vcb->MetadataBitmapByteCount);
+        newBlocks = oldBlocks + grow;
+        newBitmapBytes = max((newBlocks >> 3) + ((newBlocks & 7) != 0), Vcb->MetadataBitmapByteCount);
+        if (newBitmapBytes > bitmapCapacity)
+        {
+            status = STATUS_FILE_CORRUPT_ERROR;
+            goto failed_after_commit;
+        }
 
-    // Metadata File ADs must describe aligned, recorded allocation units.
-    phaseStart = KeQueryPerformanceCounter(NULL);
-    for (i = 0; i < grow; i += 8)
-    {
-        uint32 chunk = min((uint32)8, grow - i);
-        status = UDFWriteSectors(IrpContext,
-                                 Vcb,
-                                 TRUE,
-                                 candidate + i,
-                                 chunk,
-                                 FALSE,
-                                 zeroBuffer,
-                                 &written);
-        if (!NT_SUCCESS(status) || written != ((SIZE_T)chunk << Vcb->SectorShift))
+        status = UDFMetadataGrowthStatus(Vcb, STATUS_SUCCESS);
+        if (!NT_SUCCESS(status))
+            goto failed_after_commit;
+
+        // Metadata File ADs must describe aligned, recorded allocation units.
+        phaseStart = KeQueryPerformanceCounter(NULL);
+        for (i = 0; i < grow; i += 8)
         {
-            if (NT_SUCCESS(status))
-                status = STATUS_IO_DEVICE_ERROR;
-            profile.ZeroTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
-            goto release_physical;
-        }
-        if (duplicate)
-        {
+            uint32 chunk = min((uint32)8, grow - i);
+            written = 0;
             status = UDFWriteSectors(IrpContext,
                                      Vcb,
                                      TRUE,
-                                     mirrorCandidate + i,
+                                     candidate + i,
                                      chunk,
                                      FALSE,
                                      zeroBuffer,
                                      &written);
-            if (!NT_SUCCESS(status) || written != ((SIZE_T)chunk << Vcb->SectorShift))
+            if (status == STATUS_INSUFFICIENT_RESOURCES && !written)
+                goto zero_failed;
+            if (status == STATUS_PENDING || (NT_SUCCESS(status) &&
+                written != ((SIZE_T)chunk << Vcb->SectorShift)))
+                status = STATUS_IO_DEVICE_ERROR;
+            status = UDFMetadataGrowthStatus(Vcb, status);
+            if (!NT_SUCCESS(status))
+                goto zero_failed;
+            if (duplicate)
             {
-                if (NT_SUCCESS(status))
+                written = 0;
+                status = UDFWriteSectors(IrpContext,
+                                         Vcb,
+                                         TRUE,
+                                         mirrorCandidate + i,
+                                         chunk,
+                                         FALSE,
+                                         zeroBuffer,
+                                         &written);
+                if (status == STATUS_INSUFFICIENT_RESOURCES && !written)
+                    goto zero_failed;
+                if (status == STATUS_PENDING || (NT_SUCCESS(status) &&
+                    written != ((SIZE_T)chunk << Vcb->SectorShift)))
                     status = STATUS_IO_DEVICE_ERROR;
-                profile.ZeroTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
-                goto release_physical;
+                status = UDFMetadataGrowthStatus(Vcb, status);
+                if (!NT_SUCCESS(status))
+                    goto zero_failed;
             }
         }
-    }
-    profile.ZeroTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
+        profile.ZeroTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
 
-    RtlCopyMemory(mainMap, oldMainMap, mainMapBytes - sizeof(EXTENT_MAP));
-    RtlCopyMemory(mirrorMap, oldMirrorMap, mirrorMapBytes - sizeof(EXTENT_MAP));
-    oldMapBytes = mainMapBytes - sizeof(EXTENT_MAP);
-    mainMap[oldMapBytes / sizeof(EXTENT_MAP)].extLocation = candidate;
-    mainMap[oldMapBytes / sizeof(EXTENT_MAP)].extLength = grow << Vcb->SectorShift;
-    mirrorMap[oldMapBytes / sizeof(EXTENT_MAP)] = mainMap[oldMapBytes / sizeof(EXTENT_MAP)];
-    mirrorMap[oldMapBytes / sizeof(EXTENT_MAP)].extLocation = mirrorCandidate;
-    RtlZeroMemory((int8 *)mainMap + mainMapBytes, sizeof(EXTENT_MAP));
-    RtlZeroMemory((int8 *)mirrorMap + mirrorMapBytes, sizeof(EXTENT_MAP));
+        status = UDFMetadataGrowthStatus(Vcb, STATUS_SUCCESS);
+        if (!NT_SUCCESS(status))
+            goto failed_after_commit;
+        /* The metadata allocator translates sectors under the bitmap lock.
+         * Publish both maps and retire their old storage under that lock,
+         * but do not hold it across the subsequent FE or device writes. */
+        if (!UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE))
+        {
+            status = STATUS_CANT_WAIT;
+            goto rollback_private;
+        }
+        bitmapHeld = TRUE;
+        status = UDFMetadataGrowthStatus(Vcb, STATUS_SUCCESS);
+        if (!NT_SUCCESS(status))
+            goto failed_after_commit;
+        if (Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping != oldMainMap ||
+            Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping != oldMirrorMap ||
+            Vcb->MetadataBitCount != oldBlocks || !Vcb->MetadataBitmap || !Vcb->MetadataPendingAlloc ||
+            Vcb->MetadataBitmapByteCount < oldBlocks / 8 + (oldBlocks % 8 != 0) ||
+            Vcb->MetadataBitmapByteCount > newBitmapBytes || Vcb->MetadataFreeCount > oldBlocks)
+        {
+            status = STATUS_FILE_CORRUPT_ERROR;
+            goto failed_after_commit;
+        }
+        RtlCopyMemory(mainMap, oldMainMap, mainMapBytes - sizeof(EXTENT_MAP));
+        RtlCopyMemory(mirrorMap, oldMirrorMap, mirrorMapBytes - sizeof(EXTENT_MAP));
+        oldMapBytes = mainMapBytes - sizeof(EXTENT_MAP);
+        mainMap[oldMapBytes / sizeof(EXTENT_MAP)].extLocation = candidate;
+        mainMap[oldMapBytes / sizeof(EXTENT_MAP)].extLength = grow << Vcb->SectorShift;
+        mirrorMap[oldMapBytes / sizeof(EXTENT_MAP)] = mainMap[oldMapBytes / sizeof(EXTENT_MAP)];
+        mirrorMap[oldMapBytes / sizeof(EXTENT_MAP)].extLocation = mirrorCandidate;
+        RtlZeroMemory((int8 *)mainMap + mainMapBytes, sizeof(EXTENT_MAP));
+        RtlZeroMemory((int8 *)mirrorMap + mirrorMapBytes, sizeof(EXTENT_MAP));
 
-    UDFCowDataHintInvalidate(Vcb->MetadataFileInfo->Dloc);
-    UDFCowDataHintInvalidate(Vcb->MetadataMirrorFileInfo->Dloc);
-    Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping = mainMap;
-    Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping = mirrorMap;
-    Vcb->MetadataFileInfo->Dloc->DataLoc.Length =
-        Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Length = ((int64)newBlocks) << Vcb->SectorShift;
-    Vcb->MetadataFileInfo->Dloc->DataLoc.Modified = TRUE;
-    Vcb->MetadataFileInfo->Dloc->AllocLoc.Modified = TRUE;
-    Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Modified = TRUE;
-    Vcb->MetadataMirrorFileInfo->Dloc->AllocLoc.Modified = TRUE;
-    UDFSetFileSize(Vcb->MetadataFileInfo, ((int64)newBlocks) << Vcb->SectorShift);
-    UDFSetFileSize(Vcb->MetadataMirrorFileInfo, ((int64)newBlocks) << Vcb->SectorShift);
-    MyFreePool__(oldMainMap);
-    MyFreePool__(oldMirrorMap);
-    mainMap = mirrorMap = NULL;
-    MyFreePool__(physical.Mapping);
-    physical.Mapping = NULL;
-    if (physicalMirror.Mapping)
-    {
-        MyFreePool__(physicalMirror.Mapping);
-        physicalMirror.Mapping = NULL;
-    }
-
-    phaseStart = KeQueryPerformanceCounter(NULL);
-    commitStarted = TRUE;
-    status = UDFFlushFile__(IrpContext, Vcb, Vcb->MetadataFileInfo, 0);
-    if (!NT_SUCCESS(status))
-        goto failed_after_commit;
-    status = UDFFlushFile__(IrpContext, Vcb, Vcb->MetadataMirrorFileInfo, 0);
-    if (!NT_SUCCESS(status))
-        goto failed_after_commit;
-    status = UDFResizeFile__(IrpContext,
-                             Vcb,
-                             Vcb->MetadataBitmapFileInfo,
-                             sizeof(SPACE_BITMAP_DESC) + newBitmapBytes);
-    if (!NT_SUCCESS(status))
-        goto failed_after_commit;
-
-    /* Preserve allocations made while the new metadata extents were zeroed
-     * and committed. Both the active and pending bitmaps share this lock. */
-    UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
-    if (Vcb->MetadataBitCount != oldBlocks || !Vcb->MetadataBitmap || !Vcb->MetadataPendingAlloc ||
-        Vcb->MetadataBitmapByteCount > newBitmapBytes)
-    {
+        UDFCowDataHintInvalidate(Vcb->MetadataFileInfo->Dloc);
+        UDFCowDataHintInvalidate(Vcb->MetadataMirrorFileInfo->Dloc);
+        phaseStart = KeQueryPerformanceCounter(NULL);
+        commitStarted = TRUE;
+        Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping = mainMap;
+        mainMap = NULL;
+        Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping = mirrorMap;
+        mirrorMap = NULL;
+        MyFreePool__(oldMainMap);
+        MyFreePool__(oldMirrorMap);
+        Vcb->MetadataFileInfo->Dloc->DataLoc.Length =
+            Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Length = ((int64)newBlocks) << Vcb->SectorShift;
+        Vcb->MetadataFileInfo->Dloc->DataLoc.Modified = TRUE;
+        Vcb->MetadataFileInfo->Dloc->AllocLoc.Modified = TRUE;
+        Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Modified = TRUE;
+        Vcb->MetadataMirrorFileInfo->Dloc->AllocLoc.Modified = TRUE;
         UDFReleaseResource(&(Vcb->BitMapResource1));
-        status = STATUS_FILE_CORRUPT_ERROR;
-        goto failed_after_commit;
-    }
-    RtlCopyMemory(newBitmap, Vcb->MetadataBitmap, Vcb->MetadataBitmapByteCount);
-    if (oldBlocks & 7)
-        newBitmap[oldBlocks >> 3] |= (uint8)(0xffU << (oldBlocks & 7));
-    RtlCopyMemory(newPendingAlloc, Vcb->MetadataPendingAlloc, Vcb->MetadataBitmapByteCount);
-    DbgFreePool(Vcb->MetadataPendingAlloc);
-    Vcb->MetadataPendingAlloc = newPendingAlloc;
-    newPendingAlloc = NULL;
-    DbgFreePool(Vcb->MetadataBitmap);
-    Vcb->MetadataBitmap = newBitmap;
-    newBitmap = NULL;
-    Vcb->MetadataBitmapByteCount = newBitmapBytes;
-    Vcb->MetadataBitCount = newBlocks;
-    Vcb->MetadataFreeCount += grow;
-    Vcb->MetadataHint = oldBlocks;
-    Vcb->Partitions[Vcb->MetadataRef].PartitionLen = newBlocks;
-    Vcb->MetadataBitmapModified = TRUE;
-    Vcb->BitmapModified = TRUE;
-    UDFSetModified(Vcb);
-    UDFReleaseResource(&(Vcb->BitMapResource1));
-    status = UDFFlushMetadataBitmap(IrpContext, Vcb);
-    if (!NT_SUCCESS(status))
-        goto failed_after_commit;
-    goto cleanup;
+        bitmapHeld = FALSE;
+        UDFSetFileSize(Vcb->MetadataFileInfo, ((int64)newBlocks) << Vcb->SectorShift);
+        UDFSetFileSize(Vcb->MetadataMirrorFileInfo, ((int64)newBlocks) << Vcb->SectorShift);
+        MyFreePool__(physical.Mapping);
+        physical.Mapping = NULL;
+        if (physicalMirror.Mapping)
+        {
+            MyFreePool__(physicalMirror.Mapping);
+            physicalMirror.Mapping = NULL;
+        }
 
-release_physical:
-    if (physicalMirror.Mapping)
-    {
-        UDFMarkSpaceAsXXX(Vcb, 0, physicalMirror.Mapping, AS_DISCARDED);
-        MyFreePool__(physicalMirror.Mapping);
+        status = UDFFlushFile__(IrpContext, Vcb, Vcb->MetadataFileInfo, 0);
+        status = UDFMetadataGrowthStatus(Vcb, status);
+        if (!NT_SUCCESS(status))
+            goto failed_after_commit;
+        status = UDFFlushFile__(IrpContext, Vcb, Vcb->MetadataMirrorFileInfo, 0);
+        status = UDFMetadataGrowthStatus(Vcb, status);
+        if (!NT_SUCCESS(status))
+            goto failed_after_commit;
+        status = UDFResizeFile__(IrpContext,
+                                 Vcb,
+                                 Vcb->MetadataBitmapFileInfo,
+                                 sizeof(SPACE_BITMAP_DESC) + newBitmapBytes);
+        status = UDFMetadataGrowthStatus(Vcb, status);
+        if (!NT_SUCCESS(status))
+            goto failed_after_commit;
+
+        /* Preserve allocations made while the new metadata extents were zeroed
+         * and committed. Both the active and pending bitmaps share this lock. */
+        if (!UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE))
+        {
+            status = STATUS_UNSUCCESSFUL;
+            goto failed_after_commit;
+        }
+        bitmapHeld = TRUE;
+        status = UDFMetadataGrowthStatus(Vcb, STATUS_SUCCESS);
+        if (!NT_SUCCESS(status))
+            goto failed_after_commit;
+        if (Vcb->MetadataBitCount != oldBlocks || !Vcb->MetadataBitmap || !Vcb->MetadataPendingAlloc ||
+            Vcb->MetadataBitmapByteCount < oldBlocks / 8 + (oldBlocks % 8 != 0) ||
+            Vcb->MetadataBitmapByteCount > newBitmapBytes || Vcb->MetadataFreeCount > oldBlocks)
+        {
+            status = STATUS_FILE_CORRUPT_ERROR;
+            goto failed_after_commit;
+        }
+        /* Copy only the old logical bits. Old backing capacity may exceed
+         * the old bit count, and padding must not become pending allocations. */
+        RtlCopyMemory(newBitmap, Vcb->MetadataBitmap, oldBlocks / 8);
+        RtlCopyMemory(newPendingAlloc, Vcb->MetadataPendingAlloc, oldBlocks / 8);
+        if (oldBlocks & 7)
+        {
+            uint8 mask = (uint8)((1U << (oldBlocks & 7)) - 1);
+            newBitmap[oldBlocks >> 3] = (Vcb->MetadataBitmap[oldBlocks >> 3] & mask) | (uint8)~mask;
+            newPendingAlloc[oldBlocks >> 3] = Vcb->MetadataPendingAlloc[oldBlocks >> 3] & mask;
+        }
+        {
+            PCHAR oldPending = Vcb->MetadataPendingAlloc;
+            PCHAR oldBitmap = Vcb->MetadataBitmap;
+            Vcb->MetadataPendingAlloc = newPendingAlloc;
+            newPendingAlloc = NULL;
+            Vcb->MetadataBitmap = newBitmap;
+            newBitmap = NULL;
+            DbgFreePool(oldPending);
+            DbgFreePool(oldBitmap);
+        }
+        Vcb->MetadataBitmapByteCount = newBitmapBytes;
+        Vcb->MetadataBitCount = newBlocks;
+        Vcb->MetadataFreeCount += grow;
+        Vcb->MetadataHint = oldBlocks;
+        Vcb->Partitions[Vcb->MetadataRef].PartitionLen = newBlocks;
+        Vcb->MetadataBitmapModified = TRUE;
+        Vcb->BitmapModified = TRUE;
+        UDFSetModified(Vcb);
+        UDFReleaseResource(&(Vcb->BitMapResource1));
+        bitmapHeld = FALSE;
+        status = UDFMetadataGrowthStatus(Vcb, STATUS_SUCCESS);
+        if (!NT_SUCCESS(status))
+            goto failed_after_commit;
+        status = UDFFlushMetadataBitmap(IrpContext, Vcb);
+        status = UDFMetadataGrowthStatus(Vcb, status);
+        if (!NT_SUCCESS(status))
+            goto failed_after_commit;
+        goto cleanup;
+
+    zero_failed:
+        profile.ZeroTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
+        if (status != STATUS_INSUFFICIENT_RESOURCES || written)
+            goto failed_after_commit;
+    rollback_private:
+        /* A known resource failure before map publication can retire the
+         * private runs. A failed/ambiguous write or bitmap mutation must
+         * retain reservations and fail closed. No disk FE refers to these
+         * runs yet; successful zero writes do not change that ownership. */
+        if (commitStarted || bitmapHeld ||
+            !NT_SUCCESS(UDFMetadataGrowthStatus(Vcb, STATUS_SUCCESS)))
+            goto failed_after_commit;
+        if (physicalMirror.Mapping)
+        {
+            UDFMarkSpaceAsXXX(Vcb, 0, physicalMirror.Mapping, AS_DISCARDED);
+            if (!NT_SUCCESS(UDFMetadataGrowthStatus(Vcb, STATUS_SUCCESS)))
+                goto failed_after_commit;
+        }
+        if (physical.Mapping)
+        {
+            UDFMarkSpaceAsXXX(Vcb, 0, physical.Mapping, AS_DISCARDED);
+            if (!NT_SUCCESS(UDFMetadataGrowthStatus(Vcb, STATUS_SUCCESS)))
+                goto failed_after_commit;
+        }
+        goto cleanup;
+
+    failed_after_commit:
+        UDFCowFail(Vcb, status);
+    cleanup:
+        if (profileStarted)
+        {
+            LARGE_INTEGER end = KeQueryPerformanceCounter(NULL);
+            if (commitStarted)
+                profile.CommitTicks = end.QuadPart - phaseStart.QuadPart;
+            /* One bounded line per metadata growth. Ticks and frequency avoid
+             * discarding sub-millisecond scan and allocation times. */
+            UDFPrint(("UDF metadata growth req=%x preferred=%x grow=%x fallback=%x status=%x main=%x "
+                      "mirror=%x scans=%x allocs=%x align_reject=%x "
+                      "ticks(scan/alloc/zero/commit/total)=%I64x/%I64x/%I64x/%I64x/%I64x freq=%I64x\n",
+                      RequestedBlocks,
+                      preferredGrow,
+                      grow,
+                      fallbacks,
+                      status,
+                      candidate,
+                      mirrorCandidate,
+                      profile.ScanCalls,
+                      profile.AllocateCalls,
+                      profile.AlignmentRejects,
+                      profile.ScanTicks,
+                      profile.AllocateTicks,
+                      profile.ZeroTicks,
+                      profile.CommitTicks,
+                      end.QuadPart - growthStart.QuadPart,
+                      frequency.QuadPart));
+        }
     }
-    UDFMarkSpaceAsXXX(Vcb, 0, physical.Mapping, AS_DISCARDED);
-    MyFreePool__(physical.Mapping);
-    /* Non-ENOSPC and post-reservation failures still fail closed. */
-    Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
-    goto cleanup;
-failed_after_commit:
-    if (!NT_SUCCESS(status))
-        Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
-cleanup:
-    if (profileStarted)
+    _SEH2_FINALLY
     {
-        LARGE_INTEGER end = KeQueryPerformanceCounter(NULL);
-        if (commitStarted)
-            profile.CommitTicks = end.QuadPart - phaseStart.QuadPart;
-        /* One bounded line per metadata growth. Ticks and frequency avoid
-         * discarding sub-millisecond scan and allocation times. */
-        UDFPrint(("UDF metadata growth req=%x preferred=%x grow=%x fallback=%x status=%x main=%x "
-                  "mirror=%x scans=%x allocs=%x align_reject=%x "
-                  "ticks(scan/alloc/zero/commit/total)=%I64x/%I64x/%I64x/%I64x/%I64x freq=%I64x\n",
-                  RequestedBlocks,
-                  preferredGrow,
-                  grow,
-                  fallbacks,
-                  status,
-                  candidate,
-                  mirrorCandidate,
-                  profile.ScanCalls,
-                  profile.AllocateCalls,
-                  profile.AlignmentRejects,
-                  profile.ScanTicks,
-                  profile.AllocateTicks,
-                  profile.ZeroTicks,
-                  profile.CommitTicks,
-                  end.QuadPart - growthStart.QuadPart,
-                  frequency.QuadPart));
+        if (bitmapHeld)
+            UDFReleaseResource(&(Vcb->BitMapResource1));
+        if (_SEH2_AbnormalTermination() && reservationStarted)
+            UDFCowFail(Vcb, STATUS_IO_DEVICE_ERROR);
+        if (physical.Mapping)
+            MyFreePool__(physical.Mapping);
+        if (physicalMirror.Mapping)
+            MyFreePool__(physicalMirror.Mapping);
+        if (newBitmap)
+            DbgFreePool(newBitmap);
+        if (newPendingAlloc)
+            DbgFreePool(newPendingAlloc);
+        if (zeroBuffer)
+            DbgFreePool(zeroBuffer);
+        if (mainMap)
+            MyFreePool__(mainMap);
+        if (mirrorMap)
+            MyFreePool__(mirrorMap);
     }
-    if (newBitmap)
-        DbgFreePool(newBitmap);
-    if (newPendingAlloc)
-        DbgFreePool(newPendingAlloc);
-    if (zeroBuffer)
-        DbgFreePool(zeroBuffer);
-    if (mainMap)
-        MyFreePool__(mainMap);
-    if (mirrorMap)
-        MyFreePool__(mirrorMap);
+    _SEH2_END;
     return status;
 }
 
@@ -937,97 +1114,191 @@ UDFAllocMetadataExtent(IN PIRP_CONTEXT IrpContext,
                        IN int64 Length,
                        OUT PEXTENT_INFO ExtInfo)
 {
-    uint32 blocks, bit, i, phys, pass, first, seenBlocks, limit;
-    BOOLEAN growthAttempted = FALSE, widenAttempted = FALSE, limited;
+    uint32 blocks, bit, i, phys, pass, first, seenBlocks = 0, limit = 0;
+    uint32 oldFreeCount = 0, oldHint = 0;
+    BOOLEAN growthAttempted = FALSE, widenAttempted = FALSE, limited = FALSE;
     EXTENT_AD extent;
+    NTSTATUS status;
+    BOOLEAN mutationStarted, searchMiss;
 
     ExtInfo->Mapping = NULL;
     ExtInfo->Offset = 0;
     ExtInfo->Length = 0;
 
-    if (!Vcb->MetadataFileInfo || !Vcb->MetadataBitmap || !Vcb->MetadataPendingAlloc)
-        return STATUS_NOT_SUPPORTED;
-    if (Length <= 0 || Length > UDF_EXTENT_LENGTH_MASK)
+    if (Length <= 0 || Vcb->SectorShift >= 30 ||
+        Vcb->SectorSize != (1UL << Vcb->SectorShift) ||
+        Length > ALIGN_DOWN_BY(UDF_EXTENT_LENGTH_MASK, Vcb->SectorSize))
         return STATUS_INVALID_PARAMETER;
 
     blocks = (uint32)((Length + Vcb->SectorSize - 1) >> Vcb->SectorShift);
 retry_after_growth:
-    UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
-    /* Copy-on-write covers only the start of the metadata area. */
-    limit = min(UDFCowMetadataLimit(Vcb), Vcb->MetadataBitCount);
-    limited = limit < Vcb->MetadataBitCount;
-    first = Vcb->MetadataHint < limit ? Vcb->MetadataHint : 0;
-    for (pass = 0; pass < 2 && blocks <= limit; pass++)
+    mutationStarted = searchMiss = FALSE;
+    if (!UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE))
+        return STATUS_CANT_WAIT;
+    _SEH2_TRY
     {
-        for (bit = pass ? 0 : first; bit <= limit - blocks && (pass == 0 || bit < first); bit++)
+        status = UDFVolumeWriteFailureStatus(Vcb);
+        if (NT_SUCCESS(status) && (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY))
+            status = STATUS_MEDIA_WRITE_PROTECTED;
+        if (!NT_SUCCESS(status))
+            goto search_done;
+        // Growth replaces both bitmap pointers under this resource. Recheck
+        // their presence and capacity after every wait or growth retry.
+        if (!Vcb->MetadataFileInfo || !Vcb->MetadataBitmap || !Vcb->MetadataPendingAlloc)
         {
-            /* Skip whole bytes of blocks in use without mapping each one. */
-            if (!(bit & 7) && !Vcb->MetadataBitmap[bit >> 3])
-            {
-                bit += 7;
-                continue;
-            }
-            if (!(Vcb->MetadataBitmap[bit >> 3] & (1 << (bit & 7))))
-                continue;
-            phys = UDFMetadataLbaToPhys(Vcb, bit, NULL);
-            if (phys == LBA_OUT_OF_EXTENT)
-                continue;
-            for (i = 0; i < blocks; i++)
-            {
-                if (!(Vcb->MetadataBitmap[(bit + i) >> 3] & (1 << ((bit + i) & 7))) ||
-                    UDFMetadataLbaToPhys(Vcb, bit + i, NULL) != phys + i)
-                    break;
-            }
-            if (i != blocks)
-                continue;
-
-            extent.extLocation = phys;
-            extent.extLength = (blocks << Vcb->SectorShift) | (EXTENT_NOT_RECORDED_ALLOCATED << 30);
-            ExtInfo->Mapping = UDFExtentToMapping(&extent);
-            if (!ExtInfo->Mapping)
-            {
-                UDFReleaseResource(&(Vcb->BitMapResource1));
-                return STATUS_INSUFFICIENT_RESOURCES;
-            }
-            for (i = 0; i < blocks; i++)
-            {
-                Vcb->MetadataBitmap[(bit + i) >> 3] &= ~(1 << ((bit + i) & 7));
-                Vcb->MetadataPendingAlloc[(bit + i) >> 3] |= (uint8)(1 << ((bit + i) & 7));
-            }
-            Vcb->MetadataFreeCount -= blocks;
-            Vcb->MetadataHint = bit + blocks;
-            if (Vcb->MetadataHint >= Vcb->MetadataBitCount)
-                Vcb->MetadataHint = 0;
-            Vcb->MetadataBitmapModified = TRUE;
-            Vcb->BitmapModified = TRUE;
-            UDFSetModified(Vcb);
-            ExtInfo->Length = Length;
-            UDFReleaseResource(&(Vcb->BitMapResource1));
-            return STATUS_SUCCESS;
+            status = STATUS_NOT_SUPPORTED;
+            goto search_done;
         }
-    }
+        if (!Vcb->MetadataBitCount || Vcb->MetadataFreeCount > Vcb->MetadataBitCount ||
+            Vcb->MetadataBitCount / 8 + (Vcb->MetadataBitCount % 8 != 0) > Vcb->MetadataBitmapByteCount)
+        {
+            status = STATUS_FILE_CORRUPT_ERROR;
+            UDFCowFail(Vcb, status);
+            goto search_done;
+        }
+        status = STATUS_DISK_FULL;
+        /* Copy-on-write covers only the start of the metadata area. */
+        limit = min(UDFCowMetadataLimit(Vcb), Vcb->MetadataBitCount);
+        limited = limit < Vcb->MetadataBitCount;
+        first = Vcb->MetadataHint < limit ? Vcb->MetadataHint : 0;
+        for (pass = 0; pass < 2 && blocks <= limit; pass++)
+        {
+            for (bit = pass ? 0 : first; bit <= limit - blocks && (pass == 0 || bit < first); bit++)
+            {
+                /* Skip whole bytes of blocks in use without mapping each one. */
+                if (!(bit & 7) && !Vcb->MetadataBitmap[bit >> 3])
+                {
+                    if (limit - bit <= 8)
+                        break;
+                    bit += 7;
+                    continue;
+                }
+                if (!(Vcb->MetadataBitmap[bit >> 3] & (1 << (bit & 7))))
+                    continue;
+                phys = UDFMetadataLbaToPhys(Vcb, bit, NULL);
+                if (!phys || phys >= LBA_NOT_ALLOCATED || blocks > LBA_NOT_ALLOCATED - phys)
+                    continue;
+                for (i = 0; i < blocks; i++)
+                {
+                    if (!(Vcb->MetadataBitmap[(bit + i) >> 3] & (1 << ((bit + i) & 7))) ||
+                        UDFMetadataLbaToPhys(Vcb, bit + i, NULL) != phys + i)
+                        break;
+                }
+                if (i != blocks)
+                    continue;
 
-    seenBlocks = Vcb->MetadataBitCount;
-    UDFReleaseResource(&(Vcb->BitMapResource1));
+                // A pending allocation is provenance for a reserved bit;
+                // a free bit with that provenance cannot be allocated again.
+                for (i = 0; i < blocks; i++)
+                    if (Vcb->MetadataPendingAlloc[(bit + i) >> 3] & (1 << ((bit + i) & 7)))
+                        break;
+                if (i != blocks || Vcb->MetadataFreeCount < blocks)
+                {
+                    status = STATUS_FILE_CORRUPT_ERROR;
+                    UDFCowFail(Vcb, status);
+                    goto search_done;
+                }
+                extent.extLocation = phys;
+                extent.extLength = (blocks << Vcb->SectorShift) | (EXTENT_NOT_RECORDED_ALLOCATED << 30);
+                ExtInfo->Mapping = UDFExtentToMapping(&extent);
+                if (!ExtInfo->Mapping)
+                {
+                    status = STATUS_INSUFFICIENT_RESOURCES;
+                    goto search_done;
+                }
+                oldFreeCount = Vcb->MetadataFreeCount;
+                oldHint = Vcb->MetadataHint;
+                mutationStarted = TRUE;
+                for (i = 0; i < blocks; i++)
+                {
+                    Vcb->MetadataBitmap[(bit + i) >> 3] &= ~(1 << ((bit + i) & 7));
+                    Vcb->MetadataPendingAlloc[(bit + i) >> 3] |= (uint8)(1 << ((bit + i) & 7));
+                }
+                Vcb->MetadataFreeCount -= blocks;
+                Vcb->MetadataHint = bit + blocks;
+                if (Vcb->MetadataHint >= Vcb->MetadataBitCount)
+                    Vcb->MetadataHint = 0;
+                Vcb->MetadataBitmapModified = TRUE;
+                Vcb->BitmapModified = TRUE;
+                UDFSetModified(Vcb);
+                status = UDFVolumeWriteFailureStatus(Vcb);
+                if (NT_SUCCESS(status) && (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY))
+                    status = STATUS_MEDIA_WRITE_PROTECTED;
+                if (NT_SUCCESS(status))
+                    ExtInfo->Length = Length;
+                goto search_done;
+            }
+        }
+
+        seenBlocks = Vcb->MetadataBitCount;
+        searchMiss = TRUE;
+    search_done:;
+    }
+    _SEH2_FINALLY
+    {
+        if (_SEH2_AbnormalTermination() || !NT_SUCCESS(status))
+        {
+            if (mutationStarted)
+            {
+                // No mapping has been returned and the bitmap resource is
+                // still exclusive. Every bit in this range was proved free
+                // with no pending provenance before the first mutation.
+                // Undo the entire private reservation, even if an exception
+                // interrupted the loop. Keep dirty/failure state conservative.
+                for (i = 0; i < blocks; i++)
+                {
+                    uint32 index = bit + i;
+                    uint8 mask = (uint8)(1U << (index & 7));
+                    Vcb->MetadataBitmap[index >> 3] |= mask;
+                    Vcb->MetadataPendingAlloc[index >> 3] &= (uint8)~mask;
+                }
+                Vcb->MetadataFreeCount = oldFreeCount;
+                Vcb->MetadataHint = oldHint;
+                Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
+            }
+            if (ExtInfo->Mapping)
+            {
+                MyFreePool__(ExtInfo->Mapping);
+                ExtInfo->Mapping = NULL;
+            }
+            ExtInfo->Length = 0;
+        }
+        UDFReleaseResource(&(Vcb->BitMapResource1));
+    }
+    _SEH2_END;
+    if (!searchMiss)
+        return status;
     if (limited && !widenAttempted)
     {
-        NTSTATUS status;
         /* Free space past the copy-on-write limit: cover more of it. */
         widenAttempted = TRUE;
         if (!UDFAcquireResourceExclusive(&(Vcb->MetadataGrowResource),
                                          !ExIsResourceAcquiredExclusiveLite(
                                              &(Vcb->BitMapResource1))))
             return STATUS_DISK_FULL;
-        status = UDFCowMetadataLimit(Vcb) == limit ? UDFCowWiden(IrpContext, Vcb, blocks)
-                                                   : STATUS_SUCCESS;
-        UDFReleaseResource(&(Vcb->MetadataGrowResource));
+        _SEH2_TRY
+        {
+            status = UDFCowMetadataLimit(Vcb) == limit ? UDFCowWiden(IrpContext, Vcb, blocks)
+                                                       : STATUS_SUCCESS;
+        }
+        _SEH2_FINALLY
+        {
+            if (_SEH2_AbnormalTermination())
+                Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
+            UDFReleaseResource(&(Vcb->MetadataGrowResource));
+        }
+        _SEH2_END;
+        if (status == STATUS_PENDING)
+        {
+            UDFCowFail(Vcb, STATUS_IO_DEVICE_ERROR);
+            return STATUS_IO_DEVICE_ERROR;
+        }
         if (!NT_SUCCESS(status))
-            return STATUS_DISK_FULL;
+            return status;
         goto retry_after_growth;
     }
     if (!growthAttempted)
     {
-        NTSTATUS status;
         /* Two creates can run out of metadata space at once. Growth swaps
          * and frees the metadata file's extent maps, so only one thread may
          * grow; a thread that waited retries with what the other added.
@@ -1044,18 +1315,17 @@ retry_after_growth:
         }
         /* Growth rewrites the Metadata File entries from the home layout,
          * so copy-on-write steps aside and starts again afterwards. */
+        _SEH2_TRY
         {
-            BOOLEAN cowWasOn = Vcb->Cow != NULL;
-            if (cowWasOn && !NT_SUCCESS(UDFCowStop(IrpContext, Vcb)))
-            {
-                UDFReleaseResource(&(Vcb->MetadataGrowResource));
-                return STATUS_DISK_FULL;
-            }
-            status = UDFGrowMetadataFile(IrpContext, Vcb, blocks);
-            if (cowWasOn)
-                (VOID) UDFCowStart(IrpContext, Vcb);
+            status = UDFCowGrowMetadata(IrpContext, Vcb, blocks, UDFGrowMetadataFile);
         }
-        UDFReleaseResource(&(Vcb->MetadataGrowResource));
+        _SEH2_FINALLY
+        {
+            if (_SEH2_AbnormalTermination())
+                Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
+            UDFReleaseResource(&(Vcb->MetadataGrowResource));
+        }
+        _SEH2_END;
         if (NT_SUCCESS(status))
         {
             growthAttempted = TRUE;
@@ -1109,7 +1379,10 @@ uint32 __fastcall UDFGetRefPartNumByPhysLba(IN PVCB Vcb, IN uint32 Lba)
     uint32 i, root;
     PUDFPartMap pm = Vcb->Partitions;
 
-    if (Vcb->MetadataFileInfo && (UDFPhysLbaToMetadata(Vcb, Lba) != LBA_OUT_OF_EXTENT))
+    if (!pm || !Vcb->PartitionMaps)
+        return LBA_OUT_OF_EXTENT;
+    if (Vcb->MetadataFileInfo && Vcb->MetadataRef < Vcb->PartitionMaps &&
+        UDFPhysLbaToMetadata(Vcb, Lba) != LBA_OUT_OF_EXTENT)
         return Vcb->MetadataRef;
 
     for (i = 0; i < Vcb->PartitionMaps; i++, pm++)
@@ -1120,7 +1393,7 @@ uint32 __fastcall UDFGetRefPartNumByPhysLba(IN PVCB Vcb, IN uint32 Lba)
             continue;
         }
 
-        if (((root = pm->PartitionRoot) <= Lba) && ((root + pm->PartitionLen) > Lba))
+        if (((root = pm->PartitionRoot) <= Lba) && (Lba - root < pm->PartitionLen))
         {
             return i;
         }
@@ -1137,6 +1410,8 @@ uint32 __fastcall UDFPartStart(PVCB Vcb, uint32 RefPartNum)
     if (RefPartNum == (uint32)-1)
         return 0;
 
+    if (!Vcb->Partitions || !Vcb->PartitionMaps)
+        return 0;
     if (RefPartNum == (uint32)-2)
         RefPartNum = UDFGetLastPhysPartRef(Vcb);
 
@@ -1155,13 +1430,18 @@ uint32 __fastcall UDFPartEnd(PVCB Vcb, uint32 RefPartNum)
     if (RefPartNum == (uint32)-1)
         return Vcb->SessionEndLba;
 
+    if (!Vcb->Partitions || !Vcb->PartitionMaps)
+        return 0;
     if (RefPartNum == (uint32)-2)
         RefPartNum = UDFGetLastPhysPartRef(Vcb);
 
     if (RefPartNum >= Vcb->PartitionMaps)
         RefPartNum = Vcb->PartitionMaps - 1;
 
-    return (Vcb->Partitions[RefPartNum].PartitionRoot + Vcb->Partitions[RefPartNum].PartitionLen);
+    if (Vcb->Partitions[RefPartNum].PartitionLen >
+        MAXULONG - Vcb->Partitions[RefPartNum].PartitionRoot)
+        return 0;
+    return Vcb->Partitions[RefPartNum].PartitionRoot + Vcb->Partitions[RefPartNum].PartitionLen;
 } // end UDFPartEnd()
 
 /*
@@ -1173,6 +1453,8 @@ uint32 __fastcall UDFPartLen(PVCB Vcb, uint32 RefPartNum)
     if (RefPartNum == (uint32)-1)
         return Vcb->SessionEndLba;
 
+    if (!Vcb->Partitions || !Vcb->PartitionMaps)
+        return 0;
     if (RefPartNum == (uint32)-2)
         RefPartNum = UDFGetLastPhysPartRef(Vcb);
 
@@ -1186,6 +1468,8 @@ uint32 __fastcall UDFGetLastPhysPartRef(PVCB Vcb)
 {
     uint32 m;
 
+    if (!Vcb->Partitions)
+        return 0;
     for (m = Vcb->PartitionMaps; m > 0; m--)
     {
 
@@ -1243,7 +1527,7 @@ UDFGetBitmapLen(uint32 *Bitmap,
         j = 0;
     While_3:
         i++;
-        if (i > Lim)
+        if (i > Lim || (i == Lim && !lLim))
             break;
         a = Bitmap[i];
 
@@ -1259,8 +1543,65 @@ UDFGetBitmapLen(uint32 *Bitmap,
     return len;
 } // end UDFGetBitmapLen()
 
-/*
- */
+/* View the requested range through the same bounded RTL_BITMAP interface.
+   The caller owns BitMapResource1, including across Cache Manager calls. */
+static void
+UDFAllocationBitmapView(PVCB Vcb, ULONG Pos, PRTL_BITMAP View, PULONG Base)
+{
+    if (Vcb->BitmapFcb)
+    {
+        UDFPinBitmapPage(Vcb, Pos);
+        *View = Vcb->BitmapRtl;
+        *Base = Vcb->BitmapPageStartLbn;
+    }
+    else
+    {
+        View->Buffer = (PULONG)Vcb->FSBM_Bitmap;
+        View->SizeOfBitMap = Vcb->FSBM_BitCount;
+        *Base = 0;
+    }
+}
+
+/* Find the start of the free run containing Hint without one cache pin per
+   bit. Whole free words are skipped, but the search never crosses Lower. */
+static ULONG
+UDFRewindAllocationHint(PVCB Vcb, ULONG Hint, ULONG Lower)
+{
+    RTL_BITMAP View;
+    ULONG Base, Local, Floor, Pos = Hint;
+
+    if (Hint <= Lower)
+        return Hint;
+    UDFAllocationBitmapView(Vcb, Hint, &View, &Base);
+    if (!(View.Buffer[(Hint - Base) >> 5] & (1u << ((Hint - Base) & 31))))
+        return Hint;
+
+    while (Pos > Lower)
+    {
+        UDFAllocationBitmapView(Vcb, Pos - 1, &View, &Base);
+        Local = Pos - Base;
+        Floor = max(Lower, Base) - Base;
+        while (Local > Floor)
+        {
+            ULONG End = ((Local - 1) & 31) + 1;
+            ULONG Bits = min(End, Local - Floor);
+            ULONG Mask = (MAXULONG >> (32 - Bits)) << (End - Bits);
+            ULONG Word = View.Buffer[(Local - 1) >> 5];
+            if ((Word & Mask) == Mask)
+                Local -= Bits;
+            else
+            {
+                while (Local > Floor &&
+                       (View.Buffer[(Local - 1) >> 5] & (1u << ((Local - 1) & 31))))
+                    Local--;
+                return Base + Local;
+            }
+        }
+        Pos = Base + Local;
+    }
+    return Pos;
+}
+
 SIZE_T
 UDFFindMinSuitableExtent(IN PVCB Vcb,
                          IN uint32 LengthInBlocks,
@@ -1269,205 +1610,89 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
                          OUT uint32 *MaxExtLen,
                          IN uint8 AllocFlags)
 {
-    SIZE_T i, len;
-    ULONG pass;
-    SIZE_T best_lba = 0, best_len = 0;
-    SIZE_T max_lba = 0, max_len = 0;
-    uint32 partRoot = Vcb->Partitions[0].PartitionRoot, lbnStart = SearchStartPSN - partRoot;
-    uint32 lbnLim = ExclusiveSearchLimPSN - partRoot;
-    uint32 hint = (AllocFlags & EXTENT_FLAG_FE_LOCALITY) ? Vcb->FeSectorHint : Vcb->SectorHint;
+    ULONG Root = Vcb->Partitions[0].PartitionRoot;
+    ULONG Start, Limit, Hint, Pass;
+    ULONG Best = 0, BestLen = 0;
 
     UDF_CHECK_BITMAP_RESOURCE(Vcb);
+    *MaxExtLen = 0;
+    if (!LengthInBlocks || Vcb->SectorShift >= 32 || SearchStartPSN < Root ||
+        ExclusiveSearchLimPSN <= SearchStartPSN ||
+        (!Vcb->BitmapFcb && (!Vcb->FSBM_Bitmap ||
+         Vcb->FSBM_BitCount / 8 + (Vcb->FSBM_BitCount % 8 != 0) > Vcb->FSBM_ByteCount)))
+        return 0;
+    Start = SearchStartPSN - Root;
+    Limit = min(ExclusiveSearchLimPSN - Root, Vcb->FSBM_BitCount);
+    LengthInBlocks = min(LengthInBlocks, UDF_EXTENT_LENGTH_MASK >> Vcb->SectorShift);
+    if (Start >= Limit || !LengthInBlocks)
+        return 0;
 
-    if (LengthInBlocks > (uint32)(UDF_EXTENT_LENGTH_MASK >> Vcb->SectorShift))
-    {
-        LengthInBlocks = (UDF_EXTENT_LENGTH_MASK >> Vcb->SectorShift);
-    }
+    Hint = (AllocFlags & EXTENT_FLAG_FE_LOCALITY) ? Vcb->FeSectorHint : Vcb->SectorHint;
+    if ((AllocFlags & EXTENT_FLAG_IGNORE_HINT) || Hint < Start || Hint >= Limit)
+        Hint = Start;
 
-#define _bitmap_freebit(off)                                                                       \
-    (Vcb->BitmapFcb ? UDFIsBitmapBitFree(Vcb, hint - off)                                          \
-                    : UDFGetFreeBit((uint32 *)Vcb->FSBM_Bitmap, hint - off))
-    /* The metadata-growth caller must traverse physical runs in increasing
-     * order. Wrapping from SectorHint can select an unalignable later run,
-     * then skip an earlier suitable run when it advances SearchStart. */
-    if ((AllocFlags & EXTENT_FLAG_IGNORE_HINT) || hint < lbnStart || hint >= lbnLim)
+    _SEH2_TRY
     {
-        hint = lbnStart;
-    }
-    else if (hint > lbnStart && _bitmap_freebit(0))
-    {
-        while (hint > lbnStart && _bitmap_freebit(1))
+        Hint = UDFRewindAllocationHint(Vcb, Hint, Start);
+        for (Pass = 0; Pass < 2; Pass++)
         {
-            hint--;
-        }
-    }
-#undef _bitmap_freebit
+            ULONG Pos = Pass ? Start : Hint;
+            ULONG End = Pass ? Hint : Limit;
+            ULONG RunStart = 0, RunLen = 0;
 
-    for (pass = 0; pass < 2; pass++)
-    {
-        uint32 scanStart = pass ? lbnStart : hint;
-        uint32 scanLim = pass ? hint : lbnLim;
-
-        if (scanStart >= scanLim)
-            continue;
-
-        i = scanStart;
-        if (Vcb->BitmapFcb)
-        {
-            ULONG CurrentRunStart = 0, CurrentRunLength = 0;
-            ULONG CurrentLbn = (ULONG)scanStart;
-
-            while (CurrentLbn < scanLim)
+            while (Pos < End)
             {
-                UDFPinBitmapPage(Vcb, CurrentLbn);
+                RTL_BITMAP View;
+                ULONG Base, LocalStart, Len, Next;
+                UDFAllocationBitmapView(Vcb, Pos, &View, &Base);
+                View.SizeOfBitMap = min(View.SizeOfBitMap, End - Base);
+                Len = UDFBitmapFindNextRunSet(&View, Pos - Base, &LocalStart);
+                Next = Base + LocalStart;
 
-                ULONG runStartIndex;
-                ULONG pageStart = Vcb->BitmapPageStartLbn;
-                ULONG pageBits = Vcb->BitmapPageBitCount;
-                ULONG fromIndex = CurrentLbn - pageStart;
-                ULONG runLen = UDFBitmapFindNextRunSet(&Vcb->BitmapRtl, fromIndex, &runStartIndex);
-
-                ULONG runStartLbn = runStartIndex + pageStart;
-                ULONG pageEnd = min(pageStart + pageBits, scanLim);
-
-                if (runStartLbn >= scanLim)
-                    runLen = 0;
-                else if (runLen > pageEnd - runStartLbn)
-                    runLen = pageEnd - runStartLbn;
-
-                if (CurrentRunLength != 0)
+                /* A gap terminates the carried run. Otherwise join across
+                   the page boundary before deciding whether it fits. */
+                if (RunLen && (!Len || Next != Pos))
                 {
-                    if (runLen == 0 || runStartLbn != CurrentLbn)
+                    if (RunLen > BestLen)
                     {
-                        if (CurrentRunLength >= LengthInBlocks)
-                        {
-                            if (!best_len || (best_len > CurrentRunLength))
-                            {
-                                best_lba = CurrentRunStart;
-                                best_len = CurrentRunLength;
-                            }
-                        }
-                        else if (max_len < CurrentRunLength)
-                        {
-                            max_lba = CurrentRunStart;
-                            max_len = CurrentRunLength;
-                        }
-                        if (best_len || (Vcb->CDR_Mode && max_len))
-                            break;
-                        CurrentRunLength = runLen;
-                        CurrentRunStart = runStartLbn;
+                        Best = RunStart;
+                        BestLen = RunLen;
                     }
-                    else
-                    {
-                        CurrentRunLength += runLen;
-                    }
+                    if (Vcb->CDR_Mode || RunLen >= LengthInBlocks)
+                        break;
+                    RunLen = 0;
                 }
-                else
+                if (Len)
                 {
-                    if (runLen != 0)
-                    {
-                        CurrentRunLength = runLen;
-                        CurrentRunStart = runStartLbn;
-                    }
-                }
-
-                if (CurrentRunLength >= LengthInBlocks)
-                {
-                    best_len = CurrentRunLength;
-                    best_lba = CurrentRunStart;
-                    break;
-                }
-
-                if (best_len)
-                    break;
-
-                if (runLen == 0)
-                    CurrentLbn = pageEnd;
-                else
-                    CurrentLbn = CurrentRunStart + CurrentRunLength;
-
-                if (CurrentLbn > scanLim)
-                    CurrentLbn = scanLim;
-            }
-
-            if (CurrentRunLength != 0 && !best_len)
-            {
-                if (CurrentRunLength >= LengthInBlocks)
-                {
-                    if (!best_len || (best_len > CurrentRunLength))
-                    {
-                        best_lba = CurrentRunStart;
-                        best_len = CurrentRunLength;
-                    }
-                }
-                else if (max_len < CurrentRunLength)
-                {
-                    max_lba = CurrentRunStart;
-                    max_len = CurrentRunLength;
-                }
-            }
-        }
-        else
-        {
-            while (i < scanLim)
-            {
-
-                ASSERT(i <= scanLim);
-
-                len = UDFGetBitmapLen((uint32 *)(Vcb->FSBM_Bitmap), i, scanLim);
-
-                if (UDFGetFreeBit((uint32 *)(Vcb->FSBM_Bitmap), i))
-                {
-                    if (len >= LengthInBlocks)
-                    {
-                        if (!best_len || (best_len > len))
-                        {
-                            best_lba = i;
-                            best_len = len;
-                        }
-                        if (len == LengthInBlocks)
-                            break;
-                    }
-                    else
-                    {
-                        if (max_len < len)
-                        {
-                            max_lba = i;
-                            max_len = len;
-                        }
-                    }
-                    if (best_len || (Vcb->CDR_Mode && max_len))
+                    if (!RunLen)
+                        RunStart = Next;
+                    RunLen += Len;
+                    Pos = Next + Len;
+                    if (RunLen >= LengthInBlocks &&
+                        (!(AllocFlags & EXTENT_FLAG_IGNORE_HINT) ||
+                         Pos < Base + View.SizeOfBitMap))
                         break;
                 }
-                i += len;
+                else
+                    Pos = Base + View.SizeOfBitMap;
             }
+            if (RunLen > BestLen)
+            {
+                Best = RunStart;
+                BestLen = RunLen;
+            }
+            if (BestLen >= LengthInBlocks || (Vcb->CDR_Mode && BestLen))
+                break;
         }
-        if (best_len || (Vcb->CDR_Mode && max_len))
-            break;
     }
-
-    UDFUnpinBitmapPage(Vcb);
-
-    if (!best_len && !max_len)
+    _SEH2_FINALLY
     {
-        UDFPrint(
-            ("UDFFindMinSuitableExtent: Couldn't find free space lbnStart=%x lbnLim=%x Length=%x "
-             "BitCount=%x\n",
-             (ULONG)lbnStart,
-             (ULONG)lbnLim,
-             LengthInBlocks,
-             Vcb->FSBM_BitCount));
+        UDFUnpinBitmapPage(Vcb);
     }
+    _SEH2_END;
 
-    if (best_len)
-    {
-        *MaxExtLen = best_len;
-        return best_lba + partRoot;
-    }
-
-    *MaxExtLen = max_len;
-
-    return max_lba + partRoot;
+    *MaxExtLen = BestLen;
+    return BestLen ? Best + Root : 0;
 }
 
 #ifdef UDF_CHECK_DISK_ALLOCATION
@@ -1609,47 +1834,260 @@ UDFCheckSpaceAllocation_(IN PVCB Vcb,
 } // end UDFCheckSpaceAllocation_()
 #endif //UDF_CHECK_DISK_ALLOCATION
 
-void
-UDFMarkBadSpaceAsUsed(IN PVCB Vcb, IN lba_t lba, IN ULONG len)
+/* Publish an exact population delta only after the in-memory mutation has
+ * completed. No Cache Manager or other reentrant calls may intervene.
+ * Counted page writes publish before dirty callbacks, never afterwards. */
+static void
+UDFPublishPhysicalCount(PVCB Vcb, BOOLEAN Valid, ULONG Added, ULONG Removed)
 {
-    uint32 j;
-#define BIT_C (sizeof(Vcb->BSBM_Bitmap[0]) * 8)
-    len = (lba + len + BIT_C - 1) / BIT_C;
-    if (Vcb->BSBM_Bitmap)
+    ULONG Count = Vcb->PhysicalFreeCount;
+    ++Vcb->PhysicalFreeCountEpoch;
+    if (Valid && Count <= Vcb->FSBM_BitCount && Removed <= Count &&
+        Added <= Vcb->FSBM_BitCount - (Count - Removed))
     {
-        if (Vcb->BitmapFcb)
+        Vcb->PhysicalFreeCount = Count - Removed + Added;
+        Vcb->PhysicalFreeCountValid = TRUE;
+    }
+}
+
+/* Byte-at-a-time updates preserve bits outside the requested range,
+ * including tail padding. Return the number of actual bit transitions. */
+static ULONG
+UDFUpdateBitmapBytes(PUCHAR Data, ULONG Start, ULONG Count, BOOLEAN Used,
+                     BOOLEAN CountChanges)
+{
+    ULONG Changed = 0;
+    while (Count)
+    {
+        ULONG Shift = Start & 7;
+        ULONG Bits = min(Count, 8u - Shift);
+        UCHAR Mask = (UCHAR)(((1u << Bits) - 1) << Shift);
+        PUCHAR Byte = Data + Start / 8;
+        UCHAR Old = *Byte;
+        if (CountChanges)
+            Changed += bit_count_tab[(Used ? Old : (UCHAR)~Old) & Mask];
+        *Byte = Used ? Old & (UCHAR)~Mask : Old | Mask;
+        Start += Bits;
+        Count -= Bits;
+    }
+    return Changed;
+}
+
+static void
+UDFMarkLegacyBitmapRange(PVCB Vcb, ULONG Start, ULONG Count, BOOLEAN Used)
+{
+    BOOLEAN Valid = Vcb->PhysicalFreeCountValid;
+    ULONG Changed;
+    Vcb->PhysicalFreeCountValid = FALSE;
+    Vcb->BitmapModified = TRUE;
+    if (!Vcb->FSBM_Bitmap || Start > Vcb->FSBM_BitCount ||
+        Count > Vcb->FSBM_BitCount - Start ||
+        Vcb->FSBM_BitCount / 8 + (Vcb->FSBM_BitCount % 8 != 0) > Vcb->FSBM_ByteCount)
+        ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
+    Changed = UDFUpdateBitmapBytes((PUCHAR)Vcb->FSBM_Bitmap, Start, Count, Used, Valid);
+    UDFPublishPhysicalCount(Vcb, Valid, Used ? 0 : Changed, Used ? Changed : 0);
+}
+
+/* The caller owns BitMapResource1. Account for the exact transition in
+ * the current page; pin/dirty callbacks may recursively query space. Never
+ * carry a saved valid count across either callback. When no exact count is
+ * cached, keep the native RTL bulk mutation rather than counting needlessly. */
+static void
+UDFMarkPagedBitmapRange(PVCB Vcb, ULONG Start, ULONG Count, BOOLEAN Used)
+{
+    while (Count)
+    {
+        ULONG Local, Bits, Changed = 0;
+        BOOLEAN Valid;
+        UDFPinBitmapPage(Vcb, Start);
+        Local = Start - Vcb->BitmapPageStartLbn;
+        Valid = Vcb->PhysicalFreeCountValid;
+        Vcb->PhysicalFreeCountValid = FALSE;
+        if (Local >= Vcb->BitmapPageBitCount || !Vcb->BitmapRtl.Buffer || !Vcb->BitmapBcb)
+            ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
+        Bits = min(Count, Vcb->BitmapPageBitCount - Local);
+        if (Valid)
+            Changed = UDFUpdateBitmapBytes((PUCHAR)Vcb->BitmapRtl.Buffer, Local, Bits, Used, TRUE);
+        else if (Used)
+            RtlClearBits(&Vcb->BitmapRtl, Local, Bits);
+        else
+            RtlSetBits(&Vcb->BitmapRtl, Local, Bits);
+        UDFPublishPhysicalCount(Vcb, Valid, Used ? 0 : Changed, Used ? Changed : 0);
+        UDFNotifyBitmapDirty(Vcb);
+        Start += Bits;
+        Count -= Bits;
+    }
+}
+
+void
+UDFMarkBadSpaceAsUsed(IN PVCB Vcb, IN lba_t lbn, IN ULONG len)
+{
+    ULONG j, end;
+    BOOLEAN Valid;
+    ULONG Removed = 0;
+
+    if (!Vcb->BSBM_Bitmap || !len || lbn >= Vcb->FSBM_BitCount)
+        return;
+    len = min(len, Vcb->FSBM_BitCount - lbn);
+    end = lbn + len;
+    Valid = !Vcb->BitmapFcb && Vcb->PhysicalFreeCountValid;
+    _SEH2_TRY
+    {
+        for (j = lbn / 8; j < end / 8 + (end % 8 != 0); j++)
         {
-            // Per-page: AND bad-block mask into pinned bitmap data
-            for (j = lba / BIT_C; j < len; j++)
+            UCHAR mask = (UCHAR)Vcb->BSBM_Bitmap[j];
+            ULONG bits = min(8u, Vcb->FSBM_BitCount - j * 8);
+            if (bits < 8)
+                mask &= (UCHAR)((1u << bits) - 1);
+            if (!mask)
+                continue;
+            if (Vcb->BitmapFcb)
             {
-                if (Vcb->BSBM_Bitmap[j])
+                PUCHAR rawData;
+                UDFPinBitmapPage(Vcb, j * 8);
+                rawData = (PUCHAR)Vcb->BitmapRtl.Buffer +
+                          (j * 8 - Vcb->BitmapPageStartLbn) / 8;
+                if (*rawData & mask)
                 {
-                    UDFPinBitmapPage(Vcb, j * BIT_C);
-                    ULONG byteOff = (j * BIT_C - Vcb->BitmapPageStartLbn) / 8;
-                    // Access raw pinned data for bad-block masking
-                    PUCHAR rawData = (PUCHAR)Vcb->BitmapRtl.Buffer;
-                    Vcb->FreeAllocUnits -=
-                        bit_count_tab[rawData[byteOff] & (UCHAR)Vcb->BSBM_Bitmap[j]];
-                    rawData[byteOff] &= ~Vcb->BSBM_Bitmap[j];
-                    UDFDirtyBitmapPage(Vcb);
+                    BOOLEAN PageValid = Vcb->PhysicalFreeCountValid;
+                    ULONG Changed = bit_count_tab[*rawData & mask];
+                    Vcb->PhysicalFreeCountValid = FALSE;
+                    *rawData &= (UCHAR)~mask;
+                    UDFPublishPhysicalCount(Vcb, PageValid, 0, Changed);
+                    UDFNotifyBitmapDirty(Vcb);
                 }
             }
-        }
-        else
-        {
-            for (j = lba / BIT_C; j < len; j++)
+            else if (Vcb->FSBM_Bitmap && (Vcb->FSBM_Bitmap[j] & mask))
             {
-                Vcb->FSBM_Bitmap[j] &= ~Vcb->BSBM_Bitmap[j];
+                Vcb->PhysicalFreeCountValid = FALSE;
+                Vcb->BitmapModified = TRUE;
+                if (Valid)
+                    Removed += bit_count_tab[(UCHAR)Vcb->FSBM_Bitmap[j] & mask];
+                Vcb->FSBM_Bitmap[j] &= (UCHAR)~mask;
             }
         }
     }
-#undef BIT_C
-    UDFUnpinBitmapPage(Vcb);
+    _SEH2_FINALLY
+    {
+        UDFUnpinBitmapPage(Vcb);
+    }
+    _SEH2_END;
+    if (!Vcb->BitmapFcb)
+        UDFPublishPhysicalCount(Vcb, Valid, 0, Removed);
 } // UDFMarkBadSpaceAsUsed()
 
 /*
     This routine marks space described by Mapping as Used/Freed (optionaly)
  */
+/* VAT storage is sized by the physical bitmap, not the initialized entry
+ * count. Intersect the physical range with the VAT partition before indexing. */
+static void
+UDFMarkVatRange(PVCB Vcb, uint32 Lba, uint32 Blocks, BOOLEAN Used)
+{
+    uint32 root, first, count, i;
+
+    if (!Vcb->Vat || !Vcb->Partitions || Vcb->VatPartNdx >= Vcb->PartitionMaps || !Blocks)
+        return;
+    root = Vcb->Partitions[Vcb->VatPartNdx].PartitionRoot;
+    if (Lba < root)
+    {
+        if (Blocks <= root - Lba)
+            return;
+        Blocks -= root - Lba;
+        Lba = root;
+    }
+    first = Lba - root;
+    if (first >= Vcb->FSBM_BitCount)
+        return;
+    count = min(Blocks, Vcb->FSBM_BitCount - first);
+    if (count - 1 > MAXULONG - Lba)
+        return;
+    for (i = 0; i < count; i++)
+    {
+        if (!Used)
+            Vcb->Vat[first + i] = UDF_VAT_FREE_ENTRY;
+        else if (Lba + i > Vcb->SessionEndLba && Vcb->Vat[first + i] == UDF_VAT_FREE_ENTRY)
+            Vcb->Vat[first + i] = 0x7fffffff;
+    }
+}
+
+/* A metadata map can be larger than its published bitmap during growth,
+ * and a physical run can start outside it but overlap a later descriptor.
+ * Never pass such a run to the physical allocator. Invalid backing maps
+ * are treated as overlapping: their ownership cannot be established. */
+static BOOLEAN
+UDFMetadataRangeOverlaps(PVCB Vcb, PEXTENT_MAP Map, uint32 Lba, uint32 Blocks)
+{
+    uint32 Shift = Vcb->SectorShift;
+    if (!Blocks || Shift >= 30 || Vcb->SectorSize != (1UL << Shift) ||
+        Blocks - 1 > MAXULONG - Lba)
+        return TRUE;
+    for (; Map && Map->extLength; ++Map)
+    {
+        uint32 Bytes = Map->extLength & UDF_EXTENT_LENGTH_MASK;
+        uint32 Type = Map->extLength >> 30;
+        uint32 Count;
+        if (!Bytes || (Bytes & (Vcb->SectorSize - 1)) || Type == EXTENT_NEXT_EXTENT_ALLOCDESC)
+            return TRUE;
+        if (Type == EXTENT_NOT_RECORDED_NOT_ALLOCATED)
+            continue;
+        Count = Bytes >> Shift;
+        if (Count - 1 > MAXULONG - Map->extLocation)
+            return TRUE;
+        if (Lba >= Map->extLocation ? Lba - Map->extLocation < Count :
+            Map->extLocation - Lba < Blocks)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* Classify a physical run without modifying either bitmap. A successful
+ * LBA_OUT_OF_EXTENT result means the run belongs to ordinary physical space. */
+static BOOLEAN
+UDFClassifyMetadataRange(PVCB Vcb, PEXTENT_MAP metadataMain,
+                         PEXTENT_MAP metadataMirror, uint32 Lba,
+                         uint32 Blocks, BOOLEAN Used, uint32 *MetadataLbn,
+                         uint32 *ChangedBlocks)
+{
+    uint32 lbn, j, changed = 0;
+
+    *MetadataLbn = LBA_OUT_OF_EXTENT;
+    if (ChangedBlocks)
+        *ChangedBlocks = 0;
+    if (!Vcb->MetadataPendingAlloc || !metadataMain ||
+        Vcb->MetadataBitCount / 8 + (Vcb->MetadataBitCount % 8 != 0) > Vcb->MetadataBitmapByteCount ||
+        Vcb->MetadataFreeCount > Vcb->MetadataBitCount)
+        return FALSE;
+    lbn = UDFPhysLbaToMetadata(Vcb, Lba);
+    if (lbn != LBA_OUT_OF_EXTENT && lbn < Vcb->MetadataBitCount &&
+        Blocks <= Vcb->MetadataBitCount - lbn)
+    {
+        for (j = 0; j < Blocks; j++)
+        {
+            uint32 bit = lbn + j;
+            if (j > MAXULONG - Lba || UDFMetadataLbaToPhys(Vcb, bit, NULL) != Lba + j)
+                break;
+            if (((Vcb->MetadataBitmap[bit >> 3] & (1 << (bit & 7))) != 0) == Used)
+                changed++;
+        }
+        if (j == Blocks)
+        {
+            if (Used ? changed > Vcb->MetadataFreeCount :
+                changed > Vcb->MetadataBitCount - Vcb->MetadataFreeCount)
+                return FALSE;
+            *MetadataLbn = lbn;
+            if (ChangedBlocks)
+                *ChangedBlocks = changed;
+            return TRUE;
+        }
+    }
+    /* Unpublished growth, mirror backing and partially overlapping runs
+     * must never fall through to the physical allocator. */
+    return lbn == LBA_OUT_OF_EXTENT &&
+           !UDFMetadataRangeOverlaps(Vcb, metadataMain, Lba, Blocks) &&
+           !UDFMetadataRangeOverlaps(Vcb, metadataMirror, Lba, Blocks);
+}
+
 void
 UDFMarkSpaceAsXXXNoProtect_(IN PVCB Vcb,
                             IN PEXTENT_MAP Map,
@@ -1663,11 +2101,11 @@ UDFMarkSpaceAsXXXNoProtect_(IN PVCB Vcb,
 )
 {
     uint32 i = 0;
-    uint32 lba, j, len, BS, BSh;
-    uint32 root;
+    uint32 lba, j, len, BS, BSh, partRoot;
     BOOLEAN asUsed = (asXXX == AS_USED || (asXXX & AS_BAD));
     BOOLEAN physicalMarked = FALSE;
     BOOLEAN metadataFileMap;
+    PEXTENT_MAP metadataMain = NULL, metadataMirror = NULL;
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
     BOOLEAN bit_before, bit_after;
 #endif //UDF_TRACK_ONDISK_ALLOCATION
@@ -1676,17 +2114,82 @@ UDFMarkSpaceAsXXXNoProtect_(IN PVCB Vcb,
 
     if (!Map)
         return;
-    /* With copy-on-write the last checkpoint may still refer to these
-     * blocks; they are freed once a later checkpoint is committed. */
-    if (asXXX == AS_DISCARDED && Vcb->Cow && UDFCowDeferFree(Vcb, Map))
-        return;
-
+    partRoot = Vcb->Partitions[0].PartitionRoot;
     BS = Vcb->SectorSize;
     BSh = Vcb->SectorShift;
-    metadataFileMap = Vcb->MetadataFileInfo && Map == Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping;
-    if (Vcb->MetadataMirrorFileInfo && Map == Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping)
-        metadataFileMap = TRUE;
-    uint32 partRoot = Vcb->Partitions[0].PartitionRoot;
+    if (BSh >= 31 || BS != (1u << BSh))
+        goto invalid_metadata_range;
+
+    if (Vcb->MetadataFileInfo && Vcb->MetadataFileInfo->Dloc)
+        metadataMain = Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping;
+    if (Vcb->MetadataMirrorFileInfo && Vcb->MetadataMirrorFileInfo->Dloc)
+        metadataMirror = Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping;
+    metadataFileMap = Map == metadataMain || Map == metadataMirror;
+
+    /* Validate the entire release before mutating a bitmap, changing the
+     * caller's descriptors or queuing a deferred free (which can issue TRIM).
+     * Unlike marking known bad media, releasing a clipped range is unsafe. */
+    if (!asUsed)
+    {
+        uint32 HighestEnd = 0;
+        uint32 MetadataReleased = 0;
+        for (j = 0; Map[j].extLength; j++)
+        {
+            uint32 Bytes = Map[j].extLength & UDF_EXTENT_LENGTH_MASK;
+            uint32 Type = Map[j].extLength >> 30;
+            uint32 Lba = Map[j].extLocation;
+            if (!Bytes || Type == EXTENT_NEXT_EXTENT_ALLOCDESC)
+                goto invalid_metadata_range;
+            if (Type == EXTENT_NOT_RECORDED_NOT_ALLOCATED)
+            {
+                if (Lba)
+                    goto invalid_metadata_range;
+                continue;
+            }
+            uint32 Blocks = (Bytes + BS - 1) >> BSh;
+            if (!Lba || Lba < partRoot || Lba - partRoot >= Vcb->FSBM_BitCount ||
+                Blocks > Vcb->FSBM_BitCount - (Lba - partRoot) ||
+                Blocks > MAXULONG - Lba)
+                goto invalid_metadata_range;
+            /* Reject duplicate or overlapping physical reservations before
+             * either releasing bits or copying them into the COW free list.
+             * Increasing, nonoverlapping runs need no backward scan. For
+             * out-of-order runs inspect only previously validated entries. */
+            if (Lba < HighestEnd)
+            {
+                uint32 k;
+                for (k = 0; k < j; k++)
+                {
+                    uint32 PrevLba = Map[k].extLocation;
+                    uint32 PrevBlocks;
+                    if ((Map[k].extLength >> 30) == EXTENT_NOT_RECORDED_NOT_ALLOCATED)
+                        continue;
+                    PrevBlocks = ((Map[k].extLength & UDF_EXTENT_LENGTH_MASK) + BS - 1) >> BSh;
+                    if (Lba < PrevLba + PrevBlocks && PrevLba < Lba + Blocks)
+                        goto invalid_metadata_range;
+                }
+            }
+            HighestEnd = max(HighestEnd, Lba + Blocks);
+            if (Vcb->MetadataBitmap && !metadataFileMap)
+            {
+                uint32 MetadataLbn, Changed;
+                if (!UDFClassifyMetadataRange(Vcb, metadataMain, metadataMirror,
+                                              Lba, Blocks, FALSE, &MetadataLbn, &Changed))
+                    goto invalid_metadata_range;
+                /* The disjoint, round-trip-validated runs refer to disjoint
+                 * metadata bits. Bound their total against allocated space,
+                 * not just each individual run against the same old count. */
+                if (Changed > Vcb->MetadataBitCount - Vcb->MetadataFreeCount - MetadataReleased)
+                    goto invalid_metadata_range;
+                MetadataReleased += Changed;
+            }
+        }
+    }
+    /* With copy-on-write the last checkpoint may still refer to these
+     * blocks; they are freed once a later checkpoint is committed. */
+    if (asXXX == AS_DISCARDED && UDFCowDeferFree(Vcb, Map))
+        return;
+
     // walk through all frags in data area specified
     while (Map[i].extLength & UDF_EXTENT_LENGTH_MASK)
     {
@@ -1725,65 +2228,54 @@ UDFMarkSpaceAsXXXNoProtect_(IN PVCB Vcb,
         // blocks to ordinary file data.
         if (Vcb->MetadataBitmap && !metadataFileMap && !(asXXX & AS_BAD))
         {
-            if (!Vcb->MetadataPendingAlloc)
+            uint32 metadataLbn;
+            if (!UDFClassifyMetadataRange(Vcb, metadataMain, metadataMirror,
+                                          lba, len, asUsed, &metadataLbn, NULL))
+                goto invalid_metadata_range;
+            if (metadataLbn != LBA_OUT_OF_EXTENT)
             {
-                Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
-                return;
-            }
-            uint32 metadataLbn = UDFPhysLbaToMetadata(Vcb, lba);
-            if (metadataLbn != LBA_OUT_OF_EXTENT && metadataLbn < Vcb->MetadataBitCount &&
-                len <= Vcb->MetadataBitCount - metadataLbn)
-            {
-                for (j = 0; j < len; j++)
+                if ((asXXX & AS_DISCARDED) && Vcb->TruncateTxnOwner == PsGetCurrentThread())
                 {
-                    if (UDFMetadataLbaToPhys(Vcb, metadataLbn + j, NULL) != lba + j)
-                        break;
-                }
-                if (j == len)
-                {
-                    if ((asXXX & AS_DISCARDED) && Vcb->TruncateTxnOwner == PsGetCurrentThread())
-                    {
-                        /* This transaction only prepared physical bits.
-                         * Leave unexpected metadata bits reserved and make
-                         * the outer resize fail closed. */
-                        Vcb->TruncateTxnError = STATUS_NOT_SUPPORTED;
-                        Map[i].extLength = (len << BSh) | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
-                        Map[i].extLocation = 0;
-                        i++;
-                        continue;
-                    }
-                    for (j = 0; j < len; j++)
-                    {
-                        uint32 bit = metadataLbn + j;
-                        uint8 mask = (uint8)(1 << (bit & 7));
-                        BOOLEAN wasFree = (Vcb->MetadataBitmap[bit >> 3] & mask) != 0;
-                        if (asUsed && wasFree)
-                        {
-                            Vcb->MetadataBitmap[bit >> 3] &= ~mask;
-                            Vcb->MetadataPendingAlloc[bit >> 3] |= mask;
-                            Vcb->MetadataFreeCount--;
-                        }
-                        else if (!asUsed && !wasFree)
-                        {
-                            Vcb->MetadataBitmap[bit >> 3] |= mask;
-                            Vcb->MetadataFreeCount++;
-                            if (bit < Vcb->MetadataHint)
-                                Vcb->MetadataHint = bit;
-                        }
-                        if (!asUsed)
-                            Vcb->MetadataPendingAlloc[bit >> 3] &= ~mask;
-                    }
-                    Vcb->MetadataBitmapModified = TRUE;
-                    Vcb->BitmapModified = TRUE;
-                    UDFSetModified(Vcb);
-                    if (!asUsed)
-                    {
-                        Map[i].extLength = (len << BSh) | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
-                        Map[i].extLocation = 0;
-                    }
+                    /* This transaction only prepared physical bits.
+                     * Leave unexpected metadata bits reserved and make
+                     * the outer resize fail closed. */
+                    Vcb->TruncateTxnError = STATUS_NOT_SUPPORTED;
+                    Map[i].extLength = (len << BSh) | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
+                    Map[i].extLocation = 0;
                     i++;
                     continue;
                 }
+                for (j = 0; j < len; j++)
+                {
+                    uint32 bit = metadataLbn + j;
+                    uint8 mask = (uint8)(1 << (bit & 7));
+                    BOOLEAN wasFree = (Vcb->MetadataBitmap[bit >> 3] & mask) != 0;
+                    if (asUsed && wasFree)
+                    {
+                        Vcb->MetadataBitmap[bit >> 3] &= ~mask;
+                        Vcb->MetadataPendingAlloc[bit >> 3] |= mask;
+                        Vcb->MetadataFreeCount--;
+                    }
+                    else if (!asUsed && !wasFree)
+                    {
+                        Vcb->MetadataBitmap[bit >> 3] |= mask;
+                        Vcb->MetadataFreeCount++;
+                        if (bit < Vcb->MetadataHint)
+                            Vcb->MetadataHint = bit;
+                    }
+                    if (!asUsed)
+                        Vcb->MetadataPendingAlloc[bit >> 3] &= ~mask;
+                }
+                Vcb->MetadataBitmapModified = TRUE;
+                Vcb->BitmapModified = TRUE;
+                UDFSetModified(Vcb);
+                if (!asUsed)
+                {
+                    Map[i].extLength = (len << BSh) | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
+                    Map[i].extLocation = 0;
+                }
+                i++;
+                continue;
             }
         }
 
@@ -1848,96 +2340,50 @@ UDFMarkSpaceAsXXXNoProtect_(IN PVCB Vcb,
             Vcb->SectorHint = lbn;
         }
 
-        // mark frag as XXX (see asUsed parameter)
-        if (asUsed)
+        // UDFSetModified may have queried the count. Account from the actual
+        // bits after any page pin; never restore a count saved before a callback.
+        Vcb->BitmapModified = TRUE;
+        ASSERT(len);
+        if ((asXXX & AS_BAD) && Vcb->BSBM_Bitmap)
+            UDFSetBits(Vcb->BSBM_Bitmap, lbn, len);
+        if (Vcb->BitmapFcb)
         {
-            ASSERT(len);
-            if (Vcb->BitmapFcb)
-            {
-                // Per-page: clear bits (used = 0) across page boundaries
-                ULONG remaining = len;
-                ULONG pos = lbn;
-                while (remaining > 0)
-                {
-                    UDFPinBitmapPage(Vcb, pos);
-                    ULONG localIdx = pos - Vcb->BitmapPageStartLbn;
-                    ULONG bitsInPage = min(remaining, Vcb->BitmapPageBitCount - localIdx);
-                    Vcb->FreeAllocUnits -= UDFCountFreeBits(&Vcb->BitmapRtl, localIdx, bitsInPage);
-                    RtlClearBits(&Vcb->BitmapRtl, localIdx, bitsInPage);
-                    UDFDirtyBitmapPage(Vcb);
-                    pos += bitsInPage;
-                    remaining -= bitsInPage;
-                }
-            }
-            else
-            {
-                UDFSetUsedBits(Vcb->FSBM_Bitmap, lbn, len);
-            }
-
-            if (Vcb->Vat)
-            {
-                for (j = 0; j < len; j++)
-                {
-                    root = UDFPartStart(Vcb, UDFGetRefPartNumByPhysLba(Vcb, lba));
-                    if ((Vcb->Vat[lba - root + j] == UDF_VAT_FREE_ENTRY) &&
-                        (lba > Vcb->SessionEndLba))
-                    {
-                        Vcb->Vat[lba - root + j] = 0x7fffffff;
-                    }
-                }
-            }
+            UDFMarkPagedBitmapRange(Vcb, lbn, len, asUsed);
         }
         else
         {
-            ASSERT(len);
-            if (Vcb->BitmapFcb)
-            {
-                // Per-page: set bits (free = 1) across page boundaries
-                ULONG remaining = len;
-                ULONG pos = lbn;
-                while (remaining > 0)
-                {
-                    UDFPinBitmapPage(Vcb, pos);
-                    ULONG localIdx = pos - Vcb->BitmapPageStartLbn;
-                    ULONG bitsInPage = min(remaining, Vcb->BitmapPageBitCount - localIdx);
-                    Vcb->FreeAllocUnits +=
-                        bitsInPage - UDFCountFreeBits(&Vcb->BitmapRtl, localIdx, bitsInPage);
-                    RtlSetBits(&Vcb->BitmapRtl, localIdx, bitsInPage);
-                    UDFDirtyBitmapPage(Vcb);
-                    pos += bitsInPage;
-                    remaining -= bitsInPage;
-                }
-            }
-            else
-            {
-                UDFSetFreeBits(Vcb->FSBM_Bitmap, lbn, len);
-            }
-            if (asXXX & AS_BAD)
-            {
-                UDFSetBits(Vcb->BSBM_Bitmap, lbn, len);
-            }
+            UDFMarkLegacyBitmapRange(Vcb, lbn, len, asUsed);
+        }
+
+        if (asUsed)
+            UDFMarkVatRange(Vcb, lba, len, TRUE);
+        else
+        {
             UDFMarkBadSpaceAsUsed(Vcb, lbn, len);
 
             if (asXXX & AS_DISCARDED)
             {
                 UDFUnmapRange(Vcb, lba, len);
             }
-            if (Vcb->Vat)
-            {
-                for (j = 0; j < len; j++)
-                {
-                    root = UDFPartStart(Vcb, UDFGetRefPartNumByPhysLba(Vcb, lba));
-                    Vcb->Vat[lba - root + j] = UDF_VAT_FREE_ENTRY;
-                }
-            }
+            UDFMarkVatRange(Vcb, lba, len, FALSE);
             Map[i].extLength = (len << BSh) | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
             Map[i].extLocation = 0;
         }
 
         i++;
     }
-
     UDFUnpinBitmapPage(Vcb);
+    return;
+
+invalid_metadata_range:
+    // The rejected run is unchanged. Never expose ambiguous backing blocks
+    // to TRIM or reuse, including when the caller is rolling back a resize.
+    Vcb->PhysicalFreeCountValid = FALSE;
+    UDFCowFail(Vcb, STATUS_FILE_CORRUPT_ERROR);
+    if (Vcb->TruncateTxnOwner == PsGetCurrentThread())
+        Vcb->TruncateTxnError = STATUS_FILE_CORRUPT_ERROR;
+    UDFUnpinBitmapPage(Vcb);
+    ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
 } // end UDFMarkSpaceAsXXXNoProtect_()
 
 /*
@@ -1966,13 +2412,27 @@ UDFMarkSpaceAsXXX_(IN PVCB Vcb,
         return;
     }
 
-    UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
+    if (!UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE))
+        ExRaiseStatus(STATUS_CANT_WAIT);
+    _SEH2_TRY
+    {
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
-    UDFMarkSpaceAsXXXNoProtect_(Vcb, Map, asXXX, FE_lba, BugCheckId, Line);
+        UDFMarkSpaceAsXXXNoProtect_(Vcb, Map, asXXX, FE_lba, BugCheckId, Line);
 #else  //UDF_TRACK_ONDISK_ALLOCATION
-    UDFMarkSpaceAsXXXNoProtect_(Vcb, Map, asXXX);
+        UDFMarkSpaceAsXXXNoProtect_(Vcb, Map, asXXX);
 #endif //UDF_TRACK_ONDISK_ALLOCATION
-    UDFReleaseResource(&(Vcb->BitMapResource1));
+    }
+    _SEH2_FINALLY
+    {
+        if (_SEH2_AbnormalTermination())
+        {
+            Vcb->PhysicalFreeCountValid = FALSE;
+            UDFUnpinBitmapPage(Vcb);
+            Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
+        }
+        UDFReleaseResource(&Vcb->BitMapResource1);
+    }
+    _SEH2_END;
 
 } // end UDFMarkSpaceAsXXX_()
 
@@ -1996,10 +2456,21 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
 )
 {
     EXTENT_AD Ext;
-    PEXTENT_MAP Map = NULL;
+    EXTENT_MAP Map[2];
+    NTSTATUS status;
     uint32 len, LBS, BSh, blen;
     uint32 dataHint;
+    BOOLEAN mutationStarted = FALSE;
     BOOLEAN feLocality = (AllocFlags & EXTENT_FLAG_FE_LOCALITY) != 0;
+
+    ExtInfo->Mapping = NULL;
+    ExtInfo->Offset = 0;
+    ExtInfo->Length = 0;
+
+    if (Length < 0)
+        return STATUS_INVALID_PARAMETER;
+    if (SearchStart >= SearchLim)
+        return STATUS_DISK_FULL;
 
     if (Vcb->MetadataFileInfo && SearchStart == UDFPartStart(Vcb, Vcb->MetadataRef) &&
         SearchLim == UDFPartEnd(Vcb, Vcb->MetadataRef))
@@ -2007,200 +2478,320 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
 
     LBS = Vcb->SectorSize;
     BSh = Vcb->SectorShift;
+    if (BSh >= 32 || !LBS || LBS != ((uint32)1 << BSh))
+        return STATUS_INVALID_PARAMETER;
     uint32 MaxExtentLength = ALIGN_DOWN_BY(UDF_EXTENT_LENGTH_MASK, LBS);
+    if (Length > MaxExtentLength)
+        return STATUS_INVALID_PARAMETER;
     blen = (uint32)(((Length + LBS - 1) & ~((int64)LBS - 1)) >> BSh);
-    ExtInfo->Mapping = NULL;
-    ExtInfo->Offset = 0;
-
     ASSERT(blen <= (uint32)(MaxExtentLength >> BSh));
 
-    UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
-    dataHint = Vcb->SectorHint;
-    /* A normal data allocation must resume from its old cursor after a
-     * separately placed FE. The bitmap lock covers both cursors and mark. */
-    ASSERT(!feLocality || (Length > 0 && Length <= LBS && blen == 1));
-
-    if (blen > (SearchLim - SearchStart))
+    if (!UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE))
+        return STATUS_CANT_WAIT;
+    _SEH2_TRY
     {
-        goto no_free_space_err;
-    }
-    // walk through the free space bitmap & find a single extent or a set of
-    // frags giving in sum the Length specified
-    while (blen)
-    {
-        Ext.extLocation =
-            UDFFindMinSuitableExtent(Vcb, blen, SearchStart, SearchLim, &len, AllocFlags);
+        if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
+        {
+            status = STATUS_MEDIA_WRITE_PROTECTED;
+            goto done;
+        }
+        dataHint = Vcb->SectorHint;
+        /* A normal data allocation must resume from its old cursor after a
+         * separately placed FE. The bitmap lock covers both cursors and mark. */
+        ASSERT(!feLocality || (Length > 0 && Length <= LBS && blen == 1));
 
-        if (len >= blen)
+        if (blen > (SearchLim - SearchStart))
         {
-            // complete search
-            Ext.extLength = blen << BSh;
-            blen = 0;
+            goto no_free_space_err;
         }
-        else if (len)
+        // walk through the free space bitmap & find a single extent or a set of
+        // frags giving in sum the Length specified
+        while (blen)
         {
-            // we need still some frags to complete request &
-            // probably we have the opportunity to do it
-            Ext.extLength = len << BSh;
-            blen -= len;
-        }
-        else
-        {
-        no_free_space_err:
-            // no more free space. abort
-            /* The preferred FE quarter can become full on a writable
-             * volume. Do not rescan and log that entire range for every
-             * later create; ordinary full-range allocation still runs. */
-            if (feLocality)
-                Vcb->FeSectorHint = MAXULONG;
-            if (!feLocality)
-                UDFPrint(("UDF BM: DISK_FULL blen=%x SearchStart=%x SearchLim=%x BitmapFcb=%p "
-                          "BitCount=%x\n",
-                          blen,
-                          SearchStart,
-                          SearchLim,
-                          Vcb->BitmapFcb,
-                          Vcb->FSBM_BitCount));
-            if (ExtInfo->Mapping)
+            Ext.extLocation =
+                UDFFindMinSuitableExtent(Vcb, blen, SearchStart, SearchLim, &len, AllocFlags);
+
+            /* Reject a malformed candidate before constructing or marking it.
+             * The search can return a run longer than requested, but it
+             * must still lie entirely within the requested physical range. */
+            if (len && (!Ext.extLocation || Ext.extLocation < SearchStart ||
+                        Ext.extLocation >= SearchLim || len > SearchLim - Ext.extLocation))
             {
-                UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_DISCARDED); // free
-                MyFreePool__(ExtInfo->Mapping);
-                ExtInfo->Mapping = NULL;
+                status = STATUS_FILE_CORRUPT_ERROR;
+                goto failed;
             }
-            UDFReleaseResource(&(Vcb->BitMapResource1));
-            ExtInfo->Length = 0; //UDFGetExtentLength(ExtInfo->Mapping);
-            if (!feLocality)
-                AdPrint(("  DISK_FULL\n"));
-            return STATUS_DISK_FULL;
-        }
-        // append the frag found to mapping
-        ASSERT(!(Ext.extLength >> 30));
-        ASSERT(Ext.extLocation);
 
-        if ((Vcb->TargetDeviceObject->DeviceType != FILE_DEVICE_DISK) &&
-            (AllocFlags & EXTENT_FLAG_VERIFY))
-        {
-            if (!UDFCheckArea(IrpContext, Vcb, Ext.extLocation, Ext.extLength >> BSh))
+            if (len >= blen)
             {
-                AdPrint(("newly allocated extent contains BB\n"));
-                UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_DISCARDED); // free
-                UDFMarkBadSpaceAsUsed(Vcb,
-                                      Ext.extLocation,
-                                      Ext.extLength >> BSh); // bad -> bad+used
-                // roll back
-                blen += Ext.extLength >> BSh;
-                continue;
+                // complete search
+                Ext.extLength = blen << BSh;
+                blen = 0;
             }
-        }
+            else if (len)
+            {
+                // we need still some frags to complete request &
+                // probably we have the opportunity to do it
+                Ext.extLength = len << BSh;
+                blen -= len;
+            }
+            else
+            {
+            no_free_space_err:
+                // no more free space. abort
+                /* The preferred FE quarter can become full on a writable
+                 * volume. Do not rescan and log that entire range for every
+                 * later create; ordinary full-range allocation still runs. */
+                if (feLocality)
+                    Vcb->FeSectorHint = MAXULONG;
+                if (!feLocality)
+                    UDFPrint(("UDF BM: DISK_FULL blen=%x SearchStart=%x SearchLim=%x BitmapFcb=%p "
+                              "BitCount=%x\n",
+                              blen,
+                              SearchStart,
+                              SearchLim,
+                              Vcb->BitmapFcb,
+                              Vcb->FSBM_BitCount));
+                status = STATUS_DISK_FULL;
+                goto failed;
+            }
+            // append the frag found to mapping
+            ASSERT(!(Ext.extLength >> 30));
+            ASSERT(Ext.extLocation);
 
-        Ext.extLength |= EXTENT_NOT_RECORDED_ALLOCATED << 30;
-        if (!(ExtInfo->Mapping))
-        {
-            // create new
+            if ((Vcb->TargetDeviceObject->DeviceType != FILE_DEVICE_DISK) &&
+                (AllocFlags & EXTENT_FLAG_VERIFY))
+            {
+                BOOLEAN areaGood;
+                // A successful check can reserve bad sectors.  A failure to
+                // verify the media is not proof that the candidate is bad or good.
+                mutationStarted = TRUE;
+                status = UDFCheckArea(IrpContext, Vcb, Ext.extLocation,
+                                      Ext.extLength >> BSh, &areaGood);
+                if (!NT_SUCCESS(status))
+                    goto failed;
+                if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
+                    goto uncertain;
+                if (!areaGood)
+                {
+                    AdPrint(("newly allocated extent contains BB\n"));
+                    // Earlier reservations still belong to this request.
+                    if (Ext.extLocation >= Vcb->Partitions[0].PartitionRoot)
+                        UDFMarkBadSpaceAsUsed(Vcb,
+                                              Ext.extLocation - Vcb->Partitions[0].PartitionRoot,
+                                              Ext.extLength >> BSh); // bad -> bad+used
+                    if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
+                        goto uncertain;
+                    // roll back
+                    blen += Ext.extLength >> BSh;
+                    continue;
+                }
+            }
+
+            Ext.extLength |= EXTENT_NOT_RECORDED_ALLOCATED << 30;
+            if (!(ExtInfo->Mapping))
+            {
+                // create new
 #ifdef UDF_TRACK_ALLOC_FREE_EXTENT
-            ExtInfo->Mapping = UDFExtentToMapping_(&Ext, src, line);
+                ExtInfo->Mapping = UDFExtentToMapping_(&Ext, src, line);
 #else  // UDF_TRACK_ALLOC_FREE_EXTENT
-            ExtInfo->Mapping = UDFExtentToMapping(&Ext);
+                ExtInfo->Mapping = UDFExtentToMapping(&Ext);
 #endif // UDF_TRACK_ALLOC_FREE_EXTENT
-            if (!ExtInfo->Mapping)
-            {
-                BrutePoint();
-                UDFReleaseResource(&(Vcb->BitMapResource1));
-                ExtInfo->Length = 0;
-                return STATUS_INSUFFICIENT_RESOURCES;
+                if (!ExtInfo->Mapping)
+                {
+                    status = STATUS_INSUFFICIENT_RESOURCES;
+                    goto failed;
+                }
+                mutationStarted = TRUE;
+                UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_USED); // used
+                if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
+                    goto uncertain;
+                if (feLocality)
+                {
+                    uint32 next = Ext.extLocation - Vcb->Partitions[0].PartitionRoot + 1;
+                    Vcb->FeSectorHint = next < SearchLim - Vcb->Partitions[0].PartitionRoot
+                                            ? next
+                                            : SearchStart - Vcb->Partitions[0].PartitionRoot;
+                    Vcb->SectorHint = dataHint;
+                }
             }
-            UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_USED); // used
-            if (feLocality)
+            else
             {
-                uint32 next = Ext.extLocation - Vcb->Partitions[0].PartitionRoot + 1;
-                Vcb->FeSectorHint = next < SearchLim - Vcb->Partitions[0].PartitionRoot
-                                        ? next
-                                        : SearchStart - Vcb->Partitions[0].PartitionRoot;
-                Vcb->SectorHint = dataHint;
+                // Reserve descriptor storage before reserving the candidate on disk.
+                Map[0].extLength = Ext.extLength;
+                Map[0].extLocation = Ext.extLocation;
+                Map[1].extLength = Map[1].extLocation = 0;
+                if (!UDFTryMergeMappings(&ExtInfo->Mapping, Map))
+                {
+                    status = STATUS_INSUFFICIENT_RESOURCES;
+                    goto failed;
+                }
+                mutationStarted = TRUE;
+                UDFMarkSpaceAsXXXNoProtect(Vcb, 0, Map, AS_USED);
+                if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
+                    goto uncertain;
             }
         }
-        else
+        ExtInfo->Length = Length;
+        status = STATUS_SUCCESS;
+        goto done;
+
+    failed:
+        if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
+            goto abandon;
+        if (ExtInfo->Mapping)
         {
-            // update existing
-            Map = UDFExtentToMapping(&Ext);
-            if (!Map)
-            {
-                BrutePoint();
-                UDFReleaseResource(&(Vcb->BitMapResource1));
-                ExtInfo->Length = UDFGetExtentLength(ExtInfo->Mapping);
-                return STATUS_INSUFFICIENT_RESOURCES;
-            }
-            UDFMarkSpaceAsXXXNoProtect(Vcb, 0, Map, AS_USED); // used
-            ExtInfo->Mapping = UDFMergeMappings(ExtInfo->Mapping, Map);
-            MyFreePool__(Map);
+            UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_DISCARDED);
+            PEXTENT_MAP released = ExtInfo->Mapping;
+            ExtInfo->Mapping = NULL;
+            MyFreePool__(released);
+            if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
+                goto abandon;
         }
-        if (!ExtInfo->Mapping)
+        goto done;
+    uncertain:
+        status = STATUS_MEDIA_WRITE_PROTECTED;
+    abandon:
+        // A marker may have changed only part of the reservation.  Never
+        // return a successful map or replay its release on a failed volume.
+        Vcb->PhysicalFreeCountValid = FALSE;
+        if (ExtInfo->Mapping)
         {
-            BrutePoint();
-            UDFReleaseResource(&(Vcb->BitMapResource1));
-            ExtInfo->Length = 0;
-            return STATUS_INSUFFICIENT_RESOURCES;
+            MyFreePool__(ExtInfo->Mapping);
+            ExtInfo->Mapping = NULL;
         }
+        UDFUnpinBitmapPage(Vcb);
+    done:
+        ;
     }
-    UDFReleaseResource(&(Vcb->BitMapResource1));
-    ExtInfo->Length = Length;
-    return STATUS_SUCCESS;
+    _SEH2_FINALLY
+    {
+        if (_SEH2_AbnormalTermination())
+        {
+            // The bitmap or device may have been changed only in part.
+            // Do not release uncertain sectors or replay this reservation.
+            PEXTENT_MAP abandoned = ExtInfo->Mapping;
+            ExtInfo->Mapping = NULL;
+            ExtInfo->Length = 0;
+            if (mutationStarted)
+            {
+                Vcb->PhysicalFreeCountValid = FALSE;
+                Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
+            }
+            if (abandoned)
+                MyFreePool__(abandoned);
+            UDFUnpinBitmapPage(Vcb);
+        }
+        UDFReleaseResource(&Vcb->BitMapResource1);
+    }
+    _SEH2_END;
+    return status;
+
 } // end UDFAllocFreeExtent_()
 
 /*
     Returns block-count
  */
+/* Count only declared bitmap bits, not the padding in the last byte. */
+static ULONG
+UDFCountBitmapBytes(PUCHAR Data, ULONG Bits)
+{
+    ULONG Count = 0, i;
+    for (i = 0; i < Bits / 8; i++)
+        Count += bit_count_tab[Data[i]];
+    if (Bits & 7)
+        Count += bit_count_tab[Data[i] & ((1u << (Bits & 7)) - 1)];
+    return Count;
+}
+
 uint32 __fastcall UDFGetPartFreeSpace(IN PVCB Vcb, IN uint32 partNum)
 {
     uint32 s = 0;
+    BOOLEAN physical = FALSE, cacheable = FALSE, scanning = FALSE, changed = FALSE;
+    BOOLEAN completed = FALSE;
+    ULONGLONG epoch = 0;
 
-    if (Vcb->MetadataFileInfo && partNum == Vcb->MetadataRef)
-        return Vcb->MetadataFreeCount;
-
-    if (Vcb->BitmapFcb)
+    // The pinned bitmap page is shared state even for readers.
+    if (!UDFAcquireResourceExclusive(&Vcb->BitMapResource1, TRUE))
+        ExRaiseStatus(STATUS_CANT_WAIT);
+    _SEH2_TRY
     {
-        // Even the readers should be exclusive because the pinned page is shared state.
-        UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
-        // Per-page: iterate pinned pages, count free (set) bits via RTL_BITMAP
-        ULONG pos = 0;
-        while (pos < Vcb->FSBM_BitCount)
+        physical = !(Vcb->MetadataFileInfo && partNum == Vcb->MetadataRef);
+        cacheable = physical && Vcb->VcbCondition == VcbMounted && !Vcb->CDR_Mode &&
+                    !Vcb->DirectoryFECheckpointDisabled && (Vcb->BitmapFcb || Vcb->FSBM_Bitmap);
+        if (physical && !cacheable)
+            Vcb->PhysicalFreeCountValid = FALSE;
+        if (!physical)
+            s = Vcb->MetadataFreeCount;
+        else if (cacheable && Vcb->PhysicalFreeCountValid)
+            s = Vcb->PhysicalFreeCount;
+        else if (Vcb->BitmapFcb)
         {
-            UDFPinBitmapPage(Vcb, pos);
-            ULONG bits = Vcb->BitmapPageBitCount;
-            ULONG startLbn = Vcb->BitmapPageStartLbn;
-            ULONG bufWords = (bits + 31) / 32;
-            // ULONG dataBytes = (Vcb->BitmapRtl.SizeOfBitMap + 7) / 8;
-            if (bufWords * 4 > Vcb->BitmapPinnedLength)
+            ULONG pos = 0;
+            if (Vcb->PhysicalFreeCountScanBlocked)
+                ExRaiseStatus(STATUS_FILE_LOCK_CONFLICT);
+            Vcb->PhysicalFreeCountScanBlocked = scanning = TRUE;
+            epoch = Vcb->PhysicalFreeCountEpoch;
+            while (pos < Vcb->FSBM_BitCount)
             {
-                UDFPrint(("UDF BM: FreeSpace OVERFLOW pos=%x bits=%x need=%x pinLen=%x pinOff=%x\n",
-                          pos,
-                          bits,
-                          bufWords * 4,
-                          Vcb->BitmapPinnedLength,
-                          Vcb->BitmapPinnedOffset));
-                break;
+                ULONG bits, start, bytes, offset;
+                UDFPinBitmapPage(Vcb, pos);
+                bits = Vcb->BitmapPageBitCount;
+                start = Vcb->BitmapPageStartLbn;
+                if (!Vcb->BitmapRtl.Buffer || start != pos || !bits ||
+                    bits > Vcb->FSBM_BitCount - pos ||
+                    (bits < Vcb->FSBM_BitCount - pos && (bits & 7)))
+                    ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
+                bytes = bits / 8 + (bits % 8 != 0);
+                // The first pinned page can contain the descriptor header.
+                offset = Vcb->BitmapDataOffset > Vcb->BitmapPinnedOffset ?
+                         Vcb->BitmapDataOffset - Vcb->BitmapPinnedOffset : 0;
+                if (offset > Vcb->BitmapPinnedLength ||
+                    bytes > Vcb->BitmapPinnedLength - offset)
+                    ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
+                s += UDFCountBitmapBytes((PUCHAR)Vcb->BitmapRtl.Buffer, bits);
+                pos += bits;
             }
-            s += RtlNumberOfSetBits(&Vcb->BitmapRtl);
-            pos = startLbn + bits;
         }
-        UDFUnpinBitmapPage(Vcb);
-        UDFReleaseResource(&(Vcb->BitMapResource1));
-    }
-    else if (Vcb->FSBM_Bitmap)
-    {
-        PUCHAR cur = (PUCHAR)(Vcb->FSBM_Bitmap);
-        ULONG lim = (Vcb->FSBM_BitCount + 7) / 8;
-        for (ULONG j = 0; j < lim; j++)
+        else if (Vcb->FSBM_Bitmap)
         {
-            s += bit_count_tab[cur[j]];
+            ULONG bits = Vcb->FSBM_BitCount;
+            if (bits / 8 + (bits % 8 != 0) > Vcb->FSBM_ByteCount)
+                ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
+            s = UDFCountBitmapBytes((PUCHAR)Vcb->FSBM_Bitmap, bits);
         }
+        completed = TRUE;
     }
-    else
+    _SEH2_FINALLY
     {
-        // Read-only optical media may have no free-space bitmap.
-        // A missing bitmap cannot report allocatable blocks.
-        UDFPrint(("UDF: no free-space bitmap for partition %u\n", partNum));
+        _SEH2_TRY
+        {
+            // A cached-count query must not unpin a caller's active page.
+            if (scanning)
+                UDFUnpinBitmapPage(Vcb);
+        }
+        _SEH2_FINALLY
+        {
+            if (scanning)
+            {
+                Vcb->PhysicalFreeCountScanBlocked = FALSE;
+                changed = epoch != Vcb->PhysicalFreeCountEpoch ||
+                          (cacheable && (Vcb->VcbCondition != VcbMounted || Vcb->CDR_Mode ||
+                                         Vcb->DirectoryFECheckpointDisabled));
+                if (!completed || _SEH2_AbnormalTermination() || changed)
+                    Vcb->PhysicalFreeCountValid = FALSE;
+            }
+            if (completed && !_SEH2_AbnormalTermination() && cacheable && !changed)
+            {
+                Vcb->PhysicalFreeCount = s;
+                Vcb->PhysicalFreeCountValid = TRUE;
+            }
+            UDFReleaseResource(&Vcb->BitMapResource1);
+        }
+        _SEH2_END;
     }
+    _SEH2_END;
+    if (changed)
+        ExRaiseStatus(STATUS_CANT_WAIT);
     return s;
 } // end UDFGetPartFreeSpace()
 
@@ -2208,6 +2799,7 @@ int64 __fastcall UDFGetFreeSpace(IN PVCB Vcb)
 {
     int64 s = 0;
     uint32 i;
+    BOOLEAN countedPhysical = FALSE;
 
     if (!Vcb->CDR_Mode)
     {
@@ -2229,15 +2821,27 @@ int64 __fastcall UDFGetFreeSpace(IN PVCB Vcb)
                 continue;
             }
 
-            s += UDFGetPartFreeSpace(Vcb, i);
+            // The engine owns one physical bitmap, not one per map alias.
+            if (!countedPhysical)
+            {
+                s += UDFGetPartFreeSpace(Vcb, i);
+                countedPhysical = TRUE;
+            }
         }
         /* The copy-on-write region only holds a second copy of metadata. */
         s += UDFCowReservedBlocks(Vcb);
     }
     else
     {
-        ASSERT(Vcb->FSBM_BitCount >= max(Vcb->NWA, Vcb->SessionEndLba));
-        s = Vcb->FSBM_BitCount - max(Vcb->NWA, Vcb->SessionEndLba);
+        // NWA and SessionEndLba are physical addresses; the bitmap is relative.
+        if (Vcb->PartitionMaps)
+        {
+            ULONGLONG root = Vcb->Partitions[0].PartitionRoot;
+            ULONGLONG end = root + min(Vcb->FSBM_BitCount, Vcb->Partitions[0].PartitionLen);
+            ULONGLONG next = max((ULONGLONG)Vcb->NWA, (ULONGLONG)Vcb->SessionEndLba + 1);
+            next = max(next, root);
+            s = next < end ? end - next : 0;
+        }
     }
     return s;
 } // end UDFGetFreeSpace()
@@ -2258,10 +2862,20 @@ UDFGetTotalSpace(IN PVCB Vcb)
             if (Vcb->Partitions[i].PartitionType == UDF_METADATA_MAP25)
                 continue;
 
-            s += Vcb->Partitions[i].PartitionLen;
+            // Multiple maps can name the same underlying physical partition.
+            uint32 j;
+            for (j = 0; j < i; j++)
+            {
+                if (Vcb->Partitions[j].PartitionType != UDF_METADATA_MAP25 &&
+                    Vcb->Partitions[j].PartitionRoot == Vcb->Partitions[i].PartitionRoot &&
+                    Vcb->Partitions[j].PartitionLen == Vcb->Partitions[i].PartitionLen)
+                    break;
+            }
+            if (j == i)
+                s += Vcb->Partitions[i].PartitionLen;
         }
     }
-    else
+    else if (Vcb->PartitionMaps)
         s = Vcb->Partitions[0].PartitionLen;
 
     return s;

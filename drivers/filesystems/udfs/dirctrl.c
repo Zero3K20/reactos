@@ -31,7 +31,7 @@
 NTSTATUS
 UDFFindNextMatch(IN PVCB Vcb,
                  IN PDIR_INDEX_HDR hDirIndex,
-                 IN PLONG CurrentNumber, // Must be modified
+                 IN PULONG CurrentNumber, // Must be modified
                  IN PUNICODE_STRING SearchPattern,
                  IN ULONG CcbFlags,
                  IN PHASH_ENTRY hashes,
@@ -93,7 +93,8 @@ UDFCommonDirControl(PIRP_CONTEXT IrpContext, PIRP Irp)
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
     FileObject = IrpSp->FileObject;
 
-    if (UDFDecodeFileObject(FileObject, &Fcb, &Ccb) != UserDirectoryOpen)
+    if (!FileObject || UDFDecodeFileObject(FileObject, &Fcb, &Ccb) != UserDirectoryOpen ||
+        !Fcb || !Ccb)
     {
 
         UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
@@ -107,14 +108,12 @@ UDFCommonDirControl(PIRP_CONTEXT IrpContext, PIRP Irp)
     ASSERT_VCB(Vcb);
 
     // Validate the sent-in FCB
-    if ((Fcb == Fcb->Vcb->VolumeDasdFcb) || !(Fcb->FcbState & UDF_FCB_DIRECTORY))
+    if ((Fcb == Vcb->VolumeDasdFcb) || !(Fcb->FcbState & UDF_FCB_DIRECTORY))
     {
 
         UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
         return STATUS_INVALID_PARAMETER;
     }
-
-    UDFFlushTryBreak(Vcb);
 
     // Get some of the parameters supplied to us
     switch (IrpSp->MinorFunction)
@@ -156,147 +155,99 @@ UDFInitializeEnumeration(IN PIRP_CONTEXT IrpContext,
                          IN PCCB Ccb,
                          OUT PUNICODE_STRING *PtrSearchPattern,
                          OUT PHASH_ENTRY *CurHashes,
-                         OUT PLONG NextMatch,
+                         OUT PULONG NextMatch,
                          OUT PBOOLEAN ReturnNextEntry,
                          OUT PBOOLEAN ReturnSingleEntry,
                          OUT PBOOLEAN InitialQuery)
 {
-    PUNICODE_STRING FileName;
-    UNICODE_STRING SearchExpression;
-    HASH_ENTRY SearchHashes;
-    ULONG CcbFlags;
+    PUNICODE_STRING FileName = IrpSp->Parameters.QueryDirectory.FileName;
+    UNICODE_STRING SearchExpression = {0, 0, NULL};
+    UNICODE_STRING InputName;
+    HASH_ENTRY SearchHashes = {0};
+    ULONG CcbFlags = 0;
+    BOOLEAN RestartScan = BooleanFlagOn(IrpSp->Flags, SL_RESTART_SCAN);
 
     *CurHashes = NULL;
     *InitialQuery = FALSE;
     *ReturnSingleEntry = BooleanFlagOn(IrpSp->Flags, SL_RETURN_SINGLE_ENTRY);
 
-    //
-    // If this is the initial query then build a search expression from the
-    // input file name.
-    //
-
-    if (!FlagOn(Ccb->Flags, UDF_CCB_ENUM_INITIALIZED))
+    // FastFAT rebuilds the query template on the initial query or on a
+    // restart with a nonempty replacement name. The caller holds the FCB
+    // exclusively in either case; build the replacement before freeing the old one.
+    if (!FlagOn(Ccb->Flags, UDF_CCB_ENUM_INITIALIZED) ||
+        (RestartScan && FileName && FileName->Length != 0))
     {
-
-        FileName = (PUNICODE_STRING)(IrpSp->Parameters.QueryDirectory.FileName);
-
-        CcbFlags = 0;
-
-        // Strip trailing null from the pattern if present.
-        if (FileName && FileName->Buffer && FileName->Length >= sizeof(WCHAR) &&
-            !FileName->Buffer[FileName->Length / sizeof(WCHAR) - 1])
+        if (FileName && FileName->Buffer)
         {
-            FileName->Length -= sizeof(WCHAR);
+            InputName = *FileName;
+            // Preserve UDF's trailing-NUL compatibility without modifying the IRP.
+            if (InputName.Length >= sizeof(WCHAR) &&
+                !InputName.Buffer[InputName.Length / sizeof(WCHAR) - 1])
+                InputName.Length -= sizeof(WCHAR);
+            FileName = &InputName;
         }
-
-        //
-        // If the filename is not specified or is a match-all mask then we
-        // will match all names.
-        //
 
         if (!FileName || !FileName->Buffer || FileName->Length == 0 ||
             UDFIsMatchAllMask(FileName, NULL))
         {
-
             SetFlag(CcbFlags, UDF_CCB_MATCH_ALL);
-
-            SearchExpression.Length = SearchExpression.MaximumLength = 0;
-            SearchExpression.Buffer = NULL;
         }
         else
         {
+            // Counted Unicode string, not a NUL-terminated FAT OEM name.
+            SearchExpression.MaximumLength = FileName->Length;
+            SearchExpression.Buffer = (PWCHAR)FsRtlAllocatePoolWithTag(
+                PagedPool, SearchExpression.MaximumLength, TAG_SEARCH_EXPR);
 
-            //
-            // Allocate buffer for the search expression.
-            // Upcase if this is a case-insensitive search.
-            //
+            if (!SearchExpression.Buffer)
+                return STATUS_INSUFFICIENT_RESOURCES;
 
-            SearchExpression.Buffer = (PWCHAR)FsRtlAllocatePoolWithTag(PagedPool,
-                                                                       FileName->MaximumLength,
-                                                                       TAG_SEARCH_EXPR);
-            SearchExpression.MaximumLength = FileName->MaximumLength;
-
-            if (FlagOn(Ccb->Flags, CCB_FLAG_IGNORE_CASE))
+            // Hash construction can raise on its own allocation failure.
+            // Do not leak this unpublished replacement or disturb the old CCB.
+            NTSTATUS Status = STATUS_SUCCESS;
+            _SEH2_TRY
             {
-                NTSTATUS Status = RtlUpcaseUnicodeString(&SearchExpression, FileName, FALSE);
-                if (!NT_SUCCESS(Status))
+                if (FlagOn(Ccb->Flags, CCB_FLAG_IGNORE_CASE))
+                    Status = RtlUpcaseUnicodeString(&SearchExpression, FileName, FALSE);
+                else
                 {
-                    MyFreePool__(SearchExpression.Buffer);
-                    return Status;
+                    SearchExpression.Length = FileName->Length;
+                    RtlCopyMemory(SearchExpression.Buffer, FileName->Buffer, FileName->Length);
+                }
+                if (NT_SUCCESS(Status))
+                {
+                    if (FsRtlDoesNameContainWildCards(&SearchExpression))
+                        SetFlag(CcbFlags, UDF_CCB_WILDCARD_PRESENT);
+                    else
+                        UDFBuildHashEntry(Vcb, &SearchExpression, &SearchHashes, HASH_POSIX | HASH_ULFN);
+                    if (UDFCanNameBeA8dot3(&SearchExpression))
+                        SetFlag(CcbFlags, UDF_CCB_CAN_BE_8_DOT_3);
                 }
             }
-            else
+            _SEH2_FINALLY
             {
-                SearchExpression.Length = FileName->Length;
-                RtlCopyMemory(SearchExpression.Buffer, FileName->Buffer, FileName->MaximumLength);
+                if (_SEH2_AbnormalTermination() || !NT_SUCCESS(Status))
+                    MyFreePool__(SearchExpression.Buffer);
             }
-
-            //
-            // Check for wildcards and build hash for exact-match patterns.
-            //
-
-            if (FsRtlDoesNameContainWildCards(&SearchExpression))
-            {
-                SetFlag(CcbFlags, UDF_CCB_WILDCARD_PRESENT);
-            }
-            else
-            {
-                UDFBuildHashEntry(Vcb, &SearchExpression, &SearchHashes, HASH_POSIX | HASH_ULFN);
-            }
-
-            if (UDFCanNameBeA8dot3(&SearchExpression))
-            {
-                SetFlag(CcbFlags, UDF_CCB_CAN_BE_8_DOT_3);
-            }
+            _SEH2_END;
+            if (!NT_SUCCESS(Status))
+                return Status;
         }
 
-        //
-        // Now lock the Fcb in order to update the CCB with the initial
-        // enumeration values.
-        //
-
-        UDFLockFcb(IrpContext, Fcb);
-
-        //
-        // Check again that this is the initial search.
-        //
-
-        if (!FlagOn(Ccb->Flags, UDF_CCB_ENUM_INITIALIZED))
-        {
-
-            Ccb->CurrentIndex = 0;
-            Ccb->SearchExpression = SearchExpression;
-
-            if (!FlagOn(CcbFlags, UDF_CCB_WILDCARD_PRESENT) && SearchExpression.Buffer)
-            {
-                Ccb->hashes = SearchHashes;
-            }
-
-            SetFlag(Ccb->Flags, CcbFlags | UDF_CCB_ENUM_INITIALIZED);
-            *InitialQuery = TRUE;
-        }
-        else
-        {
-
-            //
-            // Another thread initialized — free our local buffer.
-            //
-
-            if (SearchExpression.Buffer)
-            {
-                MyFreePool__(SearchExpression.Buffer);
-            }
-        }
-
-        //
-        // Otherwise lock the Fcb so we can read the current enumeration values.
-        //
+        *InitialQuery = !FlagOn(Ccb->Flags, UDF_CCB_ENUM_INITIALIZED);
+        if (Ccb->SearchExpression.Buffer)
+            MyFreePool__(Ccb->SearchExpression.Buffer);
+        Ccb->SearchExpression = SearchExpression;
+        ClearFlag(Ccb->Flags, UDF_CCB_MATCH_ALL | UDF_CCB_WILDCARD_PRESENT |
+                  UDF_CCB_CAN_BE_8_DOT_3 | UDF_CCB_ENUM_RETURN_NEXT);
+        if (SearchExpression.Buffer && !FlagOn(CcbFlags, UDF_CCB_WILDCARD_PRESENT))
+            Ccb->hashes = SearchHashes;
+        SetFlag(Ccb->Flags, CcbFlags | UDF_CCB_ENUM_INITIALIZED);
+        Ccb->CurrentIndex = 0;
     }
-    else
-    {
 
-        UDFLockFcb(IrpContext, Fcb);
-    }
+    // Protect the position snapshot against other shared queries.
+    UDFLockFcb(IrpContext, Fcb);
 
     //
     // Set up the search pattern pointer for the caller.
@@ -326,6 +277,8 @@ UDFInitializeEnumeration(IN PIRP_CONTEXT IrpContext,
     }
     else if (FlagOn(IrpSp->Flags, SL_RESTART_SCAN))
     {
+        Ccb->CurrentIndex = 0;
+        ClearFlag(Ccb->Flags, UDF_CCB_ENUM_RETURN_NEXT);
         *NextMatch = 0;
         *ReturnNextEntry = FALSE;
     }
@@ -380,9 +333,12 @@ UDFQueryDirectory(PIRP_CONTEXT IrpContext,
     BOOLEAN ReturnSingleEntry = FALSE;
     PUCHAR UserBuffer = NULL;
     BOOLEAN FirstTimeQuery = FALSE;
-    LONG NextMatch = 0;
+    ULONG NextMatch = 0;
     ULONG BaseLength;
     ULONG FileNameBytes;
+    ULONG UserBufferLength = IrpSp->Parameters.QueryDirectory.Length;
+    PUNICODE_STRING InputName = IrpSp->Parameters.QueryDirectory.FileName;
+    BOOLEAN UpdateCcb = TRUE;
     BOOLEAN ReturnNextEntry = FALSE;
     PUDF_FILE_INFO DirFileInfo = NULL;
     PDIR_INDEX_HDR hDirIndex = NULL;
@@ -396,8 +352,19 @@ UDFQueryDirectory(PIRP_CONTEXT IrpContext,
     PDIR_INDEX_ITEM DirNdx;
     FILE_ID EntryFileId;
 
+    PAGED_CODE();
+    Irp->IoStatus.Information = 0;
     Vcb = Fcb->Vcb;
     ASSERT_VCB(Vcb);
+
+    // FastFAT rejects malformed counted Unicode query templates.
+    if (InputName && ((InputName->Length % sizeof(WCHAR)) ||
+                      InputName->Length > InputName->MaximumLength ||
+                      (InputName->Length && !InputName->Buffer)))
+    {
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
 
     // Check if we support this search mode.  Also remember the size of the base part of
     // each of these structures.
@@ -429,16 +396,29 @@ UDFQueryDirectory(PIRP_CONTEXT IrpContext,
             return STATUS_INVALID_INFO_CLASS;
     }
 
-    // Get the user buffer.
+    // FastFAT assumes the I/O manager supplies at least one base record.
+    // Enforce that assumption before any subtraction or caller-buffer write.
+    if (UserBufferLength < BaseLength)
+    {
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INFO_LENGTH_MISMATCH);
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
 
-    UserBuffer = (PUCHAR)UDFMapUserBuffer(Irp);
-
-    // Acquire the directory.
-
-    UDFAcquireFcbShared(IrpContext, Fcb, FALSE);
+    // FastFAT takes exclusive access while replacing the query template.
+    // Keep exclusive access through this UDF scan rather than downgrade: UDF's
+    // existing cursor updates use the FCB mutex and UDF metadata is read in place.
+    if (!FlagOn(Ccb->Flags, UDF_CCB_ENUM_INITIALIZED) ||
+        FlagOn(IrpSp->Flags, SL_RESTART_SCAN))
+        UDFAcquireFcbExclusive(IrpContext, Fcb, FALSE);
+    else
+        UDFAcquireFcbShared(IrpContext, Fcb, FALSE);
 
     _SEH2_TRY
     {
+        UserBuffer = (PUCHAR)UDFMapUserBuffer(Irp);
+        if (!UserBuffer)
+            try_return(Status = STATUS_INVALID_USER_BUFFER);
+
         // Verify the Fcb is still good.
 
         UDFVerifyFcbOperation(IrpContext, Fcb, Ccb);
@@ -496,15 +476,6 @@ UDFQueryDirectory(PIRP_CONTEXT IrpContext,
             try_return(Status = STATUS_INSUFFICIENT_RESOURCES);
         }
 
-        NextEntry = 0;
-        BytesRemainingInBuffer = IrpSp->Parameters.QueryDirectory.Length;
-        RtlZeroMemory(UserBuffer, BytesRemainingInBuffer);
-
-        if ((!FirstTimeQuery) && !UDFDirIndex(hDirIndex, (uint_di)NextMatch))
-        {
-            try_return(Status = STATUS_NO_MORE_FILES);
-        }
-
         // One final note though:
         // If we do not find a directory entry OR while searching we reach the
         // end of the directory, then the return code should be set as follows:
@@ -530,7 +501,8 @@ UDFQueryDirectory(PIRP_CONTEXT IrpContext,
 
             if (ReturnNextEntry)
             {
-                NextMatch++;
+                if (NextMatch != MAXULONG)
+                    NextMatch++;
             }
 
             if ((NextMatch < 2) && (Fcb->FcbState & UDF_FCB_ROOT_DIRECTORY))
@@ -553,13 +525,22 @@ UDFQueryDirectory(PIRP_CONTEXT IrpContext,
             // success, otherwise we return STATUS_NO_MORE_FILES.
             if (!NT_SUCCESS(Status))
             {
-                Status = (NextEntry != 0)
-                             ? STATUS_SUCCESS
-                             : (FirstTimeQuery ? STATUS_NO_SUCH_FILE : STATUS_NO_MORE_FILES);
+                if (NextEntry == 0)
+                {
+                    UpdateCcb = FALSE;
+                    Status = FirstTimeQuery ? STATUS_NO_SUCH_FILE : STATUS_NO_MORE_FILES;
+                }
+                else
+                {
+                    // NextMatch already points past the last returned match.
+                    ReturnNextEntry = FALSE;
+                    Status = STATUS_SUCCESS;
+                }
                 try_return(Status);
             }
 
-            Status = UDFFileDirInfoToNT(IrpContext, Vcb, DirNdx, DirInformation);
+            Status = UDFFileDirInfoToNT(IrpContext, Vcb, DirNdx, DirInformation,
+                                        FileInformationClass == FileNamesInformation);
 
             if (!NT_SUCCESS(Status))
             {
@@ -594,50 +575,33 @@ UDFQueryDirectory(PIRP_CONTEXT IrpContext,
                 /* The cached DirNdx->FileInfo may be absent.  The FID's ICB
                  * address still identifies this entry's FE, including after
                  * a cold remount.  Match UDFFirstOpenFile's directory bit. */
-                EntryFileId = UDFMakeLargeInteger(((LONGLONG)(PhysLba - PartitionRoot)) +
-                                                  ((LONGLONG)((UINT_PTR)Vcb) << 32));
+                EntryFileId = UDFMakePhysicalFileId(Vcb, PhysLba - PartitionRoot);
                 if (DirInformation->FileAttributes & FILE_ATTRIBUTE_DIRECTORY)
                     SetFlag(EntryFileId.HighPart, FID_DIR_MASK);
             }
             DirInformation->FileIndex = NextMatch;
             FileNameBytes = DirInformation->FileNameLength;
 
-            // If the slot for the next entry would be beyond the length of the
-            // user's buffer, just exit (we know we've returned at least one entry
-            // already). This can happen when we quad-align the pointer past the end.
-
-            if (NextEntry > IrpSp->Parameters.QueryDirectory.Length)
+            // FastFAT: truncate only the first name; defer a later record
+            // in its entirety. Check bounds before subtracting unsigned offsets.
+            if (NextEntry > UserBufferLength)
             {
-
                 ReturnNextEntry = FALSE;
                 try_return(Status = STATUS_SUCCESS);
             }
 
-            // Compute the number of bytes remaining in the buffer. Round this
-            // down to a WCHAR boundary so we can copy full characters.
-
-            BytesRemainingInBuffer = IrpSp->Parameters.QueryDirectory.Length - NextEntry;
-            ClearFlag(BytesRemainingInBuffer, 1);
-
-            // If this won't fit and we have returned a previous entry then just
-            // return STATUS_SUCCESS.
-
-            if ((BaseLength + FileNameBytes) > BytesRemainingInBuffer)
+            BytesRemainingInBuffer = UserBufferLength - NextEntry;
+            if (NextEntry != 0 &&
+                (BytesRemainingInBuffer < BaseLength ||
+                 FileNameBytes > BytesRemainingInBuffer - BaseLength))
             {
+                ReturnNextEntry = FALSE;
+                try_return(Status = STATUS_SUCCESS);
+            }
 
-                // If we already found an entry then just exit.
-
-                if (NextEntry != 0)
-                {
-
-                    ReturnNextEntry = FALSE;
-                    try_return(Status = STATUS_SUCCESS);
-                }
-
-                // Reduce the FileNameBytes to just fit in the buffer.
-
-                FileNameBytes = BytesRemainingInBuffer - BaseLength;
-                ReturnSingleEntry = TRUE;
+            if (FileNameBytes > BytesRemainingInBuffer - BaseLength)
+            {
+                FileNameBytes = (BytesRemainingInBuffer - BaseLength) & ~(sizeof(WCHAR) - 1);
                 Status = STATUS_BUFFER_OVERFLOW;
             }
             //  Protect access to the user buffer with an exception handler.
@@ -647,29 +611,38 @@ UDFQueryDirectory(PIRP_CONTEXT IrpContext,
 
             _SEH2_TRY
             {
-                //  Now we have an entry to return to our caller.
-                //  We'll case on the type of information requested and fill up
-                //  the user buffer if everything fits.
+                // Zero only the record being returned and its preceding alignment
+                // gap, as opposed to touching the entire output buffer.
+                RtlZeroMemory(UserBuffer + Information, NextEntry - Information + BaseLength);
+
                 switch (FileInformationClass)
                 {
-
                     case FileBothDirectoryInformation:
                     case FileFullDirectoryInformation:
                     case FileIdBothDirectoryInformation:
                     case FileIdFullDirectoryInformation:
                     case FileDirectoryInformation:
-
                         BothDirInformation = (PFILE_BOTH_DIR_INFORMATION)(UserBuffer + NextEntry);
-                        RtlCopyMemory(BothDirInformation, DirInformation, BaseLength);
+                        // These classes share the prefix through FileNameLength.
+                        RtlCopyMemory(BothDirInformation, DirInformation,
+                                      FIELD_OFFSET(FILE_BOTH_DIR_INFORMATION, EaSize));
                         BothDirInformation->FileIndex = NextMatch;
-                        BothDirInformation->FileNameLength = FileNameBytes;
+                        // FileNameLength describes the full name even on overflow.
+                        if (FileInformationClass != FileDirectoryInformation)
+                            BothDirInformation->EaSize = DirInformation->EaSize;
+                        if (FileInformationClass == FileBothDirectoryInformation ||
+                            FileInformationClass == FileIdBothDirectoryInformation)
+                        {
+                            BothDirInformation->ShortNameLength = DirInformation->ShortNameLength;
+                            RtlCopyMemory(BothDirInformation->ShortName, DirInformation->ShortName,
+                                          sizeof(BothDirInformation->ShortName));
+                        }
                         break;
 
                     case FileNamesInformation:
-
                         NamesInfo = (PFILE_NAMES_INFORMATION)(UserBuffer + NextEntry);
                         NamesInfo->FileIndex = NextMatch;
-                        NamesInfo->FileNameLength = FileNameBytes;
+                        NamesInfo->FileNameLength = DirInformation->FileNameLength;
                         break;
 
                     default:
@@ -706,20 +679,28 @@ UDFQueryDirectory(PIRP_CONTEXT IrpContext,
                 // ((..._INFORMATION)(PointerToPreviousEntryInBuffer))
                 //     ->NextEntryOffset = NextEntry - LastEntry;
                 *((PULONG)(UserBuffer + LastEntry)) = NextEntry - LastEntry;
-                //  Set up our variables for the next dirent.
-                FirstTimeQuery = FALSE;
+                // A truncated first record is retried, not consumed (FastFAT).
+                if (Status == STATUS_BUFFER_OVERFLOW)
+                {
+                    ReturnNextEntry = FALSE;
+                    try_return(Status);
+                }
 
+                FirstTimeQuery = FALSE;
                 LastEntry = NextEntry;
                 ReturnNextEntry = TRUE;
+                // The existing UDF alignment macro is 32-bit. Do not wrap
+                // a maximal caller buffer back to offset zero.
+                if (Information > MAXULONG - 7)
+                    try_return(Status);
                 NextEntry = UDFQuadAlign(Information);
             }
-            _SEH2_EXCEPT(!FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode())
-                             ? EXCEPTION_EXECUTE_HANDLER
-                             : EXCEPTION_CONTINUE_SEARCH)
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
             {
                 //  We had a problem filling in the user's buffer, so stop
                 //  and fail this request.
                 Information = 0;
+                UpdateCcb = FALSE;
                 try_return(Status = _SEH2_GetExceptionCode());
             }
             _SEH2_END;
@@ -731,7 +712,7 @@ UDFQueryDirectory(PIRP_CONTEXT IrpContext,
     _SEH2_FINALLY
     {
 
-        if (!_SEH2_AbnormalTermination() && !NT_ERROR(Status))
+        if (!_SEH2_AbnormalTermination() && UpdateCcb && !NT_ERROR(Status))
         {
 
             // Update the CCB to show the current state of the enumeration.
@@ -771,18 +752,20 @@ UDFQueryDirectory(PIRP_CONTEXT IrpContext,
 NTSTATUS
 UDFFindNextMatch(IN PVCB Vcb,
                  IN PDIR_INDEX_HDR hDirIndex,
-                 IN PLONG CurrentNumber, // Must be modified in case, when we found next match
+                 IN PULONG CurrentNumber, // Must be modified in case, when we found next match
                  IN PUNICODE_STRING SearchPattern,
                  IN ULONG CcbFlags,
                  IN PHASH_ENTRY hashes,
                  OUT PDIR_INDEX_ITEM *_DirNdx)
 {
-    LONG EntryNumber = (*CurrentNumber);
-    PDIR_INDEX_ITEM DirNdx;
-    for (; (DirNdx = UDFDirIndex(hDirIndex, EntryNumber)); EntryNumber++)
+    ULONG EntryNumber = (*CurrentNumber);
+    PDIR_INDEX_ITEM DirNdx = NULL;
+    *_DirNdx = NULL;
+    for (; EntryNumber != MAXULONG && (DirNdx = UDFDirIndex(hDirIndex, EntryNumber)); EntryNumber++)
     {
 
-        if (!DirNdx->FName.Buffer || UDFIsDeleted(DirNdx))
+        if (!DirNdx->FName.Buffer || UDFIsDeleted(DirNdx) ||
+            FlagOn(DirNdx->FI_Flags, UDF_FI_FLAG_FI_INTERNAL))
         {
 
             continue;
@@ -806,15 +789,14 @@ UDFFindNextMatch(IN PVCB Vcb,
                                   BooleanFlagOn(CcbFlags, UDF_CCB_CAN_BE_8_DOT_3) &&
                                       !(DirNdx->FI_Flags & UDF_FI_FLAG_DOS),
                                   EntryNumber < 2,
-                                  DirNdx) &&
-            !(DirNdx->FI_Flags & UDF_FI_FLAG_FI_INTERNAL))
+                                  DirNdx))
         {
 
             break;
         }
     }
 
-    if (DirNdx)
+    if (EntryNumber != MAXULONG && DirNdx)
     {
         // Modify CurrentNumber to appropriate value
         *CurrentNumber = EntryNumber;
@@ -827,6 +809,58 @@ UDFFindNextMatch(IN PVCB Vcb,
         return STATUS_NO_MORE_FILES;
     }
 } // end UDFFindNextMatch()
+
+/* FastFAT supplies a persistent full directory name to FsRtl. UDF's
+ * existing LCB path builder is needed for opens that have no absolute name.
+ * Called under VCB and FCB resources; the CCB owns any allocated name. */
+static NTSTATUS
+UDFGetNotifyName(PIRP_CONTEXT IrpContext, PFILE_OBJECT FileObject,
+                 PFCB Fcb, PCCB Ccb, PUNICODE_STRING *Name)
+{
+    static UNICODE_STRING RootName = RTL_CONSTANT_STRING(L"\\");
+    NTSTATUS Status;
+
+    if (FlagOn(Fcb->FcbState, UDF_FCB_ROOT_DIRECTORY))
+    {
+        *Name = &RootName;
+        return STATUS_SUCCESS;
+    }
+
+    if (Ccb->NotifyName.Buffer)
+    {
+        *Name = &Ccb->NotifyName;
+        return STATUS_SUCCESS;
+    }
+
+    if (!FlagOn(Ccb->Flags, CCB_FLAG_HAS_RELATED_CCB | CCB_FLAG_OPEN_BY_ID |
+                            CCB_FLAG_OPEN_RELATIVE_BY_ID) &&
+        (!Ccb->Lcb || !FlagOn(Ccb->Lcb->Flags, UDF_LCB_FLAG_SHORT_NAME_CREATED)) &&
+        FileObject->FileName.Buffer && FileObject->FileName.Length >= sizeof(WCHAR) &&
+        FileObject->FileName.Buffer[0] == L'\\')
+    {
+        *Name = &FileObject->FileName;
+        return STATUS_SUCCESS;
+    }
+
+    if (!Ccb->Lcb)
+        return STATUS_INVALID_PARAMETER;
+
+    Status = UDFBuildFullPathFromLcb(IrpContext, Ccb->Lcb, &Ccb->NotifyName, FALSE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (!Ccb->NotifyName.Buffer || Ccb->NotifyName.Length < sizeof(WCHAR) ||
+        Ccb->NotifyName.Buffer[0] != L'\\')
+    {
+        if (Ccb->NotifyName.Buffer)
+            ExFreePoolWithTag(Ccb->NotifyName.Buffer, 0);
+        RtlZeroMemory(&Ccb->NotifyName, sizeof(Ccb->NotifyName));
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    *Name = &Ccb->NotifyName;
+    return STATUS_SUCCESS;
+}
 
 /*************************************************************************
 *
@@ -851,6 +885,10 @@ UDFNotifyChangeDirectory(PIRP_CONTEXT IrpContext,
                          PFCB Fcb,
                          PCCB Ccb)
 {
+    BOOLEAN FcbAcquired = FALSE;
+    PUNICODE_STRING NotifyName;
+    NTSTATUS Status;
+
     // Always set the wait bit in the IrpContext so the initial wait can't fail.
 
     SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
@@ -866,6 +904,19 @@ UDFNotifyChangeDirectory(PIRP_CONTEXT IrpContext,
 
         UDFVerifyVcb(IrpContext, IrpContext->Vcb);
 
+        // FatNotifyChangeDirectory verifies the directory under its exclusive
+        // resource and rejects delete-pending watches. Retain UDF's outer
+        // volume resource to preserve its VCB -> FCB lock order.
+        UDFAcquireFcbExclusive(IrpContext, Fcb, FALSE);
+        FcbAcquired = TRUE;
+        UDFVerifyFcbOperation(IrpContext, Fcb, Ccb);
+        if (FlagOn(Fcb->FcbState, UDF_FCB_DELETE_ON_CLOSE))
+            UDFRaiseStatus(IrpContext, STATUS_DELETE_PENDING);
+
+        Status = UDFGetNotifyName(IrpContext, FileObject, Fcb, Ccb, &NotifyName);
+        if (!NT_SUCCESS(Status))
+            UDFRaiseStatus(IrpContext, Status);
+
         // Call the Fsrtl package to process the request.  We cast the
         // unicode strings to ansi strings as the dir notify package
         // only deals with memory matching.
@@ -873,7 +924,7 @@ UDFNotifyChangeDirectory(PIRP_CONTEXT IrpContext,
         FsRtlNotifyFullChangeDirectory(IrpContext->Vcb->NotifySync,
                                        &IrpContext->Vcb->NextNotifyIRP,
                                        (PVOID)Ccb,
-                                       (PSTRING)&FileObject->FileName,
+                                       (PSTRING)NotifyName,
                                        BooleanFlagOn(IrpSp->Flags, SL_WATCH_TREE),
                                        FALSE,
                                        IrpSp->Parameters.NotifyDirectory.CompletionFilter,
@@ -883,6 +934,9 @@ UDFNotifyChangeDirectory(PIRP_CONTEXT IrpContext,
     }
     _SEH2_FINALLY
     {
+
+        if (FcbAcquired)
+            UDFReleaseFcb(IrpContext, Fcb);
 
         // Release the Vcb.
 
@@ -963,12 +1017,14 @@ UDFNotifyReportChange(PIRP_CONTEXT IrpContext,
         }
         BOOLEAN RelativeOpen =
             (Ccb != NULL && Ccb->NodeIdentifier.NodeTypeCode == UDF_NODE_TYPE_CCB &&
-             FlagOn(Ccb->Flags, CCB_FLAG_HAS_RELATED_CCB));
+             FlagOn(Ccb->Flags, CCB_FLAG_HAS_RELATED_CCB | CCB_FLAG_OPEN_BY_ID |
+                                CCB_FLAG_OPEN_RELATIVE_BY_ID));
         BOOLEAN ShortNameLink =
             (Lcb != NULL && FlagOn(Lcb->Flags, UDF_LCB_FLAG_SHORT_NAME_CREATED));
 
-        if (FileObject && FileObject->FileName.Buffer && FileObject->FileName.Length > 0 &&
-            !RelativeOpen && !ShortNameLink)
+        if (FileObject && FileObject->FileName.Buffer &&
+            FileObject->FileName.Length >= sizeof(WCHAR) &&
+            FileObject->FileName.Buffer[0] == L'\\' && !RelativeOpen && !ShortNameLink)
         {
             FullPath = FileObject->FileName;
         }

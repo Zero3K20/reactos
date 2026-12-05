@@ -56,7 +56,10 @@ DriverEntry(PDRIVER_OBJECT DriverObject, // created by the I/O sub-system
 {
     NTSTATUS RC = STATUS_SUCCESS;
     BOOLEAN InternalMMInitialized = FALSE;
-    HKEY hUdfRootKey;
+    BOOLEAN GlobalResourceInitialized = FALSE;
+    BOOLEAN LookasidesInitialized = FALSE;
+
+    UNREFERENCED_PARAMETER(RegistryPath);
 
     _SEH2_TRY
     {
@@ -74,7 +77,10 @@ DriverEntry(PDRIVER_OBJECT DriverObject, // created by the I/O sub-system
             UdfData.NodeIdentifier.NodeTypeCode = UDF_NODE_TYPE_GLOBAL_DATA;
             UdfData.NodeIdentifier.NodeByteSize = sizeof(UdfData);
 
-            ExInitializeResourceLite(&UdfData.GlobalDataResource);
+            RC = ExInitializeResourceLite(&UdfData.GlobalDataResource);
+            if (!NT_SUCCESS(RC))
+                try_return(RC);
+            GlobalResourceInitialized = TRUE;
 
             // keep a ptr to the driver object sent to us by the I/O Mgr
             UdfData.DriverObject = DriverObject;
@@ -91,22 +97,6 @@ DriverEntry(PDRIVER_OBJECT DriverObject, // created by the I/O sub-system
                 try_return(RC = STATUS_INSUFFICIENT_RESOURCES);
             }
             InternalMMInitialized = TRUE;
-
-            // before we proceed with any more initialization, read in
-            //  user supplied configurable values ...
-
-            // Save RegistryPath
-            RtlCopyMemory(&(UdfData.SavedRegPath), RegistryPath, sizeof(UNICODE_STRING));
-
-            UdfData.SavedRegPath.Buffer =
-                (PWSTR)MyAllocatePool__(NonPagedPool, RegistryPath->Length + 2);
-            if (!UdfData.SavedRegPath.Buffer)
-                try_return(RC = STATUS_INSUFFICIENT_RESOURCES);
-            RtlCopyMemory(UdfData.SavedRegPath.Buffer,
-                          RegistryPath->Buffer,
-                          RegistryPath->Length + 2);
-
-            RegTGetKeyHandle(NULL, UdfData.SavedRegPath.Buffer, &hUdfRootKey);
 
             RtlInitUnicodeString(&UdfData.UnicodeStrRoot, L"\\");
             RtlInitUnicodeString(&UdfData.UnicodeStrSDir, L":");
@@ -146,23 +136,6 @@ DriverEntry(PDRIVER_OBJECT DriverObject, // created by the I/O sub-system
                                             TAG_IRP_CONTEXT,
                                             0);
 
-            // TODO: move to Paged?
-            ExInitializeNPagedLookasideList(&UdfData.ObjectNameLookasideList,
-                                            NULL,
-                                            NULL,
-                                            POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
-                                            sizeof(struct UDFObjectName),
-                                            TAG_OBJECT_NAME,
-                                            0);
-
-            ExInitializeNPagedLookasideList(&UdfData.NonPagedFcbLookasideList,
-                                            NULL,
-                                            NULL,
-                                            POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
-                                            sizeof(struct FCB),
-                                            TAG_FCB_NONPAGED,
-                                            0);
-
             ExInitializeNPagedLookasideList(&UdfData.UDFNonPagedFcbLookasideList,
                                             NULL,
                                             NULL,
@@ -170,22 +143,6 @@ DriverEntry(PDRIVER_OBJECT DriverObject, // created by the I/O sub-system
                                             sizeof(struct FCB_NONPAGED),
                                             TAG_FCB_NONPAGED,
                                             0);
-
-            ExInitializePagedLookasideList(&UdfData.UDFFcbIndexLookasideList,
-                                           NULL,
-                                           NULL,
-                                           POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
-                                           sizeof(struct FCB), //TODO:
-                                           TAG_FCB_NONPAGED,
-                                           0);
-
-            ExInitializePagedLookasideList(&UdfData.UDFFcbDataLookasideList,
-                                           NULL,
-                                           NULL,
-                                           POOL_NX_ALLOCATION | POOL_RAISE_IF_ALLOCATION_FAILURE,
-                                           sizeof(struct FCB), //TODO:
-                                           TAG_FCB_NONPAGED,
-                                           0);
 
             ExInitializePagedLookasideList(&UdfData.CcbLookasideList,
                                            NULL,
@@ -203,21 +160,10 @@ DriverEntry(PDRIVER_OBJECT DriverObject, // created by the I/O sub-system
                                            TAG_LCB,
                                            0);
 
+            LookasidesInitialized = TRUE;
+
             // initialize the IRP major function table, and the fast I/O table
             UDFInitializeFunctionPointers(DriverObject);
-
-            //  Initialize the filter callbacks we use
-
-            FS_FILTER_CALLBACKS FilterCallbacks;
-            RtlZeroMemory(&FilterCallbacks, sizeof(FS_FILTER_CALLBACKS));
-
-            FilterCallbacks.SizeOfFsFilterCallbacks = sizeof(FS_FILTER_CALLBACKS);
-            FilterCallbacks.PreAcquireForSectionSynchronization =
-                UDFFilterCallbackAcquireForCreateSection;
-
-            RC = FsRtlRegisterFileSystemFilterCallbacks(DriverObject, &FilterCallbacks);
-            if (!NT_SUCCESS(RC))
-                try_return(RC);
 
             UDFPrint(("UDF: Create CD dev obj\n"));
             if (!NT_SUCCESS(RC = UDFCreateFsDeviceObject(UDF_FS_NAME_CD,
@@ -238,6 +184,19 @@ DriverEntry(PDRIVER_OBJECT DriverObject, // created by the I/O sub-system
                 // failed to create a device object, leave ...
                 try_return(RC);
             }
+
+            //  Initialize the filter callbacks we use
+
+            FS_FILTER_CALLBACKS FilterCallbacks;
+            RtlZeroMemory(&FilterCallbacks, sizeof(FS_FILTER_CALLBACKS));
+
+            FilterCallbacks.SizeOfFsFilterCallbacks = sizeof(FS_FILTER_CALLBACKS);
+            FilterCallbacks.PreAcquireForSectionSynchronization =
+                UDFFilterCallbackAcquireForCreateSection;
+
+            RC = FsRtlRegisterFileSystemFilterCallbacks(DriverObject, &FilterCallbacks);
+            if (!NT_SUCCESS(RC))
+                try_return(RC);
 
             if (UdfData.UDFDeviceObject_CD)
             {
@@ -261,8 +220,6 @@ DriverEntry(PDRIVER_OBJECT DriverObject, // created by the I/O sub-system
         }
         _SEH2_END;
 
-        InternalMMInitialized = FALSE;
-
     try_exit:
         NOTHING;
     }
@@ -274,10 +231,6 @@ DriverEntry(PDRIVER_OBJECT DriverObject, // created by the I/O sub-system
             UDFPrint(("UDF: failed with status %x\n", RC));
             // Now, delete any device objects, etc. we may have created
 
-            if (InternalMMInitialized)
-            {
-                MyAllocRelease();
-            }
             if (UdfData.UDFDeviceObject_CD)
             {
                 IoDeleteDevice(UdfData.UDFDeviceObject_CD);
@@ -289,6 +242,22 @@ DriverEntry(PDRIVER_OBJECT DriverObject, // created by the I/O sub-system
                 IoDeleteDevice(UdfData.UDFDeviceObject_HDD);
                 UdfData.UDFDeviceObject_HDD = NULL;
             }
+
+            // FatUnload-style reverse initialization cleanup. No filesystem
+            // has been registered on these failure paths.
+            if (LookasidesInitialized)
+            {
+                ExDeletePagedLookasideList(&UdfData.LcbLookasideList);
+                ExDeletePagedLookasideList(&UdfData.CcbLookasideList);
+                ExDeleteNPagedLookasideList(&UdfData.UDFNonPagedFcbLookasideList);
+                ExDeleteNPagedLookasideList(&UdfData.IrpContextLookasideList);
+            }
+            if (InternalMMInitialized)
+            {
+                MyAllocRelease();
+            }
+            if (GlobalResourceInitialized)
+                ExDeleteResourceLite(&UdfData.GlobalDataResource);
         }
     }
     _SEH2_END;
@@ -375,8 +344,13 @@ UDFInitializeFunctionPointers(PDRIVER_OBJECT DriverObject // created by the I/O 
 
     PtrFastIoDispatch->SizeOfFastIoDispatch = sizeof(FAST_IO_DISPATCH);
     PtrFastIoDispatch->FastIoCheckIfPossible = UDFFastIoCheckIfPossible;
-    PtrFastIoDispatch->FastIoRead = UDFFastIoCopyRead;
-    PtrFastIoDispatch->FastIoWrite = UDFFastIoCopyWrite;
+    // Guarded FastFAT cache copies are experimental. No MDL-write path.
+#if defined(UDFS_EXPERIMENTAL_FAST_WRITE) && UDFS_EXPERIMENTAL_FAST_WRITE
+    PtrFastIoDispatch->FastIoWrite = UDFFastWriteCached;
+#endif
+#if defined(UDFS_EXPERIMENTAL_FAST_READ) && UDFS_EXPERIMENTAL_FAST_READ
+    PtrFastIoDispatch->FastIoRead = UDFFastReadCached;
+#endif
     PtrFastIoDispatch->FastIoQueryBasicInfo = UDFFastIoQueryBasicInfo;
     PtrFastIoDispatch->FastIoQueryStandardInfo = UDFFastIoQueryStdInfo;
     PtrFastIoDispatch->FastIoLock = UDFFastLock;                     // Lock
@@ -387,21 +361,14 @@ UDFInitializeFunctionPointers(PDRIVER_OBJECT DriverObject // created by the I/O 
     //  This callback has been replaced by UDFFilterCallbackAcquireForCreateSection
 
     PtrFastIoDispatch->AcquireFileForNtCreateSection = NULL;
-    PtrFastIoDispatch->ReleaseFileForNtCreateSection = UDFFastIoRelCreateSec;
+    PtrFastIoDispatch->ReleaseFileForNtCreateSection = UDFFastIoRelSection;
 
     PtrFastIoDispatch->FastIoQueryNetworkOpenInfo = UDFFastIoQueryNetInfo;
 
     PtrFastIoDispatch->AcquireForModWrite = UDFFastIoAcqModWrite;
-    PtrFastIoDispatch->ReleaseForModWrite = NULL;
+    PtrFastIoDispatch->ReleaseForModWrite = UDFFastIoRelModWrite;
     PtrFastIoDispatch->AcquireForCcFlush = UDFFastIoAcqCcFlush;
     PtrFastIoDispatch->ReleaseForCcFlush = UDFFastIoRelCcFlush;
-
-    /*    // MDL functionality
-
-    PtrFastIoDispatch->MdlRead                  = UDFFastIoMdlRead;
-    PtrFastIoDispatch->MdlReadComplete          = UDFFastIoMdlReadComplete;
-    PtrFastIoDispatch->PrepareMdlWrite          = UDFFastIoPrepareMdlWrite;
-    PtrFastIoDispatch->MdlWriteComplete         = UDFFastIoMdlWriteComplete;*/
 
     // last but not least, initialize the Cache Manager callback functions
     //  which are used in CcInitializeCacheMap()
@@ -411,7 +378,9 @@ UDFInitializeFunctionPointers(PDRIVER_OBJECT DriverObject // created by the I/O 
     UdfData.CacheMgrCallBacks.AcquireForReadAhead = UDFAcqReadAhead;
     UdfData.CacheMgrCallBacks.ReleaseFromReadAhead = UDFRelReadAhead;
 
-    DriverObject->DriverUnload = UDFDriverUnload;
+    // Runtime unload is unsupported until all UDF callbacks and work are
+    // drained. Never register the old non-returning unload routine.
+    DriverObject->DriverUnload = NULL;
 
     return;
 } // end UDFInitializeFunctionPointers()

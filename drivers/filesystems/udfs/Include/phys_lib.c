@@ -63,20 +63,42 @@ UDFFixFPAddress(IN PVCB Vcb, // Volume control block from this DevObj
 NTSTATUS
 UDFReallocTrackMap(IN PVCB Vcb, IN uint32 TrackNum)
 {
-    if (Vcb->TrackMap)
-    {
-        MyFreePool__(Vcb->TrackMap);
-        Vcb->TrackMap = NULL;
-    }
-    Vcb->TrackMap = (PUDFTrackMap)MyAllocatePool__(NonPagedPool, TrackNum * sizeof(UDFTrackMap));
-    if (!Vcb->TrackMap)
-    {
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
+    PUDFTrackMap map;
+    SIZE_T bytes;
 
-    RtlZeroMemory(Vcb->TrackMap, TrackNum * sizeof(UDFTrackMap));
+    if (!TrackNum || TrackNum > (MAXULONG - MY_HEAP_ALIGN) / sizeof(UDFTrackMap))
+        return STATUS_INVALID_PARAMETER;
+    bytes = (SIZE_T)TrackNum * sizeof(UDFTrackMap);
+    map = (PUDFTrackMap)MyAllocatePool__(NonPagedPool, bytes);
+    if (!map)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(map, bytes);
+    if (Vcb->TrackMap)
+        MyFreePool__(Vcb->TrackMap);
+    Vcb->TrackMap = map;
+
     return STATUS_SUCCESS;
 } // end UDFReallocTrackMap()
+
+/* Physical sector APIs use 32-bit LBAs and reserve MAXULONG as a sentinel.
+ * Validate the complete byte range before narrowing an offset or byte count. */
+static BOOLEAN
+UDFPhysicalRangeValid(PVCB Vcb, LONGLONG Offset, ULONGLONG Length, BOOLEAN Aligned)
+{
+    ULONGLONG limit;
+    if (Vcb->SectorShift >= 31 || Vcb->SectorSize != (1UL << Vcb->SectorShift) ||
+        Offset < 0 || (Aligned && (((ULONGLONG)Offset | Length) & (Vcb->SectorSize - 1))))
+        return FALSE;
+    limit = (ULONGLONG)MAXULONG << Vcb->SectorShift;
+    return (ULONGLONG)Offset <= limit && Length <= limit - (ULONGLONG)Offset;
+}
+
+static BOOLEAN
+UDFPhysicalSectorsValid(PVCB Vcb, uint32 Lba, uint32 Blocks)
+{
+    return Vcb->SectorShift < 31 && Vcb->SectorSize == (1UL << Vcb->SectorShift) &&
+           Blocks <= MAXULONG - Lba && Blocks <= (MAXULONG >> Vcb->SectorShift);
+}
 
 /*************************************************************************
 *
@@ -126,7 +148,7 @@ UDFSendSectorIoChunk(IN PIRP_CONTEXT IrpContext,
 
     SetFlag(IrpSp->Flags, SL_OVERRIDE_VERIFY_VOLUME);
 
-    if (IsWrite && FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH))
+    if (IsWrite && IrpContext && FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH))
     {
         SetFlag(IrpSp->Flags, SL_WRITE_THROUGH);
     }
@@ -141,6 +163,8 @@ UDFSendSectorIoChunk(IN PIRP_CONTEXT IrpContext,
 
     /* A successful IRP with fewer bytes than requested did not transfer the
      * complete sector range.  Do not report that metadata was persisted. */
+    if (Status == STATUS_PENDING || Irp->IoStatus.Status == STATUS_PENDING)
+        Status = STATUS_IO_DEVICE_ERROR;
     if (NT_SUCCESS(Status) &&
         (!NT_SUCCESS(Irp->IoStatus.Status) || Irp->IoStatus.Information != ByteCount))
     {
@@ -234,11 +258,18 @@ UDFReadWriteSectorsRaw(IN PIRP_CONTEXT IrpContext,
     PEXTENT_MAP RelocExtent;
     PEXTENT_MAP RelocExtent_saved = NULL;
 
-    uint32 Lba = (uint32)(StartingOffset >> Vcb->SectorShift);
-    uint32 BCount = ByteCount >> Vcb->SectorShift;
-    uint32 rLba;
+    uint32 Lba, BCount, rLba;
 
-    ASSERT(Buffer);
+    if (!ByteCount)
+        return STATUS_SUCCESS;
+    if (!Buffer || !UDFPhysicalRangeValid(Vcb, StartingOffset, ByteCount, TRUE))
+    {
+        if (!ReturnError)
+            ExRaiseStatus(STATUS_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
+    Lba = (uint32)(StartingOffset >> Vcb->SectorShift);
+    BCount = ByteCount >> Vcb->SectorShift;
 
     if (Vcb->VcbState & UDF_VCB_FLAGS_DEAD)
     {
@@ -254,12 +285,22 @@ UDFReadWriteSectorsRaw(IN PIRP_CONTEXT IrpContext,
     {
         RelocExtent = UDF_NO_EXTENT_MAP;
         rLba = Vcb->NWA;
+        if (!UDFPhysicalSectorsValid(Vcb, rLba, BCount))
+        {
+            if (!ReturnError)
+                ExRaiseStatus(STATUS_INVALID_PARAMETER);
+            return STATUS_INVALID_PARAMETER;
+        }
     }
     else
     {
         RelocExtent = UDFRelocateSectors(Vcb, Lba, BCount);
         if (!RelocExtent)
+        {
+            if (!ReturnError)
+                ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
             return STATUS_INSUFFICIENT_RESOURCES;
+        }
         rLba = Lba;
     }
 
@@ -278,7 +319,7 @@ UDFReadWriteSectorsRaw(IN PIRP_CONTEXT IrpContext,
 
                 //  Read beyond end of recorded area returns zeros.
 
-                if (rLba >= (Vcb->CDR_Mode ? Vcb->NWA : Vcb->SessionEndLba + 1))
+                if ((Vcb->CDR_Mode ? rLba >= Vcb->NWA : rLba > Vcb->SessionEndLba))
                 {
                     RtlZeroMemory(Buffer, ByteCount);
                     try_return(RC = STATUS_SUCCESS);
@@ -333,10 +374,10 @@ UDFReadWriteSectorsRaw(IN PIRP_CONTEXT IrpContext,
             if (!IsWrite)
             {
 
-                if (rLba >= (Vcb->CDR_Mode ? Vcb->NWA : Vcb->SessionEndLba + 1))
+                if ((Vcb->CDR_Mode ? rLba >= Vcb->NWA : rLba > Vcb->SessionEndLba))
                 {
                     RtlZeroMemory(Buffer, FragLength);
-                    *((uint32 *)&Buffer) += FragLength;
+                    Buffer = (PUCHAR)Buffer + FragLength;
                     continue;
                 }
 
@@ -372,7 +413,7 @@ UDFReadWriteSectorsRaw(IN PIRP_CONTEXT IrpContext,
 
             if (!NT_SUCCESS(RC))
                 break;
-            *((uint32 *)&Buffer) += FragLength;
+            Buffer = (PUCHAR)Buffer + FragLength;
         }
 
     try_exit:
@@ -414,6 +455,19 @@ UDFReadWriteSectorsDirect(IN PIRP_CONTEXT IrpContext,
                                   IsWrite);
 }
 
+/* An uncertain write error must survive an owner transition and
+ * remain visible even when the volume has subsequently become read-only. */
+NTSTATUS
+UDFVolumeWriteFailureStatus(PVCB Vcb)
+{
+    NTSTATUS status = UDFCowFailureStatus(Vcb);
+    if (NT_SUCCESS(status))
+        status = (NTSTATUS)InterlockedCompareExchange(&Vcb->IntegrityOpenError, 0, 0);
+    if (NT_SUCCESS(status))
+        status = (NTSTATUS)InterlockedCompareExchange(&Vcb->DeleteFailureStatus, 0, 0);
+    return NT_SUCCESS(status) ? Vcb->VatRecordError : status;
+}
+
 NTSTATUS
 UDFReadWriteSectors(IN PIRP_CONTEXT IrpContext,
                     IN PVCB Vcb,
@@ -426,6 +480,26 @@ UDFReadWriteSectors(IN PIRP_CONTEXT IrpContext,
     NTSTATUS status;
     uint32 firstLba, count, i, metadataLbn, mirrorLba, mirrorFlags;
     PEXTENT_MAP mirrorMap;
+
+    if (!ByteCount)
+        return STATUS_SUCCESS;
+    if (!Buffer || !UDFPhysicalRangeValid(Vcb, StartingOffset, ByteCount, TRUE))
+    {
+        if (!ReturnError)
+            ExRaiseStatus(STATUS_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (IsWrite)
+    {
+        status = UDFVolumeWriteFailureStatus(Vcb);
+        if (!NT_SUCCESS(status))
+        {
+            if (!ReturnError)
+                ExRaiseStatus(status);
+            return status;
+        }
+    }
 
     /* With copy-on-write, metadata sectors are buffered and redirected to
      * the committed region; cow.c also writes the mirror copies. */
@@ -508,24 +582,35 @@ UDFReadWriteSectors(IN PIRP_CONTEXT IrpContext,
     all neccessary formatting operations in order to satisfy
     subsequent write request.
  */
+/* Bad-block bitmap indices are partition-relative, not disk-relative.
+ * Metadata I/O can include sectors before or after the bitmap's coverage. */
+NTSTATUS
+UDFCheckBadBlockRange(PVCB Vcb, uint32 Lba, uint32 BCount)
+{
+    ULONGLONG first, end;
+    uint32 root, i, last;
+    if (!Vcb->BSBM_Bitmap || !BCount)
+        return STATUS_SUCCESS;
+    if (!Vcb->Partitions || !Vcb->PartitionMaps || BCount > MAXULONG - Lba)
+        return STATUS_FILE_CORRUPT_ERROR;
+    root = Vcb->Partitions[0].PartitionRoot;
+    first = max(Lba, root);
+    end = min((ULONGLONG)Lba + BCount, (ULONGLONG)root + Vcb->FSBM_BitCount);
+    if (first >= end)
+        return STATUS_SUCCESS;
+    last = (uint32)(end - root);
+    for (i = (uint32)(first - root); i < last; i++)
+        if (UDFGetBit((uint32 *)Vcb->BSBM_Bitmap, i))
+            return STATUS_DEVICE_DATA_ERROR;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 UDFPrepareForWriteOperation(IN PVCB Vcb, IN uint32 Lba, IN uint32 BCount)
 {
-    if (Vcb->BSBM_Bitmap)
-    {
-        ULONG i;
-        uint32 lbn = Lba - Vcb->Partitions[0].PartitionRoot;
-        for (i = 0; i < BCount; i++)
-        {
-            if (UDFGetBit((uint32 *)(Vcb->BSBM_Bitmap), lbn + i))
-            {
-                UDFPrint(("W: Known BB @ %#x\n", Lba));
-                //return STATUS_FT_WRITE_RECOVERY; // this shall not be treated as error and
-                // we shall get IO request to BAD block
-                return STATUS_DEVICE_DATA_ERROR;
-            }
-        }
-    }
+    NTSTATUS status = UDFCheckBadBlockRange(Vcb, Lba, BCount);
+    if (!NT_SUCCESS(status))
+        return status;
 
     Vcb->VcbState |= UDF_VCB_LAST_WRITE;
 
@@ -896,80 +981,55 @@ UDFGetBlockSize(IN PDEVICE_OBJECT DeviceObject, // the target device object
                 IN PVCB Vcb                     // Volume control block from this DevObj
 )
 {
-    NTSTATUS RC = STATUS_SUCCESS;
+    NTSTATUS RC;
+    IO_STATUS_BLOCK Iosb;
+    ULONGLONG Blocks;
     DISK_GEOMETRY_EX DiskGeometryEx;
     GET_LENGTH_INFORMATION LengthInfo;
 
+    if (Vcb->SectorShift >= 31 || Vcb->SectorSize != (1UL << Vcb->SectorShift))
+        return STATUS_INVALID_PARAMETER;
+
     if (DeviceObject->DeviceType == FILE_DEVICE_DISK)
     {
-
-        UDFPrint(("UDFGetBlockSize: HDD\n"));
         RC = UDFPerformDevIoCtrl(IOCTL_DISK_GET_LENGTH_INFO,
-                                 DeviceObject,
-                                 NULL,
-                                 0,
-                                 &LengthInfo,
-                                 sizeof(GET_LENGTH_INFORMATION),
-                                 TRUE,
-                                 NULL);
-
+                                 DeviceObject, NULL, 0, &LengthInfo,
+                                 sizeof(LengthInfo), TRUE, &Iosb);
         if (!NT_SUCCESS(RC))
-            try_return(RC);
+            return RC;
+        if (Iosb.Information != sizeof(LengthInfo) || LengthInfo.Length.QuadPart <= 0 ||
+            ((ULONGLONG)LengthInfo.Length.QuadPart & (Vcb->SectorSize - 1)))
+            return STATUS_UNRECOGNIZED_VOLUME;
+        Blocks = (ULONGLONG)LengthInfo.Length.QuadPart >> Vcb->SectorShift;
     }
     else
     {
         RC = UDFPerformDevIoCtrl(IOCTL_CDROM_GET_DRIVE_GEOMETRY_EX,
-                                 DeviceObject,
-                                 &DiskGeometryEx,
-                                 sizeof(DISK_GEOMETRY_EX),
-                                 &DiskGeometryEx,
-                                 sizeof(DISK_GEOMETRY_EX),
-                                 TRUE,
-                                 NULL);
-
-        if (RC == STATUS_DEVICE_NOT_READY)
-        {
-            // probably, the device is really busy, may be by CD/DVD recording
-            UserPrint(("  busy (0)\n"));
-            try_return(RC);
-        }
+                                 DeviceObject, NULL, 0, &DiskGeometryEx,
+                                 sizeof(DiskGeometryEx), TRUE, &Iosb);
+        if (!NT_SUCCESS(RC))
+            return RC == STATUS_DEVICE_NOT_READY ? RC : STATUS_UNRECOGNIZED_VOLUME;
+        if (Iosb.Information < sizeof(DISK_GEOMETRY) ||
+            DiskGeometryEx.Geometry.Cylinders.QuadPart <= 0 ||
+            !DiskGeometryEx.Geometry.TracksPerCylinder || !DiskGeometryEx.Geometry.SectorsPerTrack)
+            return STATUS_UNRECOGNIZED_VOLUME;
+        Blocks = (ULONGLONG)DiskGeometryEx.Geometry.Cylinders.QuadPart;
+        if (Blocks > MAXULONG / DiskGeometryEx.Geometry.TracksPerCylinder)
+            return STATUS_UNRECOGNIZED_VOLUME;
+        Blocks *= DiskGeometryEx.Geometry.TracksPerCylinder;
+        if (Blocks > MAXULONG / DiskGeometryEx.Geometry.SectorsPerTrack)
+            return STATUS_UNRECOGNIZED_VOLUME;
+        Blocks *= DiskGeometryEx.Geometry.SectorsPerTrack;
     }
 
-    if (DeviceObject->DeviceType == FILE_DEVICE_DISK || FALSE)
-    {
-        Vcb->SessionEndLba = (uint32)(LengthInfo.Length.QuadPart >> Vcb->SectorShift) - 1;
-    }
-    else
-    {
-        if (NT_SUCCESS(RC))
-        {
-            Vcb->SessionEndLba = (uint32)(DiskGeometryEx.Geometry.Cylinders.QuadPart *
-                                              DiskGeometryEx.Geometry.TracksPerCylinder *
-                                              DiskGeometryEx.Geometry.SectorsPerTrack -
-                                          1);
-            if (Vcb->SessionEndLba == 0x7fffffff)
-            {
-                ASSERT(FALSE);
-            }
-        }
-        else
-        {
-
-            try_return(RC = STATUS_UNRECOGNIZED_VOLUME);
-        }
-    }
-
-    RC = STATUS_SUCCESS;
-
-try_exit:
-    NOTHING;
-
-    UDFPrint(("UDFGetBlockSize:\nBlock size is %x, Block size bits %x, SessionEndLba is %x\n",
-              Vcb->SectorSize,
-              Vcb->SectorShift,
-              Vcb->SessionEndLba));
-
-    return RC;
+    // MAXULONG is reserved as LBA_OUT_OF_EXTENT. Reject, do not truncate,
+    // a volume beyond the physical sector API's addressable range.
+    if (!Blocks || Blocks > MAXULONG)
+        return STATUS_UNRECOGNIZED_VOLUME;
+    Vcb->SessionEndLba = (uint32)(Blocks - 1);
+    UDFPrint(("UDFGetBlockSize: Block size %x, shift %x, SessionEndLba %x\n",
+              Vcb->SectorSize, Vcb->SectorShift, Vcb->SessionEndLba));
+    return STATUS_SUCCESS;
 
 } // end UDFGetBlockSize()
 
@@ -1103,25 +1163,7 @@ UDFPrepareForReadOperation(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Lb
         Vcb->VcbState &= ~UDF_VCB_LAST_WRITE;
         return STATUS_SUCCESS;
     }
-    // uint32 i = Vcb->LastReadTrack;
-
-    if (Vcb->BSBM_Bitmap)
-    {
-        ULONG i;
-        uint32 lbn = Lba - Vcb->Partitions[0].PartitionRoot;
-        for (i = 0; i < BCount; i++)
-        {
-            if (UDFGetBit((uint32 *)(Vcb->BSBM_Bitmap), lbn + i))
-            {
-                UDFPrint(("R: Known BB @ %#x\n", Lba));
-                //return STATUS_FT_WRITE_RECOVERY; // this shall not be treated as error and
-                // we shall get IO request to BAD block
-                return STATUS_DEVICE_DATA_ERROR;
-            }
-        }
-    }
-
-    return STATUS_SUCCESS;
+    return UDFCheckBadBlockRange(Vcb, Lba, BCount);
 } // end UDFPrepareForReadOperation()
 
 /*
@@ -1136,6 +1178,10 @@ UDFReadSectors(IN PIRP_CONTEXT IrpContext,
                IN BOOLEAN Direct,
                OUT int8 *Buffer)
 {
+    if (!BCount)
+        return STATUS_SUCCESS;
+    if (!Buffer || !UDFPhysicalSectorsValid(Vcb, Lba, BCount))
+        return STATUS_INVALID_PARAMETER;
     return UDFReadWriteSectors(IrpContext,
                                Vcb,
                                ((LONGLONG)Lba) << Vcb->SectorShift,
@@ -1163,19 +1209,27 @@ UDFReadInSector(IN PIRP_CONTEXT IrpContext,
     if (!tmp_buff)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    status = UDFReadWriteSectors(IrpContext,
-                                 Vcb,
-                                 ((LONGLONG)Lba) << Vcb->SectorShift,
-                                 Vcb->SectorSize,
-                                 TRUE,
-                                 tmp_buff,
-                                 FALSE);
-    if (NT_SUCCESS(status))
+    _SEH2_TRY
     {
-        RtlCopyMemory(Buffer, tmp_buff + Offset, Length);
+        status = UDFReadWriteSectors(IrpContext,
+                                     Vcb,
+                                     ((LONGLONG)Lba) << Vcb->SectorShift,
+                                     Vcb->SectorSize,
+                                     TRUE,
+                                     tmp_buff,
+                                     FALSE);
+        if (status == STATUS_PENDING)
+            status = STATUS_IO_DEVICE_ERROR;
+        if (NT_SUCCESS(status))
+        {
+            RtlCopyMemory(Buffer, tmp_buff + Offset, Length);
+        }
     }
-
-    MyFreePool__(tmp_buff);
+    _SEH2_FINALLY
+    {
+        MyFreePool__(tmp_buff);
+    }
+    _SEH2_END;
     return status;
 } // end UDFReadInSector()
 
@@ -1197,6 +1251,8 @@ UDFReadData(IN PIRP_CONTEXT IrpContext,
 
     if (!Length)
         return STATUS_SUCCESS;
+    if (!Buffer || !UDFPhysicalRangeValid(Vcb, Offset, Length, FALSE))
+        return STATUS_INVALID_PARAMETER;
     if (Vcb->VcbState & UDF_VCB_FLAGS_DEAD)
         return STATUS_NO_SUCH_DEVICE;
 
@@ -1269,21 +1325,30 @@ UDFBarrierFlushDevice(IN PDEVICE_OBJECT TargetDeviceObject)
     {
         status = iosb.Status;
     }
-    return status;
+    return status == STATUS_PENDING ? STATUS_IO_DEVICE_ERROR : status;
 }
 
 NTSTATUS
 UDFOpenIntegrityForWrite(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN Direct)
 {
-    NTSTATUS status = STATUS_SUCCESS;
+    NTSTATUS status = UDFVolumeWriteFailureStatus(Vcb);
+    BOOLEAN Opening = FALSE;
+
+    if (!NT_SUCCESS(status))
+        return status;
 
     if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
         return STATUS_MEDIA_WRITE_PROTECTED;
     if (Vcb->Modified && Vcb->IntegrityType != INTEGRITY_TYPE_CLOSE &&
         (ExIsResourceAcquiredExclusiveLite(&Vcb->BitMapResource1) ||
          !InterlockedCompareExchange(&Vcb->IntegrityOpenPending, 0, 0)))
+    {
+        status = UDFVolumeWriteFailureStatus(Vcb);
+        if (!NT_SUCCESS(status))
+            return status;
         return (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY) ? STATUS_MEDIA_WRITE_PROTECTED
                                                             : STATUS_SUCCESS;
+    }
     if (Vcb->CDR_Mode)
     {
         UDFSetModified(Vcb);
@@ -1292,31 +1357,50 @@ UDFOpenIntegrityForWrite(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN Dir
 
     /* A bitmap paging write can be invoked by CcFlushCache while the caller
      * owns this resource. Avoid taking it on the already-OPEN fast path. */
-    UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
-    /* The first caller may have failed its barrier while this thread waited.
-     * Never turn that failed checkpoint into an apparently successful write. */
-    if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
+    if (!UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE))
+        return STATUS_CANT_WAIT;
+    _SEH2_TRY
     {
-        status = STATUS_MEDIA_WRITE_PROTECTED;
-    }
-    else if (!Vcb->Modified || Vcb->IntegrityType == INTEGRITY_TYPE_CLOSE)
-    {
-        /* UDFUpdateLogicalVolInt sets IntegrityType=OPEN before the lower
-         * barrier. Its recursive sector write is allowed on this thread;
-         * unrelated writers block on BitMapResource1 until the barrier ends. */
-        InterlockedExchange(&Vcb->IntegrityOpenPending, 1);
-        UDFSetModified(Vcb);
-        if (Vcb->LVid && !Direct)
+        /* Recheck after waiting: the prior owner may have failed its barrier. */
+        status = UDFVolumeWriteFailureStatus(Vcb);
+        if (NT_SUCCESS(status))
         {
-            status = UDFUpdateLogicalVolInt(IrpContext, Vcb, FALSE);
-            if (NT_SUCCESS(status))
-                status = UDFBarrierFlushDevice(Vcb->TargetDeviceObject);
-            if (!NT_SUCCESS(status))
-                Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
+            if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
+                status = STATUS_MEDIA_WRITE_PROTECTED;
+            else if (!Vcb->Modified || Vcb->IntegrityType == INTEGRITY_TYPE_CLOSE)
+            {
+                /* Recursive sector writes by this owner may use the OPEN fast path. */
+                Opening = TRUE;
+                InterlockedExchange(&Vcb->IntegrityOpenPending, 1);
+                UDFSetModified(Vcb);
+                if (Vcb->LVid && !Direct)
+                {
+                    status = UDFUpdateLogicalVolInt(IrpContext, Vcb, FALSE);
+                    if (status == STATUS_PENDING)
+                        status = STATUS_IO_DEVICE_ERROR;
+                    if (NT_SUCCESS(status))
+                        status = UDFBarrierFlushDevice(Vcb->TargetDeviceObject);
+                    if (status == STATUS_PENDING)
+                        status = STATUS_IO_DEVICE_ERROR;
+                }
+            }
         }
-        InterlockedExchange(&Vcb->IntegrityOpenPending, 0);
     }
-    UDFReleaseResource(&(Vcb->BitMapResource1));
+    _SEH2_FINALLY
+    {
+        if (Opening)
+        {
+            if (_SEH2_AbnormalTermination() || !NT_SUCCESS(status))
+            {
+                NTSTATUS error = _SEH2_AbnormalTermination() ? STATUS_IO_DEVICE_ERROR : status;
+                InterlockedCompareExchange(&Vcb->IntegrityOpenError, error, STATUS_SUCCESS);
+                Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
+            }
+            InterlockedExchange(&Vcb->IntegrityOpenPending, 0);
+        }
+        UDFReleaseResource(&(Vcb->BitMapResource1));
+    }
+    _SEH2_END;
     return status;
 }
 
@@ -1335,6 +1419,12 @@ UDFWriteSectors(IN PIRP_CONTEXT IrpContext,
                 OUT PSIZE_T WrittenBytes)
 {
     NTSTATUS status;
+
+    *WrittenBytes = 0;
+    if (!BCount)
+        return STATUS_SUCCESS;
+    if (!Buffer || !UDFPhysicalSectorsValid(Vcb, Lba, BCount))
+        return STATUS_INVALID_PARAMETER;
 
     status = UDFOpenIntegrityForWrite(IrpContext, Vcb, Direct);
     if (!NT_SUCCESS(status))
@@ -1379,6 +1469,8 @@ UDFWriteInSector(IN PIRP_CONTEXT IrpContext,
     NTSTATUS status;
 
     status = UDFOpenIntegrityForWrite(IrpContext, Vcb, FALSE);
+    if (status == STATUS_PENDING)
+        status = STATUS_IO_DEVICE_ERROR;
     if (!NT_SUCCESS(status))
     {
         *WrittenBytes = 0;
@@ -1400,47 +1492,57 @@ UDFWriteInSector(IN PIRP_CONTEXT IrpContext,
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    // Read-modify-write cycle.
-    status = UDFReadWriteSectors(IrpContext,
-                                 Vcb,
-                                 ((LONGLONG)Lba) << Vcb->SectorShift,
-                                 Vcb->SectorSize,
-                                 TRUE,
-                                 tmp_buff,
-                                 FALSE);
-    if (!NT_SUCCESS(status))
-        goto done;
-
-    /* Equal primary bytes do not establish that an independent metadata
-       mirror committed this generation. A failed or short completion can
-       follow a completed primary write, before the paired mirror write.
-       Keep the paired writer on retry even when this primary slice matches.
-       In CDR_Mode, equal writes still advance the next writable address. */
-    if (!Vcb->CDR_Mode &&
-        (!(Vcb->MetadataFlags & UDF_METADATA_DUPLICATED) ||
-         UDFPhysLbaToMetadata(Vcb, Lba) == LBA_OUT_OF_EXTENT) &&
-        RtlCompareMemory(tmp_buff + Offset, Buffer, Length) == Length)
+    _SEH2_TRY
     {
-        *WrittenBytes = Length;
-        goto done;
+        // Read-modify-write cycle.
+        status = UDFReadWriteSectors(IrpContext,
+                                     Vcb,
+                                     ((LONGLONG)Lba) << Vcb->SectorShift,
+                                     Vcb->SectorSize,
+                                     TRUE,
+                                     tmp_buff,
+                                     FALSE);
+        if (status == STATUS_PENDING)
+            status = STATUS_IO_DEVICE_ERROR;
+        if (!NT_SUCCESS(status))
+            goto done;
+
+        /* Equal primary bytes do not establish that an independent metadata
+           mirror committed this generation. A failed or short completion can
+           follow a completed primary write, before the paired mirror write.
+           Keep the paired writer on retry even when this primary slice matches.
+           In CDR_Mode, equal writes still advance the next writable address. */
+        if (!Vcb->CDR_Mode &&
+            (!(Vcb->MetadataFlags & UDF_METADATA_DUPLICATED) ||
+             UDFPhysLbaToMetadata(Vcb, Lba) == LBA_OUT_OF_EXTENT) &&
+            RtlCompareMemory(tmp_buff + Offset, Buffer, Length) == Length)
+        {
+            *WrittenBytes = Length;
+            goto done;
+        }
+
+        RtlCopyMemory(tmp_buff + Offset, Buffer, Length);
+
+        status = UDFReadWriteSectors(IrpContext,
+                                     Vcb,
+                                     ((LONGLONG)Lba) << Vcb->SectorShift,
+                                     Vcb->SectorSize,
+                                     TRUE,
+                                     tmp_buff,
+                                     TRUE);
+        if (status == STATUS_PENDING)
+            status = STATUS_IO_DEVICE_ERROR;
+        if (NT_SUCCESS(status))
+            *WrittenBytes = Length;
+
+    done:;
     }
+    _SEH2_FINALLY
+    {
+        MyFreePool__(tmp_buff);
+    }
+    _SEH2_END;
 
-    RtlCopyMemory(tmp_buff + Offset, Buffer, Length);
-
-    status = UDFReadWriteSectors(IrpContext,
-                                 Vcb,
-                                 ((LONGLONG)Lba) << Vcb->SectorShift,
-                                 Vcb->SectorSize,
-                                 TRUE,
-                                 tmp_buff,
-                                 TRUE);
-    if (NT_SUCCESS(status))
-        *WrittenBytes = Length;
-
-done:
-    MyFreePool__(tmp_buff);
-
-    ASSERT(NT_SUCCESS(status));
     if (!NT_SUCCESS(status))
     {
         UDFPrint(("UDFWriteInSector() for LBA %x failed\n", Lba));
@@ -1470,6 +1572,8 @@ UDFWriteData(PIRP_CONTEXT IrpContext,
     *WrittenBytes = 0;
     if (!Length)
         return STATUS_SUCCESS;
+    if (!Buffer || Length > MAXULONG || !UDFPhysicalRangeValid(Vcb, Offset, Length, FALSE))
+        return STATUS_INVALID_PARAMETER;
     if (Vcb->VcbState & UDF_VCB_FLAGS_DEAD)
         return STATUS_NO_SUCH_DEVICE;
 

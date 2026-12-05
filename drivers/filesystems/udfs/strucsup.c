@@ -12,35 +12,56 @@ typedef struct _FCB_TABLE_ELEMENT
 
 } FCB_TABLE_ELEMENT, *PFCB_TABLE_ELEMENT;
 
-#define UDFInsertFcbTable(IC, F)                                                                   \
-    {                                                                                              \
-        ASSERT_LOCKED_VCB((F)->Vcb);                                                               \
-        FCB_TABLE_ELEMENT _Key;                                                                    \
-        _Key.Fcb = (F);                                                                            \
-        _Key.FileId = (F)->FileId;                                                                 \
-        RtlInsertElementGenericTable(&(F)->Vcb->FcbTable, &_Key, sizeof(FCB_TABLE_ELEMENT), NULL); \
-    }
+/* FatDeleteFcb removes only the FCB it owns. In UDF the generic table
+ * is keyed by FileId, so validate the entry before removing it. Caller
+ * holds FcbTableMutex and VcbMutex. */
+static BOOLEAN
+UDFDeleteFcbTable(PIRP_CONTEXT IrpContext, PFCB Fcb)
+{
+    FCB_TABLE_ELEMENT Key;
+    PFCB_TABLE_ELEMENT Entry;
 
-#define UDFDeleteFcbTable(IC, F)                                                                   \
-    {                                                                                              \
-        ASSERT_LOCKED_VCB((F)->Vcb);                                                               \
-        FCB_TABLE_ELEMENT _Key;                                                                    \
-        _Key.FileId = (F)->FileId;                                                                 \
-        RtlDeleteElementGenericTable(&(F)->Vcb->FcbTable, &_Key);                                  \
-    }
+    UNREFERENCED_PARAMETER(IrpContext);
+    ASSERT_LOCKED_VCB(Fcb->Vcb);
+    Key.FileId = Fcb->FileId;
+    Entry = (PFCB_TABLE_ELEMENT)RtlLookupElementGenericTable(&Fcb->Vcb->FcbTable, &Key);
+    if (!Entry || Entry->Fcb != Fcb)
+        return FALSE;
+
+    return RtlDeleteElementGenericTable(&Fcb->Vcb->FcbTable, &Key);
+}
 
 //
-// Public wrapper for inserting FCB into FcbTable.
-// Called from create.cpp after FCB is fully initialized.
-// VCB must be locked by caller.
+// Publish a fully initialized FCB only after the table owns its entry.
+// The caller holds the VCB mutex and (except during mount) FcbTableMutex.
+// Like FastFAT's construction unwind, failure must leave no published FCB.
 //
-VOID
+NTSTATUS
 UDFInsertFcbIntoTable(_In_ PIRP_CONTEXT IrpContext, _In_ PFCB Fcb)
 {
-    UNREFERENCED_PARAMETER(IrpContext);
+    FCB_TABLE_ELEMENT Key;
+    PFCB_TABLE_ELEMENT Entry;
+    BOOLEAN NewElement;
 
-    UDFInsertFcbTable(IrpContext, Fcb);
+    UNREFERENCED_PARAMETER(IrpContext);
+    ASSERT_LOCKED_VCB(Fcb->Vcb);
+    ASSERT(!FlagOn(Fcb->FcbState, FCB_STATE_IN_FCB_TABLE));
+
+    Key.FileId = Fcb->FileId;
+    Key.Fcb = Fcb;
+    Entry = (PFCB_TABLE_ELEMENT)RtlInsertElementGenericTable(&Fcb->Vcb->FcbTable,
+                                                            &Key,
+                                                            sizeof(Key),
+                                                            &NewElement);
+    if (Entry == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    // Never replace a different live FCB on a duplicate key.
+    if (!NewElement && Entry->Fcb != Fcb)
+        return STATUS_OBJECT_NAME_COLLISION;
+
     SetFlag(Fcb->FcbState, FCB_STATE_IN_FCB_TABLE);
+    return STATUS_SUCCESS;
 }
 
 static inline PFCB_NONPAGED
@@ -49,20 +70,16 @@ UDFAllocateFcbNonpaged()
     return (PFCB_NONPAGED)ExAllocateFromNPagedLookasideList(&UdfData.UDFNonPagedFcbLookasideList);
 }
 
+// Like FatAllocateFcb, ordinary files and directories share one
+// fixed-size paged allocation. The internal bitmap stream remains nonpaged.
 static inline PFCB
-UDFAllocateFcbIndex()
+UDFAllocateFileFcb(VOID)
 {
-    return (PFCB)ExAllocateFromPagedLookasideList(&UdfData.UDFFcbIndexLookasideList);
+    return (PFCB)ExAllocatePoolWithTag(PagedPool, sizeof(struct FCB), TAG_FCB);
 }
 
 static inline PFCB
-UDFAllocateFcbData()
-{
-    return (PFCB)ExAllocateFromPagedLookasideList(&UdfData.UDFFcbDataLookasideList);
-}
-
-static inline PFCB
-UDFAllocateFcb()
+UDFAllocateBitmapFcb(VOID)
 {
     return (PFCB)ExAllocatePoolWithTag(NonPagedPool, sizeof(struct FCB), TAG_FCB);
 }
@@ -74,15 +91,9 @@ UDFDeallocateFcbNonpaged(PFCB_NONPAGED FcbNonpaged)
 }
 
 static inline VOID
-UDFDeallocateFcbIndex(PFCB Fcb)
+UDFDeallocateFileFcb(PFCB Fcb)
 {
-    ExFreeToPagedLookasideList(&UdfData.UDFFcbIndexLookasideList, Fcb);
-}
-
-static inline VOID
-UDFDeallocateFcbData(PFCB Fcb)
-{
-    ExFreeToPagedLookasideList(&UdfData.UDFFcbDataLookasideList, Fcb);
+    ExFreePoolWithTag(Fcb, TAG_FCB);
 }
 
 PFCB_NONPAGED
@@ -105,23 +116,35 @@ Return Value:
 
 {
     PFCB_NONPAGED FcbNonpaged;
+    NTSTATUS Status;
 
     PAGED_CODE();
-
-    UNREFERENCED_PARAMETER(IrpContext);
 
     //  Allocate the non-paged pool and initialize the various
     //  synchronization objects.
 
     FcbNonpaged = UDFAllocateFcbNonpaged();
+    if (!FcbNonpaged)
+        UDFRaiseStatus(IrpContext, STATUS_INSUFFICIENT_RESOURCES);
 
     RtlZeroMemory(FcbNonpaged, sizeof(struct FCB_NONPAGED));
 
     FcbNonpaged->NodeTypeCode = UDF_NODE_TYPE_FCB_NONPAGED;
     FcbNonpaged->NodeByteSize = sizeof(struct FCB_NONPAGED);
 
-    ExInitializeResourceLite(&FcbNonpaged->FcbPagingIoResource);
-    ExInitializeResourceLite(&FcbNonpaged->FcbResource);
+    Status = ExInitializeResourceLite(&FcbNonpaged->FcbPagingIoResource);
+    if (!NT_SUCCESS(Status))
+    {
+        UDFDeallocateFcbNonpaged(FcbNonpaged);
+        UDFRaiseStatus(IrpContext, Status);
+    }
+    Status = ExInitializeResourceLite(&FcbNonpaged->FcbResource);
+    if (!NT_SUCCESS(Status))
+    {
+        ExDeleteResourceLite(&FcbNonpaged->FcbPagingIoResource);
+        UDFDeallocateFcbNonpaged(FcbNonpaged);
+        UDFRaiseStatus(IrpContext, Status);
+    }
     ExInitializeFastMutex(&FcbNonpaged->FcbMutex);
     ExInitializeFastMutex(&FcbNonpaged->AdvancedFcbHeaderMutex);
     ExInitializeFastMutex(&FcbNonpaged->FcbFastMutex);
@@ -179,7 +202,7 @@ Routine Description:
 
 Arguments:
 
-    IrpContext - Optional IrpContext (unused but kept for API consistency).
+    IrpContext - Optional IrpContext.
 
     Fcb - This is the Fcb to deallocate.
 
@@ -190,11 +213,7 @@ Return Value:
 --*/
 
 {
-    PVCB Vcb = NULL;
-
     PAGED_CODE();
-
-    UNREFERENCED_PARAMETER(IrpContext);
 
     UDFPrint(("UDFDeleteFcb: %x\n", Fcb));
 
@@ -226,6 +245,9 @@ Return Value:
         FsRtlTeardownPerStreamContexts(&Fcb->Header);
     }
 
+    // FastFAT: tear down the embedded lock before freeing the FCB.
+    FsRtlUninitializeFileLock(&Fcb->FileLock);
+
     // Delete non-paged portion (resources + dealloc).
 
     UDFDeleteFcbNonpaged(IrpContext, Fcb->FcbNonpaged);
@@ -240,41 +262,26 @@ Return Value:
             if (Fcb == Fcb->Vcb->RootIndexFcb)
             {
 
-                Vcb = Fcb->Vcb;
-                Vcb->RootIndexFcb = NULL;
+                Fcb->Vcb->RootIndexFcb = NULL;
             }
 
-            UDFDeallocateFcbIndex(Fcb);
             break;
 
         case UDF_NODE_TYPE_DATA:
 
-            if (Fcb->FileLock != NULL)
-            {
-
-                FsRtlFreeFileLock(Fcb->FileLock);
-            }
-
             if (Fcb == Fcb->Vcb->VolumeDasdFcb)
             {
 
-                Vcb = Fcb->Vcb;
-                Vcb->VolumeDasdFcb = NULL;
+                Fcb->Vcb->VolumeDasdFcb = NULL;
             }
 
-            UDFDeallocateFcbData(Fcb);
             break;
     }
 
-    // Decrement the Vcb reference count if this is a system
-    // Fcb.
+    UDFDeallocateFileFcb(Fcb);
 
-    if (Vcb != NULL)
-    {
-
-        InterlockedDecrement((LONG *)&Vcb->VcbReference);
-        InterlockedDecrement((LONG *)&Vcb->VcbUserReference);
-    }
+    // The counted close has already removed the corresponding VCB hold.
+    // A root FCB does not own a user reference; never subtract one here.
 
     return;
 }
@@ -293,6 +300,74 @@ Return Value:
     4. If parent's FcbReference goes to 0, recursively tear down parent
     5. Delete the FCB when all LCBs are processed
  */
+/* The caller owns the child and its real parent exclusively, with the
+ * identity and prefix still published. Never replay an uncertain unlink. */
+static NTSTATUS
+UDFTeardownDeleteParent(PIRP_CONTEXT IrpContext, PFCB Fcb)
+{
+    PVCB Vcb = Fcb->Vcb;
+    PUDF_FILE_INFO FileInfo = Fcb->FileInfo;
+    NTSTATUS Status = UDFVolumeWriteFailureStatus(Vcb);
+    NTSTATUS CloseStatus;
+    BOOLEAN Completed = FALSE;
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY))
+        return STATUS_MEDIA_WRITE_PROTECTED;
+    if (FlagOn(Fcb->FcbState, UDF_FCB_DELETED))
+    {
+        ClearFlag(Fcb->FcbState, UDF_FCB_TEARDOWN_DELETE_PENDING);
+        return STATUS_SUCCESS;
+    }
+
+    _SEH2_TRY
+    {
+        UDFReferenceFile__(FileInfo);
+        Status = UDFUnlinkFile__(IrpContext, Vcb, FileInfo, TRUE);
+        if (Status == STATUS_PENDING)
+            Status = STATUS_IO_DEVICE_ERROR;
+        if (NT_SUCCESS(Status))
+            SetFlag(Fcb->FcbState, UDF_FCB_DELETED);
+        else if (Status != STATUS_CANNOT_DELETE)
+            UDFLatchDeleteFailure(Vcb, Status);
+
+        // Exactly one successful reference acquisition, exactly one close.
+        CloseStatus = UDFCloseFile__(IrpContext, Vcb, FileInfo);
+        if (CloseStatus == STATUS_PENDING)
+            CloseStatus = STATUS_IO_DEVICE_ERROR;
+        if (!NT_SUCCESS(CloseStatus))
+        {
+            UDFLatchDeleteFailure(Vcb, CloseStatus);
+            if (NT_SUCCESS(Status))
+                Status = CloseStatus;
+        }
+        else if (NT_SUCCESS(Status) || Status == STATUS_CANNOT_DELETE)
+        {
+            // Some lower delete paths latch failure independently of the
+            // returned status. Never clear the quarantine in that case.
+            NTSTATUS VolumeStatus = UDFVolumeWriteFailureStatus(Vcb);
+            if (NT_SUCCESS(VolumeStatus) &&
+                FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY))
+                VolumeStatus = STATUS_MEDIA_WRITE_PROTECTED;
+            if (NT_SUCCESS(VolumeStatus))
+                ClearFlag(Fcb->FcbState, UDF_FCB_TEARDOWN_DELETE_PENDING);
+            else if (NT_SUCCESS(Status))
+                Status = VolumeStatus;
+        }
+        Completed = TRUE;
+    }
+    _SEH2_FINALLY
+    {
+        // A raising unlink or close may already have modified the disk or
+        // consumed the reference. Do not guess or attempt another close.
+        if (!Completed)
+            UDFLatchDeleteFailure(Vcb, STATUS_IO_DEVICE_ERROR);
+    }
+    _SEH2_END;
+    return Status;
+}
+
 _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
     _In_ PIRP_CONTEXT IrpContext,
     _Inout_ PFCB StartingFcb,
@@ -309,6 +384,10 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
     BOOLEAN AcquiredCurrentFcb = FALSE;
     BOOLEAN Abort = FALSE;
     BOOLEAN Removed;
+    BOOLEAN VcbLocked = FALSE;
+    BOOLEAN FcbTableLocked = FALSE;
+    BOOLEAN DetachInProgress = FALSE;
+    BOOLEAN DetachedCommonFcb = FALSE;
 
     AdPrint(("UDFTeardownStructures, StartingFcb %p %s\n",
              StartingFcb,
@@ -341,17 +420,43 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
         {
             /* A deferred parent delete still needs its FE on disk before
              * the last prefix and FCB-table owner are detached. */
-            BOOLEAN FinalFlushPending =
-                CurrentFcb->FileInfo &&
-                (Delete ? !CurrentFcb->FcbCleanup : !(CurrentFcb->FcbState & UDF_FCB_DELETED));
+            BOOLEAN FinalFlushPending;
+
+            // An interrupted destructive cleanup cannot safely be replayed.
+            if (FlagOn(CurrentFcb->FcbState, FCB_STATE_DETACHING))
+                break;
+
+            Delete = Delete || FlagOn(CurrentFcb->FcbState, UDF_FCB_TEARDOWN_DELETE_PENDING);
+            FinalFlushPending = CurrentFcb->FileInfo &&
+                !(CurrentFcb->FcbState & UDF_FCB_DELETED);
 
             //
             // If the reference count is non-zero then break.
             //
-            if (CurrentFcb->FcbReference != 0)
+            if (CurrentFcb->FcbReference != 0 || CurrentFcb->FcbCleanup != 0 ||
+                CurrentFcb->FcbUserReference != 0)
             {
                 break;
             }
+
+            // FatDeleteFcb requires all underlings to be gone. UDF's
+            // extra close queue and FI ownership must also be clear before
+            // destroying any name links, not just at final table removal.
+            if (!IsListEmpty(&CurrentFcb->ChildLcbQueue) ||
+                CurrentFcb->MetadataCloseQueued ||
+                !CurrentFcb->FileInfo || CurrentFcb->FileInfo->Fcb != CurrentFcb ||
+                CurrentFcb->FileInfo->OpenCount || CurrentFcb->FileInfo->RefCount)
+            {
+                break;
+            }
+
+            if (CurrentFcb->FileInfo->Dloc &&
+                FlagOn(CurrentFcb->FileInfo->Dloc->FE_Flags, UDF_FE_FLAG_FREE_DEFERRED) &&
+                FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY))
+                break;
+
+            if (Delete)
+                SetFlag(CurrentFcb->FcbState, UDF_FCB_TEARDOWN_DELETE_PENDING);
 
             //
             // It looks like we have a candidate for removal here.  We
@@ -394,19 +499,69 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
                         //
                         ASSERT(!Recursive);
 
-                        UDFTeardownStructures(IrpContext, ParentFcb, TRUE, &Removed);
-
-                        if (!Removed)
+                        Removed = FALSE;
+                        _SEH2_TRY
                         {
-                            UDFReleaseFcb(IrpContext, ParentFcb);
+                            UDFTeardownStructures(IrpContext, ParentFcb, TRUE, &Removed);
                         }
+                        _SEH2_FINALLY
+                        {
+                            // A recursive teardown can release its starting FCB.
+                            // Never release that resource a second time.
+                            if (!Removed)
+                            {
+                                UDFReleaseFcb(IrpContext, ParentFcb);
+                            }
+                            ParentFcb = NULL;
+                        }
+                        _SEH2_END;
                     }
 
                     //
                     // Get this new parent Fcb to work on.
                     //
+                    // Never treat a refused acquisition as an owned parent.
+                    // Normally the non-IgnoreWait wrapper raises CANT_WAIT.
+                    if (!UDFAcquireFcbExclusive(IrpContext, Lcb->ParentFcb, FALSE))
+                    {
+                        Abort = TRUE;
+                        break;
+                    }
                     ParentFcb = Lcb->ParentFcb;
-                    UDFAcquireFcbExclusive(IrpContext, ParentFcb, FALSE);
+                }
+
+                /* A deferred parent delete needs the real parent locked and
+                 * the name/table identity intact. Do not guess which FID
+                 * to unlink for an ambiguous hard-link owner. */
+                if (Delete)
+                {
+                    if (CurrentFcb->ParentLcbQueue.Flink != &Lcb->ChildFcbLinks ||
+                        ListLinks != &CurrentFcb->ParentLcbQueue ||
+                        !CurrentFcb->FileInfo->Dloc || !CurrentFcb->FileInfo->ParentFile ||
+                        CurrentFcb->FileInfo->ParentFile->Fcb != ParentFcb)
+                    {
+                        Abort = TRUE;
+                        break;
+                    }
+                    UDFLockVcb(IrpContext, Vcb);
+                    VcbLocked = TRUE;
+                    if (Lcb->Reference || CurrentFcb->FcbReference || CurrentFcb->FcbCleanup ||
+                        CurrentFcb->FcbUserReference || !CurrentFcb->FileInfo ||
+                        CurrentFcb->FileInfo->Fcb != CurrentFcb || !CurrentFcb->FileInfo->Dloc ||
+                        CurrentFcb->FileInfo->OpenCount || CurrentFcb->FileInfo->RefCount)
+                    {
+                        Abort = TRUE;
+                        break;
+                    }
+                    UDFUnlockVcb(IrpContext, Vcb);
+                    VcbLocked = FALSE;
+                    if (UDFDirectoryAppendPending(CurrentFcb->FileInfo) ||
+                        FlagOn(CurrentFcb->FileInfo->Dloc->FE_Flags, UDF_FE_FLAG_CACHED_DATA_PENDING) ||
+                        !NT_SUCCESS(UDFVolumeWriteFailureStatus(Vcb)))
+                    {
+                        Abort = TRUE;
+                        break;
+                    }
                 }
 
                 /* The old late flush ran with this parent FCB acquired.
@@ -415,7 +570,8 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
                  * VcbMutex is not held during the metadata I/O. */
                 if (FinalFlushPending)
                 {
-                    if (!NT_SUCCESS(UDFFlushFile__(IrpContext, Vcb, CurrentFcb->FileInfo, 0)))
+                    NTSTATUS FlushStatus = UDFFlushFile__(IrpContext, Vcb, CurrentFcb->FileInfo, 0);
+                    if (!NT_SUCCESS(FlushStatus) || FlushStatus == STATUS_PENDING)
                     {
                         UDFReleaseFcb(IrpContext, ParentFcb);
                         ParentFcb = NULL;
@@ -425,21 +581,66 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
                     FinalFlushPending = FALSE;
                 }
 
+                if (Delete)
+                {
+                    UDFLockVcb(IrpContext, Vcb);
+                    VcbLocked = TRUE;
+                    if (Lcb->Reference || CurrentFcb->FcbReference || CurrentFcb->FcbCleanup ||
+                        CurrentFcb->FcbUserReference || !CurrentFcb->FileInfo ||
+                        CurrentFcb->FileInfo->Fcb != CurrentFcb || !CurrentFcb->FileInfo->Dloc ||
+                        CurrentFcb->FileInfo->OpenCount || CurrentFcb->FileInfo->RefCount ||
+                        !IsListEmpty(&CurrentFcb->ChildLcbQueue) || CurrentFcb->MetadataCloseQueued ||
+                        !UDFCanRetireFileOwner(Vcb, CurrentFcb->FileInfo, CurrentFcb))
+                    {
+                        Abort = TRUE;
+                        break;
+                    }
+                    UDFUnlockVcb(IrpContext, Vcb);
+                    VcbLocked = FALSE;
+                    if (!NT_SUCCESS(UDFTeardownDeleteParent(IrpContext, CurrentFcb)))
+                    {
+                        Abort = TRUE;
+                        break;
+                    }
+                    Delete = FALSE;
+                }
+
+                // Keep the prefix retry owner until the append generation
+                // has drained. This helper can wait: call outside VcbMutex.
+                if (UDFDirectoryAppendPending(CurrentFcb->FileInfo))
+                {
+                    Abort = TRUE;
+                    break;
+                }
+
                 //
                 // Lock the Vcb so we can look at references.
                 //
                 UDFLockVcb(IrpContext, Vcb);
+                VcbLocked = TRUE;
 
                 //
                 // Now check that the reference counts on the Lcb are zero.
                 //
-                if (Lcb->Reference != 0)
+                if (Lcb->Reference != 0 || CurrentFcb->FcbReference != 0 ||
+                    CurrentFcb->FcbCleanup != 0 || CurrentFcb->FcbUserReference != 0 ||
+                    !IsListEmpty(&CurrentFcb->ChildLcbQueue) ||
+                    CurrentFcb->MetadataCloseQueued || !CurrentFcb->FileInfo ||
+                    CurrentFcb->FileInfo->Fcb != CurrentFcb ||
+                    CurrentFcb->FileInfo->OpenCount || CurrentFcb->FileInfo->RefCount ||
+                    !UDFCanRetireStreamOwner(CurrentFcb->FileInfo, CurrentFcb) ||
+                    !UDFCanRetireFileOwner(Vcb, CurrentFcb->FileInfo, CurrentFcb) ||
+                    (CurrentFcb->FileInfo->Dloc &&
+                     (FlagOn(CurrentFcb->FileInfo->Dloc->FE_Flags, UDF_FE_FLAG_CACHED_DATA_PENDING) ||
+                      (FlagOn(CurrentFcb->FileInfo->Dloc->FE_Flags, UDF_FE_FLAG_FREE_DEFERRED) &&
+                       FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY)))))
                 {
                     //
                     // A create is interested in getting in here, so we should
                     // stop right now.
                     //
                     UDFUnlockVcb(IrpContext, Vcb);
+                    VcbLocked = FALSE;
                     UDFReleaseFcb(IrpContext, ParentFcb);
                     ParentFcb = NULL;
                     Abort = TRUE;
@@ -466,50 +667,68 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
                 // Decrement parent's references,
                 // parent refs were incremented in UDFAcquirePrefix when LCB was created)
                 //
+                NTSTATUS ParentCloseStatus = STATUS_SUCCESS;
                 if (ParentFcb->FileInfo)
                 {
-                    UDFCloseFile__(IrpContext, Vcb, ParentFcb->FileInfo);
+                    ParentCloseStatus = UDFCloseFile__(IrpContext, Vcb, ParentFcb->FileInfo);
                 }
+                // A returned close consumes the FI reference even on a
+                // writeback error. Balance the LCB's FCB hold once only.
                 InterlockedDecrement((PLONG)&ParentFcb->FcbReference);
 
                 UDFUnlockVcb(IrpContext, Vcb);
+                VcbLocked = FALSE;
+                if (!NT_SUCCESS(ParentCloseStatus) || ParentCloseStatus == STATUS_PENDING)
+                {
+                    Abort = TRUE;
+                    break;
+                }
             }
 
             //
             // Now really leave if we have to.
             //
-            if (Abort)
+            if (Abort || Delete)
             {
+                // No usable parent prefix: retain the pending owner.
                 break;
             }
 
             /* Root/internal FCBs may have no parent LCB.  Their old final
              * flush also ran without a parent lock. */
-            if (FinalFlushPending &&
-                !NT_SUCCESS(UDFFlushFile__(IrpContext, Vcb, CurrentFcb->FileInfo, 0)))
+            if (FinalFlushPending)
             {
-                break;
+                NTSTATUS FlushStatus = UDFFlushFile__(IrpContext, Vcb, CurrentFcb->FileInfo, 0);
+                if (!NT_SUCCESS(FlushStatus) || FlushStatus == STATUS_PENDING)
+                    break;
             }
+
+            // UDFDirectoryAppendPending takes its own resource. Do not
+            // wait for it under the FCB table or VCB mutex.
+            if (CurrentFcb->FileInfo && UDFDirectoryAppendPending(CurrentFcb->FileInfo))
+                break;
 
             //
             // Now make the final check.
             // Lock ordering: FcbTableMutex (outer) before VcbMutex (inner).
             //
             UDFLockFcbTable(IrpContext, Vcb);
+            FcbTableLocked = TRUE;
             UDFLockVcb(IrpContext, Vcb);
+            VcbLocked = TRUE;
 
-            if (CurrentFcb->FcbReference != 0)
+            if (CurrentFcb->FcbReference != 0 || CurrentFcb->FcbCleanup != 0 ||
+                CurrentFcb->FcbUserReference != 0)
             {
                 //
                 // Nope, nothing more to do.  Stop right now.
                 //
                 UDFUnlockVcb(IrpContext, Vcb);
+                VcbLocked = FALSE;
                 UDFUnlockFcbTable(IrpContext, Vcb);
+                FcbTableLocked = FALSE;
 
-                if (ParentFcb != NULL)
-                {
-                    UDFReleaseFcb(IrpContext, ParentFcb);
-                }
+                // Parent release is centralized in the finally block.
                 break;
             }
 
@@ -518,29 +737,49 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
             // Must happen under the same lock hold where FcbReference==0 was verified,
             // because create.cpp can increment FcbReference under VcbMutex without FCB exclusive.
             //
-            if (FlagOn(CurrentFcb->FcbState, FCB_STATE_IN_FCB_TABLE))
+            // Match UDFCleanUpFile__'s early refusal conditions before
+            // removing the published identity. Do not detach another FCB's FI.
+            if (!IsListEmpty(&CurrentFcb->ChildLcbQueue) ||
+                CurrentFcb->MetadataCloseQueued ||
+                !CurrentFcb->FileInfo || CurrentFcb->FileInfo->Fcb != CurrentFcb ||
+                CurrentFcb->FileInfo->OpenCount || CurrentFcb->FileInfo->RefCount ||
+                !UDFCanRetireStreamOwner(CurrentFcb->FileInfo, CurrentFcb) ||
+                !UDFCanRetireFileOwner(Vcb, CurrentFcb->FileInfo, CurrentFcb) ||
+                (CurrentFcb->FileInfo->Dloc &&
+                 FlagOn(CurrentFcb->FileInfo->Dloc->FE_Flags, UDF_FE_FLAG_CACHED_DATA_PENDING)))
             {
-                UDFDeleteFcbTable(IrpContext, CurrentFcb);
-                ClearFlag(CurrentFcb->FcbState, FCB_STATE_IN_FCB_TABLE);
+                break;
             }
 
-            BOOLEAN ShouldDelete = !CurrentFcb->FcbCleanup;
-            UDFUnlockVcb(IrpContext, Vcb);
-            UDFUnlockFcbTable(IrpContext, Vcb);
+            if (CurrentFcb->FileInfo->Dloc &&
+                FlagOn(CurrentFcb->FileInfo->Dloc->FE_Flags, UDF_FE_FLAG_FREE_DEFERRED) &&
+                FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY))
+                break;
 
-            if (ShouldDelete && CurrentFcb->FileInfo)
+            // Retain the table entry as a tombstone until FI cleanup has
+            // finished. A concurrent lookup must not create a second FCB
+            // for this FileId while the old namespace owner is retiring.
+            if (FlagOn(CurrentFcb->FcbState, FCB_STATE_IN_FCB_TABLE) &&
+                UDFLookupFcbTable(IrpContext, Vcb, CurrentFcb->FileId) != CurrentFcb)
+                break;
+
+            SetFlag(CurrentFcb->FcbState, FCB_STATE_DETACHING);
+            DetachInProgress = TRUE;
+            DetachedCommonFcb = CurrentFcb->FileInfo->Dloc &&
+                                CurrentFcb->FileInfo->Dloc->CommonFcb == CurrentFcb;
+            CurrentFcb->FileInfo->Fcb = NULL;
+            if (DetachedCommonFcb)
+                CurrentFcb->FileInfo->Dloc->CommonFcb = NULL;
+
+            UDFUnlockVcb(IrpContext, Vcb);
+            VcbLocked = FALSE;
+            UDFUnlockFcbTable(IrpContext, Vcb);
+            FcbTableLocked = FALSE;
+
+            if (CurrentFcb->FileInfo)
             {
 
-                // no more references... current file/dir MUST DIE!!!
-                if (Delete)
-                {
-                    UDFReferenceFile__(CurrentFcb->FileInfo);
-                    UDFUnlinkFile__(IrpContext, Vcb, CurrentFcb->FileInfo, TRUE);
-                    UDFCloseFile__(IrpContext, Vcb, CurrentFcb->FileInfo);
-                    CurrentFcb->FcbState |= UDF_FCB_DELETED;
-                    Delete = FALSE;
-                }
-                else if (CurrentFcb->FcbState & UDF_FCB_DELETED)
+                if (CurrentFcb->FcbState & UDF_FCB_DELETED)
                 {
                     // File is already deleted - clear Modified flags without flushing to disk.
                     // The deletion was already written in cleanup.cpp via UDFUnlinkFile__.
@@ -573,14 +812,6 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
                     Delete = TRUE;
                 }
 
-                // remove references to OS-specific structures
-                // to let UDF_INFO release FI & Co
-                CurrentFcb->FileInfo->Fcb = NULL;
-                if (CurrentFcb->FileInfo->Dloc)
-                {
-                    CurrentFcb->FileInfo->Dloc->CommonFcb = NULL;
-                }
-
                 // FILEINFO and DLOC have separate lifetimes.  Cleanup can
                 // detach this FileInfo while retaining a Dloc shared by other
                 // links.  That still releases this FCB; restoring its already
@@ -589,47 +820,76 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
                 if (CleanupResult & UDF_FREE_FILEINFO)
                 {
 
+                    // FI cleanup has consumed the namespace ownership. Now
+                    // remove the tombstone under the publication locks. On
+                    // refusal retain it and quarantine the volume; never
+                    // republish an FI whose Dloc may already be gone.
+                    UDFLockFcbTable(IrpContext, Vcb);
+                    FcbTableLocked = TRUE;
+                    UDFLockVcb(IrpContext, Vcb);
+                    VcbLocked = TRUE;
+                    if (CurrentFcb->FcbReference || CurrentFcb->FcbCleanup ||
+                        CurrentFcb->FcbUserReference)
+                        break;
+                    if (FlagOn(CurrentFcb->FcbState, FCB_STATE_IN_FCB_TABLE))
+                    {
+                        if (!UDFDeleteFcbTable(IrpContext, CurrentFcb))
+                            break;
+                        ClearFlag(CurrentFcb->FcbState, FCB_STATE_IN_FCB_TABLE);
+                    }
+                    UDFUnlockVcb(IrpContext, Vcb);
+                    VcbLocked = FALSE;
+                    UDFUnlockFcbTable(IrpContext, Vcb);
+                    FcbTableLocked = FALSE;
+
                     AdPrint(("UDFTeardownStructures, deleting Fcb %p\n", CurrentFcb));
 
                     // Release the exclusive FCB lock before deleting the FCB.
-                    UDFReleaseFcb(IrpContext, CurrentFcb);
-
-                    // Save FileInfo before freeing FCB (avoid use-after-free)
-                    PUDF_FILE_INFO FileInfoToFree = CurrentFcb->FileInfo;
-                    CurrentFcb->ParentFcb = NULL;
-                    UDFDeleteFcb(IrpContext, CurrentFcb);
+                    PFCB FcbToFree = CurrentFcb;
+                    PUDF_FILE_INFO FileInfoToFree = FcbToFree->FileInfo;
+                    FcbToFree->ParentFcb = NULL;
+                    UDFReleaseFcb(IrpContext, FcbToFree);
+                    if (FcbToFree == StartingFcb)
+                    {
+                        *RemovedStartingFcb = TRUE;
+                    }
+                    CurrentFcb = NULL;
+                    AcquiredCurrentFcb = FALSE;
+                    UDFDeleteFcb(IrpContext, FcbToFree);
                     MyFreePool__(FileInfoToFree);
+                    DetachInProgress = FALSE;
 
-                    // Move to the parent Fcb.
+                    // Move to the parent Fcb, transferring its acquired lock.
                     CurrentFcb = ParentFcb;
                     ParentFcb = NULL;
                     AcquiredCurrentFcb = TRUE;
                 }
                 else
                 {
-                    // Stop cleaning up - restore pointers
-                    CurrentFcb->FileInfo->Fcb = CurrentFcb;
-                    if (CurrentFcb->FileInfo->Dloc)
+                    // Cleanup refused: retain the tombstone and restore
+                    // backpointers under the same publication locks. The
+                    // finally block quarantines this potentially partial FI.
+                    UDFLockFcbTable(IrpContext, Vcb);
+                    FcbTableLocked = TRUE;
+                    UDFLockVcb(IrpContext, Vcb);
+                    VcbLocked = TRUE;
+                    if (!CurrentFcb->FileInfo->Fcb)
+                        CurrentFcb->FileInfo->Fcb = CurrentFcb;
+                    if (DetachedCommonFcb && CurrentFcb->FileInfo->Dloc &&
+                        !CurrentFcb->FileInfo->Dloc->CommonFcb)
                     {
                         CurrentFcb->FileInfo->Dloc->CommonFcb = CurrentFcb;
                     }
 
-                    UDFReleaseFcb(IrpContext, CurrentFcb);
-                    CurrentFcb = ParentFcb;
-                    ParentFcb = NULL;
-                    AcquiredCurrentFcb = TRUE;
+                    // StartingFcb remains owned by the caller. Do not report
+                    // removal just because cleanup could not detach FileInfo.
+                    break;
                 }
             }
             else
             {
-                // Cannot delete - release and move to parent
-                if (CurrentFcb != StartingFcb || AcquiredCurrentFcb)
-                {
-                    UDFReleaseFcb(IrpContext, CurrentFcb);
-                }
-                CurrentFcb = ParentFcb;
-                ParentFcb = NULL;
-                AcquiredCurrentFcb = TRUE;
+                // No deletion: keep the caller's starting resource held.
+                break;
             }
 
         } while (CurrentFcb != NULL);
@@ -638,6 +898,28 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
     {
 
         //
+        // If the table/FI removal or final free was interrupted, the
+        // VCB must not be destroyed just because the table is empty.
+        // Never dereference CurrentFcb here: deletion may have freed it.
+        if (DetachInProgress)
+        {
+            Vcb->FcbDetachFailed = TRUE;
+            UDFLatchDeleteFailure(Vcb, STATUS_IO_DEVICE_ERROR);
+        }
+        // FatCommonClose-style resource unwind, in reverse acquisition order.
+        if (VcbLocked)
+        {
+            UDFUnlockVcb(IrpContext, Vcb);
+        }
+        if (FcbTableLocked)
+        {
+            UDFUnlockFcbTable(IrpContext, Vcb);
+        }
+        if (ParentFcb != NULL)
+        {
+            UDFReleaseFcb(IrpContext, ParentFcb);
+        }
+
         // Release the current Fcb if we have acquired it.
         //
         if (AcquiredCurrentFcb && (CurrentFcb != NULL))
@@ -654,8 +936,6 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
         }
     }
     _SEH2_END;
-
-    *RemovedStartingFcb = (CurrentFcb != StartingFcb);
 
     AdPrint(("UDFTeardownStructures, RemovedStartingFcb -> %c\n", *RemovedStartingFcb ? 'T' : 'F'));
 
@@ -736,13 +1016,16 @@ Return Value:
 
     UNREFERENCED_PARAMETER(IrpContext);
 
-    Fcb = (PFCB)RtlEnumerateGenericTableWithoutSplaying(&Vcb->FcbTable, RestartKey);
-
-    if (Fcb != NULL)
+    // Lookup retains retiring identities to prevent duplicate publication;
+    // enumeration must not pin or dereference a partially retired FI.
+    do
     {
-
-        Fcb = ((PFCB_TABLE_ELEMENT)(Fcb))->Fcb;
-    }
+        PFCB_TABLE_ELEMENT Entry = (PFCB_TABLE_ELEMENT)
+            RtlEnumerateGenericTableWithoutSplaying(&Vcb->FcbTable, RestartKey);
+        if (!Entry)
+            return NULL;
+        Fcb = Entry->Fcb;
+    } while (FlagOn(Fcb->FcbState, FCB_STATE_DETACHING));
 
     return Fcb;
 }
@@ -795,101 +1078,105 @@ Return Value:
 --*/
 
 {
-    PFCB NewFcb;
+    PFCB NewFcb = NULL;
+    PFILE_LOCK UnwindFileLock = NULL;
     BOOLEAN LocalFcbExisted;
+    BOOLEAN AllocatedFcb = FALSE;
 
     PAGED_CODE();
 
     _SEH2_TRY
     {
-
-        // Use the local boolean if one was not passed in.
-
-        if (!ARGUMENT_PRESENT(FcbExisted))
+        _SEH2_TRY
         {
 
-            FcbExisted = &LocalFcbExisted;
-        }
+            // Use the local boolean if one was not passed in.
 
-        // Maybe this is already in the table.
-
-        NewFcb = UDFLookupFcbTable(IrpContext, IrpContext->Vcb, FileId);
-
-        // If not then create the Fcb is requested by our caller.
-
-        if (NewFcb == NULL)
-        {
-
-            // Allocate and initialize the structure depending on the
-            // type code.
-
-            switch (NodeTypeCode)
+            if (!ARGUMENT_PRESENT(FcbExisted))
             {
 
-                case UDF_NODE_TYPE_INDEX:
+                FcbExisted = &LocalFcbExisted;
+            }
 
-                    NewFcb = UDFAllocateFcbIndex();
+            // Maybe this is already in the table.
 
-                    RtlZeroMemory(NewFcb, SIZEOF_FCB_INDEX);
+            NewFcb = UDFLookupFcbTable(IrpContext, IrpContext->Vcb, FileId);
 
-                    NewFcb->NodeIdentifier.NodeByteSize = SIZEOF_FCB_INDEX;
+            // If not then create the Fcb is requested by our caller.
 
-                    break;
+            if (NewFcb == NULL)
+            {
 
-                case UDF_NODE_TYPE_DATA:
-
-                    NewFcb = UDFAllocateFcbData();
-
-                    RtlZeroMemory(NewFcb, SIZEOF_FCB_DATA);
-
-                    NewFcb->NodeIdentifier.NodeByteSize = SIZEOF_FCB_DATA;
-
-                    break;
-
-                default:
-
-#pragma prefast(suppress : __WARNING_USE_OTHER_FUNCTION, "This is a bug.")
+                // FatAllocateFcb uses the same full-sized object for both
+                // FCB and DCB. Preserve UDF's distinct node type values.
+                if (NodeTypeCode != UDF_NODE_TYPE_INDEX && NodeTypeCode != UDF_NODE_TYPE_DATA)
                     UDFBugCheck(0, 0, 0);
+                NewFcb = UDFAllocateFileFcb();
+                if (!NewFcb)
+                    UDFRaiseStatus(IrpContext, STATUS_INSUFFICIENT_RESOURCES);
+                AllocatedFcb = TRUE;
+                RtlZeroMemory(NewFcb, sizeof(struct FCB));
+                NewFcb->NodeIdentifier.NodeByteSize = sizeof(struct FCB);
+
+                // Now do the common initialization.
+
+                NewFcb->NodeIdentifier.NodeTypeCode = NodeTypeCode;
+
+                NewFcb->Vcb = IrpContext->Vcb;
+                NewFcb->FileId = FileId;
+
+                // A failed root-directory open can delete this FCB before
+                // UDFInitializeFCB.  Its teardown requires valid empty queues.
+                InitializeListHead(&NewFcb->ParentLcbQueue);
+                InitializeListHead(&NewFcb->ChildLcbQueue);
+
+                //  Now create the non-paged section object.
+
+                NewFcb->FcbNonpaged = UDFCreateFcbNonpaged(IrpContext);
+
+                // FastFAT initializes the record once at FCB construction.
+                FsRtlInitializeFileLock(&NewFcb->FileLock, NULL, NULL);
+                UnwindFileLock = &NewFcb->FileLock;
+
+                *FcbExisted = FALSE;
             }
-
-            // Now do the common initialization.
-
-            NewFcb->NodeIdentifier.NodeTypeCode = NodeTypeCode;
-
-            NewFcb->Vcb = IrpContext->Vcb;
-            NewFcb->FileId = FileId;
-
-            // A failed root-directory open can delete this FCB before
-            // UDFInitializeFCB.  Its teardown requires valid empty queues.
-            InitializeListHead(&NewFcb->ParentLcbQueue);
-            InitializeListHead(&NewFcb->ChildLcbQueue);
-
-            //  Now create the non-paged section object.
-
-            NewFcb->FcbNonpaged = UDFCreateFcbNonpaged(IrpContext);
-
-            *FcbExisted = FALSE;
-        }
-        else
-        {
-
-            *FcbExisted = TRUE;
-        }
-    }
-    _SEH2_FINALLY
-    {
-
-        if (_SEH2_AbnormalTermination())
-        {
-
-            if (NewFcb && NewFcb->FcbNonpaged)
+            else
             {
 
-                UDFDeleteFcbNonpaged(IrpContext, NewFcb->FcbNonpaged);
+                *FcbExisted = TRUE;
             }
-
-            UDFFreePool((PVOID *)&NewFcb);
         }
+        _SEH2_FINALLY
+        {
+
+            if (_SEH2_AbnormalTermination() && AllocatedFcb)
+            {
+
+                if (UnwindFileLock != NULL)
+                    FsRtlUninitializeFileLock(UnwindFileLock);
+
+                if (NewFcb && NewFcb->FcbNonpaged)
+                {
+
+                    UDFDeleteFcbNonpaged(IrpContext, NewFcb->FcbNonpaged);
+                }
+
+                // One matching paged-pool deallocator for both node types.
+                if (NewFcb)
+                    UDFDeallocateFileFcb(NewFcb);
+            }
+        }
+        _SEH2_END;
+
+    }
+    _SEH2_EXCEPT(_SEH2_GetExceptionCode() == STATUS_INSUFFICIENT_RESOURCES ?
+                 EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        // The public callers use a NULL result for resource exhaustion.
+        // Do not leave a raised status in the context after handling it.
+        IrpContext->ExceptionStatus = STATUS_SUCCESS;
+        *FcbExisted = FALSE;
+        NewFcb = NULL;
     }
     _SEH2_END;
 
@@ -923,9 +1210,7 @@ UDFInitializeFCB(IN PFCB Fcb,    // FCB structure to be initialized
     ASSERT(!Fcb->Header.Resource);
     Fcb->Header.Resource = &Fcb->FcbNonpaged->FcbResource;
     Fcb->Header.PagingIoResource = &Fcb->FcbNonpaged->FcbPagingIoResource;
-    InitializeListHead(&Fcb->EofListHead);
     FsRtlSetupAdvancedHeader(&Fcb->Header, &Fcb->FcbNonpaged->AdvancedFcbHeaderMutex);
-    Fcb->FileLock = NULL;
 
     Fcb->FcbState = Flags;
 
@@ -1033,7 +1318,9 @@ Return Value:
 
     UNREFERENCED_PARAMETER(FcbTable);
 
-    return FsRtlAllocatePoolWithTag(PagedPool, ByteSize, TAG_FCB_TABLE);
+    // RtlInsertElementGenericTable uses NULL to report allocation failure.
+    // FsRtlAllocatePoolWithTag raises instead, bypassing that status path.
+    return ExAllocatePoolWithTag(PagedPool, ByteSize, TAG_FCB_TABLE);
 }
 
 VOID NTAPI /* ReactOS Change: GCC Does not support STDCALL by default */
@@ -1087,9 +1374,16 @@ UDFInitializeVCB(_In_ PIRP_CONTEXT IrpContext,
                  _In_ PDISK_GEOMETRY DiskGeometry,
                  _In_ ULONG MediaChangeCount)
 {
-    PAGED_CODE();
+    // Track only initialized resources for FastFAT-style abnormal unwind.
+    PERESOURCE Resources[] = {
+        &Vcb->VcbResource, &Vcb->BitMapResource1, &Vcb->MetadataGrowResource,
+        &Vcb->CowResource, &Vcb->DlocResource, &Vcb->DlocResource2,
+        &Vcb->PreallocResource
+    };
+    ULONG InitializedResources = 0;
+    NTSTATUS Status;
 
-    UNREFERENCED_PARAMETER(IrpContext);
+    PAGED_CODE();
 
     // We start by first zeroing out all of the VCB, this will guarantee
     // that any stale data is wiped clean.
@@ -1108,16 +1402,14 @@ UDFInitializeVCB(_In_ PIRP_CONTEXT IrpContext,
     _SEH2_TRY
     {
 
-        ExInitializeResourceLite(&Vcb->VcbResource);
-        ExInitializeResourceLite(&Vcb->BitMapResource1);
-        ExInitializeResourceLite(&Vcb->MetadataGrowResource);
-        ExInitializeResourceLite(&Vcb->CowResource);
+        while (InitializedResources < RTL_NUMBER_OF(Resources))
+        {
+            Status = ExInitializeResourceLite(Resources[InitializedResources]);
+            if (!NT_SUCCESS(Status))
+                UDFRaiseStatus(IrpContext, Status);
+            ++InitializedResources;
+        }
         KeInitializeSpinLock(&Vcb->CowDataLock);
-
-        ExInitializeResourceLite(&Vcb->DlocResource);
-        ExInitializeResourceLite(&Vcb->DlocResource2);
-        ExInitializeResourceLite(&Vcb->FlushResource);
-        ExInitializeResourceLite(&Vcb->PreallocResource);
         ExInitializeFastMutex(&Vcb->VcbMutex);
         ExInitializeFastMutex(&Vcb->FcbTableMutex);
 
@@ -1172,10 +1464,12 @@ UDFInitializeVCB(_In_ PIRP_CONTEXT IrpContext,
         // we don't go into the dismount path on any error during mount
         // until we get to the Mount cleanup.
 
-        Vcb->VcbResidualReference = UDFS_BASE_RESIDUAL_REFERENCE;
-        Vcb->VcbResidualUserReference = UDFS_BASE_RESIDUAL_USER_REFERENCE;
+        Vcb->VcbResidualReference = 1; // mount lifetime hold
+        Vcb->VcbResidualUserReference = 0;
 
-        Vcb->VcbReference = 1 + Vcb->VcbResidualReference;
+        Vcb->VcbReference = 2;
+        Vcb->MountReferenceHeld = TRUE;
+        Vcb->MountInProgressReferenceHeld = TRUE;
 
         // Create a stream file object for this volume.
         //Vcb->PtrStreamFileObject = IoCreateStreamFileObject(NULL,
@@ -1209,11 +1503,73 @@ UDFInitializeVCB(_In_ PIRP_CONTEXT IrpContext,
         if (_SEH2_AbnormalTermination())
         {
 
+            UDFFreePool((PVOID *)&Vcb->SwapVpb);
+            while (InitializedResources != 0)
+                ExDeleteResourceLite(Resources[--InitializedResources]);
             FsRtlNotifyUninitializeSync(&Vcb->NotifySync);
         }
     }
     _SEH2_END;
 } // end UDFInitializeVCB()
+
+// Publish the directory owner before opening it. A failure after Dloc
+// attachment is not a normal closeable reference (the engine may still
+// own initialization state). Only an isolated returned failure is freed.
+static NTSTATUS
+UDFOpenMountDirectory(PIRP_CONTEXT IrpContext, PVCB Vcb, lb_addr *Location,
+                      PUDF_FILE_INFO *Slot, ULONG Bit)
+{
+    NTSTATUS Status;
+    PUDF_FILE_INFO FileInfo;
+
+    if (*Slot || FlagOn(Vcb->ResidualStreamClosed | Vcb->ResidualStreamFailed, Bit))
+        return STATUS_FILE_CORRUPT_ERROR;
+    FileInfo = (PUDF_FILE_INFO)MyAllocatePool__(NonPagedPool, sizeof(UDF_FILE_INFO));
+    if (!FileInfo)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(FileInfo, sizeof(UDF_FILE_INFO));
+    *Slot = FileInfo;
+    SetFlag(Vcb->ResidualStreamClosed, Bit);
+    SetFlag(Vcb->ResidualStreamFailed, Bit);
+    Status = UDFOpenRootFile__(IrpContext, Vcb, Location, FileInfo);
+    if (Status == STATUS_PENDING)
+        return STATUS_IO_DEVICE_ERROR;
+    if (!NT_SUCCESS(Status))
+    {
+        if (FileInfo->Dloc || FileInfo->RefCount || FileInfo->OpenCount)
+            return Status;
+        MyFreePool__(FileInfo);
+        *Slot = NULL;
+    }
+    ClearFlag(Vcb->ResidualStreamClosed, Bit);
+    ClearFlag(Vcb->ResidualStreamFailed, Bit);
+    return Status;
+}
+
+// UDFOpenFile__ can publish a partial FI before returning an error, or
+// consume an existing reference before publishing it on success. Do not
+// reuse the slot for an alternate name unless the prior lookup was empty.
+static NTSTATUS
+UDFOpenMountStream(PIRP_CONTEXT IrpContext, PVCB Vcb, PUNICODE_STRING Name,
+                   PUDF_FILE_INFO Directory, PUDF_FILE_INFO *Slot, ULONG Bit)
+{
+    NTSTATUS Status;
+
+    if (*Slot || FlagOn(Vcb->ResidualStreamClosed | Vcb->ResidualStreamFailed, Bit))
+        return STATUS_FILE_CORRUPT_ERROR;
+    SetFlag(Vcb->ResidualStreamClosed, Bit);
+    SetFlag(Vcb->ResidualStreamFailed, Bit);
+    Status = UDFOpenFile__(IrpContext, Vcb, FALSE, TRUE, Name, Directory, Slot, NULL);
+    if (Status == STATUS_PENDING)
+        return STATUS_IO_DEVICE_ERROR;
+    if (NT_SUCCESS(Status) && !*Slot)
+        return STATUS_FILE_CORRUPT_ERROR;
+    if (!NT_SUCCESS(Status) && *Slot)
+        return Status == STATUS_OBJECT_NAME_NOT_FOUND ? STATUS_FILE_CORRUPT_ERROR : Status;
+    ClearFlag(Vcb->ResidualStreamClosed, Bit);
+    ClearFlag(Vcb->ResidualStreamFailed, Bit);
+    return Status;
+}
 
 NTSTATUS
 UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
@@ -1260,31 +1616,23 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         Vcb->RootIndexFcb->FileId = UdfGetFidFromLbAddr(Vcb->RootLbAddr);
         SetFlag(Vcb->RootIndexFcb->FileId.HighPart, FID_DIR_MASK);
 
-        Vcb->RootIndexFcb->FileInfo =
-            (PUDF_FILE_INFO)MyAllocatePool__(NonPagedPool, sizeof(UDF_FILE_INFO));
-
-        if (!Vcb->RootIndexFcb->FileInfo)
-        {
-
-            UDFDeleteFcb(IrpContext, Vcb->RootIndexFcb);
-            Vcb->RootIndexFcb = NULL;
-            try_return(Status = STATUS_INSUFFICIENT_RESOURCES);
-        }
-
         UDFPrint(("UDFCompleteMount: open Root Dir\n"));
-        // Open Root Directory
-        Status = UDFOpenRootFile__(IrpContext, Vcb, &Vcb->RootLbAddr, Vcb->RootIndexFcb->FileInfo);
-
+        Status = UDFOpenMountDirectory(IrpContext, Vcb, &Vcb->RootLbAddr,
+                                       &Vcb->RootIndexFcb->FileInfo, 128);
         if (!NT_SUCCESS(Status))
         {
-
-            UDFCleanUpFile__(Vcb, Vcb->RootIndexFcb->FileInfo);
-            MyFreePool__(Vcb->RootIndexFcb->FileInfo);
-            UDFDeleteFcb(IrpContext, Vcb->RootIndexFcb);
-            Vcb->RootIndexFcb = NULL;
+            if (!FlagOn(Vcb->ResidualStreamFailed, 128))
+            {
+                SetFlag(Vcb->ResidualStreamFailed, 128);
+                UDFDeleteFcb(IrpContext, Vcb->RootIndexFcb);
+                ClearFlag(Vcb->ResidualStreamFailed, 128);
+            }
             try_return(Status);
         }
 
+        // Protect the opened reference until FCB publication and its counted
+        // hold complete. An exception here leaves an owned, quarantined root.
+        SetFlag(Vcb->ResidualStreamFailed, 128);
         Vcb->RootIndexFcb->FileInfo->Fcb = Vcb->RootIndexFcb;
 
         if (!Vcb->RootIndexFcb->FileInfo->Dloc->CommonFcb)
@@ -1298,33 +1646,39 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         Status =
             UDFInitializeFCB(Vcb->RootIndexFcb, Vcb, UDF_FCB_ROOT_DIRECTORY | UDF_FCB_DIRECTORY);
 
+        if (NT_SUCCESS(Status))
+            Status = UDFInsertFcbIntoTable(IrpContext, Vcb->RootIndexFcb);
         if (!NT_SUCCESS(Status))
         {
+            PUDF_FILE_INFO FileInfo = Vcb->RootIndexFcb->FileInfo;
+            PFCB Fcb = Vcb->RootIndexFcb;
 
-            // if we get here, no resources are inited
-            Vcb->RootIndexFcb->FcbCleanup = 0;
-            Vcb->RootIndexFcb->FcbReference = 0;
-
-            UDFCleanUpFile__(Vcb, Vcb->RootIndexFcb->FileInfo);
-            MyFreePool__(Vcb->RootIndexFcb->FileInfo);
-
-            // FCB was not inserted into table (UDFInitializeFCB failed
-            // before UDFInsertFcbIntoTable was called)
+            FileInfo->Fcb = NULL;
+            if (FileInfo->Dloc->CommonFcb == Fcb)
+                FileInfo->Dloc->CommonFcb = NULL;
+            // No system FCB reference has been charged yet. Keep its owner
+            // published until the FI close and cleanup actually succeed.
             UDFUnlockVcb(IrpContext, Vcb);
             UnlockVcb = FALSE;
 
-            UDFDeleteFcb(IrpContext, Vcb->RootIndexFcb);
-            Vcb->RootIndexFcb = NULL;
+            ClearFlag(Vcb->ResidualStreamFailed, 128);
+            if (UDFCloseResidualStream(IrpContext, Vcb, &Fcb->FileInfo, 128))
+            {
+                SetFlag(Vcb->ResidualStreamFailed, 128);
+                UDFDeleteFcb(IrpContext, Fcb);
+                ClearFlag(Vcb->ResidualStreamFailed, 128);
+            }
+            else
+                SetFlag(Vcb->ResidualStreamFailed, 128);
             try_return(Status);
         }
 
-        // Insert into FcbTable after successful initialization
-        UDFInsertFcbIntoTable(IrpContext, Vcb->RootIndexFcb);
-
         // this is a part of UDF_RESIDUAL_REFERENCE
-        InterlockedIncrement((PLONG)&Vcb->VcbReference);
+        UDFIncrementReferenceCounts(IrpContext, Vcb->RootIndexFcb, 1, 0);
+        Vcb->RootReferenceHeld = TRUE;
+        Vcb->VcbResidualReference++;
         Vcb->RootIndexFcb->FcbCleanup = 1;
-        Vcb->RootIndexFcb->FcbReference = 1;
+        ClearFlag(Vcb->ResidualStreamFailed, 128);
 
         UDFGetFileXTime(Vcb->RootIndexFcb->FileInfo,
                         &(Vcb->RootIndexFcb->CreationTime.QuadPart),
@@ -1334,161 +1688,51 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
 
         if (Vcb->SysStreamLbAddr.logicalBlockNum)
         {
-            Vcb->SysSDirFileInfo =
-                (PUDF_FILE_INFO)MyAllocatePool__(NonPagedPool, sizeof(UDF_FILE_INFO));
-            if (!Vcb->SysSDirFileInfo)
-            {
-                Status = STATUS_INSUFFICIENT_RESOURCES;
-                goto unwind_1;
-            }
-            // Open System SDir Directory
-            Status =
-                UDFOpenRootFile__(IrpContext, Vcb, &Vcb->SysStreamLbAddr, Vcb->SysSDirFileInfo);
+            Status = UDFOpenMountDirectory(IrpContext, Vcb, &Vcb->SysStreamLbAddr,
+                                           &Vcb->SysSDirFileInfo, 64);
             if (!NT_SUCCESS(Status))
-            {
-                UDFCleanUpFile__(Vcb, Vcb->SysSDirFileInfo);
-                MyFreePool__(Vcb->SysSDirFileInfo);
-                Vcb->SysSDirFileInfo = NULL;
-                goto unwind_1;
-            }
-            else
-            {
-                Vcb->SysSDirFileInfo->Dloc->DataLoc.Flags |= EXTENT_FLAG_VERIFY;
-            }
+                try_return(Status);
+            Vcb->SysSDirFileInfo->Dloc->DataLoc.Flags |= EXTENT_FLAG_VERIFY;
         }
 
-        // Open Unallocatable space stream
-        // Generally, it should be placed in SystemStreamDirectory, but some
-        // stupid apps think that RootDirectory is much better place.... :((
+        // Some media put the non-allocatable space stream in the root.
+        // Only a clean name miss permits trying an alternate location.
         RtlInitUnicodeString(&LocalPath, UDF_FN_NON_ALLOCATABLE);
-        Status = UDFOpenFile__(IrpContext,
-                               Vcb,
-                               FALSE,
-                               TRUE,
-                               &LocalPath,
-                               Vcb->RootIndexFcb->FileInfo,
-                               &Vcb->NonAllocFileInfo,
-                               NULL);
-
-        if (!NT_SUCCESS(Status) && (Status != STATUS_OBJECT_NAME_NOT_FOUND))
+        Status = UDFOpenMountStream(IrpContext, Vcb, &LocalPath,
+                                    Vcb->RootIndexFcb->FileInfo, &Vcb->NonAllocFileInfo, 1);
+        if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
         {
-
-            //unwind_2:
-            UDFCleanUpFile__(Vcb, Vcb->NonAllocFileInfo);
-            Vcb->NonAllocFileInfo = NULL;
-            // this was a part of UDF_RESIDUAL_REFERENCE
-            InterlockedDecrement((PLONG)&Vcb->VcbReference);
-        unwind_1:
-
-            // UDFCloseResidual() will clean up everything
-
-            try_return(Status);
+            RtlInitUnicodeString(&LocalPath, UDF_FN_NON_ALLOCATABLE_2);
+            Status = UDFOpenMountStream(IrpContext, Vcb, &LocalPath,
+                                        Vcb->RootIndexFcb->FileInfo, &Vcb->NonAllocFileInfo, 1);
         }
-
-        /* process Non-allocatable */
         if (NT_SUCCESS(Status))
         {
-            UDFMarkSpaceAsXXX(Vcb,
-                              Vcb->NonAllocFileInfo->Dloc,
-                              Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping,
-                              AS_USED); // used
+            UDFMarkSpaceAsXXX(Vcb, Vcb->NonAllocFileInfo->Dloc,
+                              Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping, AS_USED);
             UDFDirIndex(UDFGetDirIndexByFileInfo(Vcb->NonAllocFileInfo),
-                        Vcb->NonAllocFileInfo->Index)
-                ->FI_Flags |= UDF_FI_FLAG_FI_INTERNAL;
+                        Vcb->NonAllocFileInfo->Index)->FI_Flags |= UDF_FI_FLAG_FI_INTERNAL;
         }
-        else
+        else if (Status == STATUS_OBJECT_NAME_NOT_FOUND && Vcb->SysSDirFileInfo)
         {
-            /* try to read Non-allocatable from alternate locations */
-            RtlInitUnicodeString(&LocalPath, UDF_FN_NON_ALLOCATABLE_2);
-            Status = UDFOpenFile__(IrpContext,
-                                   Vcb,
-                                   FALSE,
-                                   TRUE,
-                                   &LocalPath,
-                                   Vcb->RootIndexFcb->FileInfo,
-                                   &(Vcb->NonAllocFileInfo),
-                                   NULL);
-            if (!NT_SUCCESS(Status) && (Status != STATUS_OBJECT_NAME_NOT_FOUND))
-            {
-                goto unwind_1;
-            }
+            RtlInitUnicodeString(&LocalPath, UDF_SN_NON_ALLOCATABLE);
+            Status = UDFOpenMountStream(IrpContext, Vcb, &LocalPath,
+                                        Vcb->SysSDirFileInfo, &Vcb->NonAllocFileInfo, 1);
             if (NT_SUCCESS(Status))
-            {
-                UDFMarkSpaceAsXXX(Vcb,
-                                  Vcb->NonAllocFileInfo->Dloc,
-                                  Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping,
-                                  AS_USED); // used
-                UDFDirIndex(UDFGetDirIndexByFileInfo(Vcb->NonAllocFileInfo),
-                            Vcb->NonAllocFileInfo->Index)
-                    ->FI_Flags |= UDF_FI_FLAG_FI_INTERNAL;
-            }
-            else if (Vcb->SysSDirFileInfo)
-            {
-                RtlInitUnicodeString(&LocalPath, UDF_SN_NON_ALLOCATABLE);
-                Status = UDFOpenFile__(IrpContext,
-                                       Vcb,
-                                       FALSE,
-                                       TRUE,
-                                       &LocalPath,
-                                       Vcb->SysSDirFileInfo,
-                                       &(Vcb->NonAllocFileInfo),
-                                       NULL);
-                if (!NT_SUCCESS(Status) && (Status != STATUS_OBJECT_NAME_NOT_FOUND))
-                {
-                    goto unwind_1;
-                }
-                if (NT_SUCCESS(Status))
-                {
-                    UDFMarkSpaceAsXXX(Vcb,
-                                      Vcb->NonAllocFileInfo->Dloc,
-                                      Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping,
-                                      AS_USED); // used
-                    // UDFDirIndex(UDFGetDirIndexByFileInfo(Vcb->NonAllocFileInfo),
-                    //             Vcb->NonAllocFileInfo->Index)->FI_Flags |=
-                    //             UDF_FI_FLAG_FI_INTERNAL;
-                }
-                else
-                {
-                    Status = STATUS_SUCCESS;
-                }
-            }
-            else
-            {
-                Status = STATUS_SUCCESS;
-            }
+                UDFMarkSpaceAsXXX(Vcb, Vcb->NonAllocFileInfo->Dloc,
+                                  Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping, AS_USED);
         }
+        if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
+            try_return(Status);
 
-        /* Read SN UID mapping */
         if (Vcb->SysSDirFileInfo)
         {
-
             RtlInitUnicodeString(&LocalPath, UDF_SN_UID_MAPPING);
-
-            Status = UDFOpenFile__(IrpContext,
-                                   Vcb,
-                                   FALSE,
-                                   TRUE,
-                                   &LocalPath,
-                                   Vcb->SysSDirFileInfo,
-                                   &Vcb->UniqueIDMapFileInfo,
-                                   NULL);
-
-            if (NT_SUCCESS(Status))
-            {
-            }
-            else if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
-            {
-
-                Vcb->UniqueIDMapFileInfo = NULL;
-            }
-            else
-            {
-
-                goto unwind_1;
-            }
-            Status = STATUS_SUCCESS;
+            Status = UDFOpenMountStream(IrpContext, Vcb, &LocalPath,
+                                        Vcb->SysSDirFileInfo, &Vcb->UniqueIDMapFileInfo, 2);
+            if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
+                try_return(Status);
         }
-
         Status = STATUS_SUCCESS;
 
         // clear Modified flags. It was not real modify, just
@@ -1499,6 +1743,8 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         UDFClrModified(Vcb);
         // this is a part of UDF_RESIDUAL_REFERENCE
         InterlockedIncrement((PLONG)&Vcb->VcbReference);
+        Vcb->MetadataReferenceHeld = TRUE;
+        Vcb->VcbResidualReference++;
 
         // Start initializing the fields contained in the Header.
 
@@ -1534,8 +1780,13 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         UnlockVcb = TRUE;
 
         Vcb->VolumeDasdFcb = UDFCreateFcb(IrpContext, FileId, UDF_NODE_TYPE_DATA, NULL);
+        if (Vcb->VolumeDasdFcb == NULL)
+            try_return(Status = STATUS_INSUFFICIENT_RESOURCES);
 
         UDFIncrementReferenceCounts(IrpContext, Vcb->VolumeDasdFcb, 1, 1);
+        Vcb->DasdReferenceHeld = TRUE;
+        Vcb->VcbResidualReference++;
+        Vcb->VcbResidualUserReference++;
         UDFUnlockVcb(IrpContext, Vcb);
         UnlockVcb = FALSE;
 
@@ -1609,29 +1860,6 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
     return Status;
 } // end UDFCompleteMount()
 
-/*************************************************************************
-*
-* Function: UDFDeallocateCcb()
-*
-* Description:
-*   Deallocate a previously allocated structure.
-*
-* Expected Interrupt Level (for execution) :
-*
-*  IRQL_PASSIVE_LEVEL
-*
-* Return Value: None
-*
-*************************************************************************/
-VOID
-UDFDeallocateCcb(PCCB Ccb)
-{
-    ASSERT_CCB(Ccb);
-
-    ExFreeToPagedLookasideList(&UdfData.CcbLookasideList, Ccb);
-
-} // end UDFDeallocateCcb()
-
 /*
   Function: UDFDeleteCcb()
 
@@ -1648,13 +1876,18 @@ UDFDeallocateCcb(PCCB Ccb)
 VOID
 UDFDeleteCcb(PCCB Ccb)
 {
+    ASSERT_CCB(Ccb);
+
     if (Ccb->SearchExpression.Buffer != NULL)
     {
 
         UDFFreePool((PVOID *)&Ccb->SearchExpression.Buffer);
     }
 
-    UDFDeallocateCcb(Ccb);
+    if (Ccb->NotifyName.Buffer)
+        ExFreePoolWithTag(Ccb->NotifyName.Buffer, 0);
+
+    ExFreeToPagedLookasideList(&UdfData.CcbLookasideList, Ccb);
 } // end UDFDeleteCcb()
 
 /*
@@ -1674,141 +1907,147 @@ UDFDeleteCcb(PCCB Ccb)
   Return Value:
     NTSTATUS
 */
+/* FatSyncUninitializeCacheMap: wait for Cc before releasing its context.
+ * Unlike FAT's directory stream, a UDF bitmap must not be truncated here.
+ * Caller must have unpinned all bitmap BCBs and stopped new bitmap users. */
+static VOID
+UDFSyncUninitializeBitmapCacheMap(PFILE_OBJECT FileObject)
+{
+    CACHE_UNINITIALIZE_EVENT UninitializeCompleteEvent;
+    NTSTATUS WaitStatus;
+
+    PAGED_CODE();
+    KeInitializeEvent(&UninitializeCompleteEvent.Event, SynchronizationEvent, FALSE);
+    CcUninitializeCacheMap(FileObject, NULL, &UninitializeCompleteEvent);
+    WaitStatus = KeWaitForSingleObject(&UninitializeCompleteEvent.Event,
+                                       Executive, KernelMode, FALSE, NULL);
+    NT_ASSERT(WaitStatus == STATUS_SUCCESS);
+    UNREFERENCED_PARAMETER(WaitStatus);
+}
+
 NTSTATUS
 UDFCreateBitmapStream(IN PIRP_CONTEXT IrpContext,
                       IN PVCB Vcb,
                       IN ULONG BitmapPsn,
                       IN ULONG BitmapLength)
 {
-    NTSTATUS Status;
-    PFCB Fcb;
-    PFILE_OBJECT FileObject;
-    PFCB_NONPAGED FcbNonpaged;
+    NTSTATUS Status = STATUS_SUCCESS;
+    PFCB Fcb = NULL;
+    PFILE_OBJECT FileObject = NULL;
+    PFCB_NONPAGED FcbNonpaged = &Vcb->BitmapNonpaged;
     ULONG BitmapSectors;
     LARGE_INTEGER FileSize;
+    BOOLEAN MainInitialized = FALSE, PagingInitialized = FALSE;
+    BOOLEAN HeaderInitialized = FALSE, McbInitialized = FALSE;
+    BOOLEAN Published = FALSE;
 
     PAGED_CODE();
     UNREFERENCED_PARAMETER(IrpContext);
-
-    UDFPrint(("UDFCreateBitmapStream: PSN=%x, Length=%x\n", BitmapPsn, BitmapLength));
-
-    // Allocate the FCB
-
-    Fcb = UDFAllocateFcb();
-    if (!Fcb)
-    {
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    RtlZeroMemory(Fcb, sizeof(struct FCB));
-
-    // Initialize nonpaged data (inline in VCB to avoid extra allocation)
-
-    FcbNonpaged = &Vcb->BitmapNonpaged;
-    RtlZeroMemory(FcbNonpaged, sizeof(struct FCB_NONPAGED));
-
-    FcbNonpaged->NodeTypeCode = UDF_NODE_TYPE_FCB_NONPAGED;
-    FcbNonpaged->NodeByteSize = sizeof(struct FCB_NONPAGED);
-
-    ExInitializeResourceLite(&FcbNonpaged->FcbResource);
-    ExInitializeResourceLite(&FcbNonpaged->FcbPagingIoResource);
-    ExInitializeFastMutex(&FcbNonpaged->FcbMutex);
-    ExInitializeFastMutex(&FcbNonpaged->AdvancedFcbHeaderMutex);
-    ExInitializeFastMutex(&FcbNonpaged->FcbFastMutex);
-
-    // Initialize the FCB header
-
-    Fcb->NodeIdentifier.NodeTypeCode = UDF_NODE_TYPE_DATA;
-    Fcb->NodeIdentifier.NodeByteSize = sizeof(struct FCB);
-    Fcb->FcbNonpaged = FcbNonpaged;
-    Fcb->Vcb = Vcb;
-
-    Fcb->Header.Resource = &FcbNonpaged->FcbResource;
-    Fcb->Header.PagingIoResource = &FcbNonpaged->FcbPagingIoResource;
-    Fcb->Header.IsFastIoPossible = FastIoIsNotPossible;
-
-    InitializeListHead(&Fcb->EofListHead);
-    FsRtlSetupAdvancedHeader(&Fcb->Header, &FcbNonpaged->AdvancedFcbHeaderMutex);
-
-    InitializeListHead(&Fcb->ParentLcbQueue);
-    InitializeListHead(&Fcb->ChildLcbQueue);
-
-    // Set file sizes: bitmap data on disk (with header)
+    NT_ASSERT(!Vcb->BitmapFcb && !Vcb->BitmapStreamFileObject);
+    // Verification uses the existing legacy bitmap reader; never attach a
+    // cache stream to an unpublished VCB on the live device stack.
+    if (FlagOn(Vcb->VcbState, VCB_STATE_VERIFY_ONLY))
+        return STATUS_NOT_SUPPORTED;
+    if (!BitmapLength || !Vcb->SectorSize ||
+        BitmapLength > MAXULONG - (Vcb->SectorSize - 1))
+        return STATUS_INVALID_PARAMETER;
 
     BitmapSectors = (BitmapLength + Vcb->SectorSize - 1) >> Vcb->SectorShift;
+    if (!BitmapSectors || BitmapSectors - 1 > MAXULONG - BitmapPsn)
+        return STATUS_INVALID_PARAMETER;
     FileSize.QuadPart = (LONGLONG)BitmapSectors << Vcb->SectorShift;
 
-    Fcb->Header.AllocationSize.QuadPart = FileSize.QuadPart;
-    Fcb->Header.FileSize.QuadPart = BitmapLength;
-    Fcb->Header.ValidDataLength.QuadPart = BitmapLength;
-
-    // Initialize the MCB: maps VBN (stream sectors) -> PSN (disk sectors)
-
-    FsRtlInitializeLargeMcb(&Vcb->BitmapMcb, PagedPool);
-
+    // FatOpenDirectoryFile / FatCreateFcb: publish only after construction;
+    // unwind each successfully initialized object if any later step fails.
     _SEH2_TRY
     {
-        FsRtlAddLargeMcbEntry(&Vcb->BitmapMcb,
-                              0,                   // Vbn: offset 0 in stream
-                              (LONGLONG)BitmapPsn, // Lbn: physical sector on disk
-                              (LONGLONG)BitmapSectors);
+        Fcb = UDFAllocateBitmapFcb();
+        if (!Fcb)
+            try_return(Status = STATUS_INSUFFICIENT_RESOURCES);
+        RtlZeroMemory(Fcb, sizeof(struct FCB));
+        RtlZeroMemory(FcbNonpaged, sizeof(struct FCB_NONPAGED));
+        FcbNonpaged->NodeTypeCode = UDF_NODE_TYPE_FCB_NONPAGED;
+        FcbNonpaged->NodeByteSize = sizeof(struct FCB_NONPAGED);
+
+        Status = ExInitializeResourceLite(&FcbNonpaged->FcbResource);
+        if (!NT_SUCCESS(Status))
+            try_return(Status);
+        MainInitialized = TRUE;
+        Status = ExInitializeResourceLite(&FcbNonpaged->FcbPagingIoResource);
+        if (!NT_SUCCESS(Status))
+            try_return(Status);
+        PagingInitialized = TRUE;
+        ExInitializeFastMutex(&FcbNonpaged->FcbMutex);
+        ExInitializeFastMutex(&FcbNonpaged->AdvancedFcbHeaderMutex);
+        ExInitializeFastMutex(&FcbNonpaged->FcbFastMutex);
+
+        Fcb->NodeIdentifier.NodeTypeCode = UDF_NODE_TYPE_DATA;
+        Fcb->NodeIdentifier.NodeByteSize = sizeof(struct FCB);
+        Fcb->FcbNonpaged = FcbNonpaged;
+        Fcb->Vcb = Vcb;
+        Fcb->Header.Resource = &FcbNonpaged->FcbResource;
+        Fcb->Header.PagingIoResource = &FcbNonpaged->FcbPagingIoResource;
+        Fcb->Header.IsFastIoPossible = FastIoIsNotPossible;
+        FsRtlSetupAdvancedHeader(&Fcb->Header, &FcbNonpaged->AdvancedFcbHeaderMutex);
+        HeaderInitialized = TRUE;
+        InitializeListHead(&Fcb->ParentLcbQueue);
+        InitializeListHead(&Fcb->ChildLcbQueue);
+        Fcb->Header.AllocationSize = FileSize;
+        Fcb->Header.FileSize.QuadPart = BitmapLength;
+        Fcb->Header.ValidDataLength.QuadPart = BitmapLength;
+
+        FsRtlInitializeLargeMcb(&Vcb->BitmapMcb, PagedPool);
+        McbInitialized = TRUE;
+        if (!FsRtlAddLargeMcbEntry(&Vcb->BitmapMcb, 0, BitmapPsn, BitmapSectors))
+            try_return(Status = STATUS_INSUFFICIENT_RESOURCES);
+
+        FileObject = IoCreateStreamFileObjectLite(NULL, Vcb->Vpb->RealDevice);
+        if (!FileObject)
+            try_return(Status = STATUS_INSUFFICIENT_RESOURCES);
+        FileObject->ReadAccess = TRUE;
+        FileObject->WriteAccess = FALSE;
+        FileObject->DeleteAccess = FALSE;
+        UDFSetFileObject(FileObject, StreamFileOpen, Fcb, NULL);
+        FileObject->SectionObjectPointer = &FcbNonpaged->SegmentObject;
+
+        CcInitializeCacheMap(FileObject,
+                             (PCC_FILE_SIZES)&Fcb->Header.AllocationSize,
+                             TRUE, &UdfData.CacheMgrCallBacks, Fcb);
+        // Preserve UDF checkpoint ordering: no lazy bitmap writeback.
+        CcSetAdditionalCacheAttributes(FileObject, FALSE, TRUE);
+
+        Vcb->BitmapFcb = Fcb;
+        Vcb->BitmapStreamFileObject = FileObject;
+        Vcb->BitmapBcb = NULL;
+        Published = TRUE;
+    try_exit:
+        NOTHING;
     }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    _SEH2_FINALLY
     {
-        Status = _SEH2_GetExceptionCode();
-        FsRtlUninitializeLargeMcb(&Vcb->BitmapMcb);
-        ExDeleteResourceLite(&FcbNonpaged->FcbResource);
-        ExDeleteResourceLite(&FcbNonpaged->FcbPagingIoResource);
-        ExFreePoolWithTag(Fcb, TAG_FCB);
-        return Status;
+        if (!Published)
+        {
+            if (FileObject)
+            {
+                if (FileObject->PrivateCacheMap)
+                    UDFSyncUninitializeBitmapCacheMap(FileObject);
+                UDFSetFileObject(FileObject, UnopenedFileObject, NULL, NULL);
+                ObDereferenceObject(FileObject);
+            }
+            if (McbInitialized)
+                FsRtlUninitializeLargeMcb(&Vcb->BitmapMcb);
+            if (HeaderInitialized)
+                FsRtlTeardownPerStreamContexts(&Fcb->Header);
+            if (PagingInitialized)
+                ExDeleteResourceLite(&FcbNonpaged->FcbPagingIoResource);
+            if (MainInitialized)
+                ExDeleteResourceLite(&FcbNonpaged->FcbResource);
+            if (Fcb)
+                ExFreePoolWithTag(Fcb, TAG_FCB);
+        }
     }
     _SEH2_END;
-
-    // Create the internal stream FileObject
-
-    FileObject = IoCreateStreamFileObjectLite(NULL, Vcb->Vpb->RealDevice);
-    if (!FileObject)
-    {
-        FsRtlUninitializeLargeMcb(&Vcb->BitmapMcb);
-        ExDeleteResourceLite(&FcbNonpaged->FcbResource);
-        ExDeleteResourceLite(&FcbNonpaged->FcbPagingIoResource);
-        ExFreePoolWithTag(Fcb, TAG_FCB);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    FileObject->ReadAccess = TRUE;
-    FileObject->WriteAccess = FALSE;
-    FileObject->DeleteAccess = FALSE;
-
-    FileObject->FsContext = Fcb;
-    FileObject->FsContext2 = (PVOID)(ULONG_PTR)StreamFileOpen;
-    FileObject->SectionObjectPointer = &FcbNonpaged->SegmentObject;
-    FileObject->Vpb = Vcb->Vpb;
-
-    // Initialize Cache Manager with pin access
-
-    CcInitializeCacheMap(FileObject,
-                         (PCC_FILE_SIZES)&Fcb->Header.AllocationSize,
-                         TRUE, // PinAccess
-                         &UdfData.CacheMgrCallBacks,
-                         Fcb);
-
-    /* Physical allocation bits can describe FE/FID owners that are still
-     * waiting for the volume checkpoint. Keep dirty bitmap BCBs out of the
-     * lazy writer; UDFUpdatePartDesc explicitly flushes them after
-     * UDFUmount__ has made the namespace durable. */
-    CcSetAdditionalCacheAttributes(FileObject, FALSE, TRUE);
-
-    // Store in VCB
-
-    Vcb->BitmapFcb = Fcb;
-    Vcb->BitmapStreamFileObject = FileObject;
-    Vcb->BitmapBcb = NULL;
-
-    UDFPrint(("UDFCreateBitmapStream: OK, Sectors=%x, FileSize=%I64x\n",
-              BitmapSectors,
-              FileSize.QuadPart));
-
-    return STATUS_SUCCESS;
+    return Status;
 } // end UDFCreateBitmapStream()
 
 /*
@@ -1827,6 +2066,8 @@ UDFCreateBitmapStream(IN PIRP_CONTEXT IrpContext,
 VOID
 UDFDeleteBitmapStream(IN PVCB Vcb)
 {
+    PFILE_OBJECT StreamFileObject;
+
     PAGED_CODE();
 
     if (!Vcb->BitmapFcb)
@@ -1834,21 +2075,26 @@ UDFDeleteBitmapStream(IN PVCB Vcb)
         return;
     }
 
+    Vcb->PhysicalFreeCountValid = FALSE;
     UDFPrint(("UDFDeleteBitmapStream\n"));
 
     // Purge cache and uninitialize cache map
 
     CcPurgeCacheSection(&Vcb->BitmapNonpaged.SegmentObject, NULL, 0, FALSE);
-    CcUninitializeCacheMap(Vcb->BitmapStreamFileObject, NULL, NULL);
-
-    // Dereference the FileObject
-
-    ObDereferenceObject(Vcb->BitmapStreamFileObject);
+    UDFSyncUninitializeBitmapCacheMap(Vcb->BitmapStreamFileObject);
+    // The privately owned stream has no user CCB or counted close.
+    StreamFileObject = Vcb->BitmapStreamFileObject;
     Vcb->BitmapStreamFileObject = NULL;
+    UDFSetFileObject(StreamFileObject, UnopenedFileObject, NULL, NULL);
+
+    // Withdraw the terminal paging exception before releasing the object.
+    ObDereferenceObject(StreamFileObject);
 
     // Cleanup MCB
 
     FsRtlUninitializeLargeMcb(&Vcb->BitmapMcb);
+
+    FsRtlTeardownPerStreamContexts(&Vcb->BitmapFcb->Header);
 
     // Cleanup resources (nonpaged is inline in VCB, don't free struct)
 

@@ -42,15 +42,17 @@ UDFCommonShutdown(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp)
     KEVENT Event;
     PVCB Vcb;
     PLIST_ENTRY Link;
-    BOOLEAN VcbPresent = TRUE;
     NTSTATUS Status = STATUS_SUCCESS;
     NTSTATUS VolumeStatus;
+    PDEVICE_OBJECT CdFileSystem;
+    PDEVICE_OBJECT DiskFileSystem;
 
     PAGED_CODE();
 
     // Make sure we don't get any pop-ups.
 
-    SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_DISABLE_POPUPS);
+    SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_DISABLE_POPUPS |
+                               IRP_CONTEXT_FLAG_WRITE_THROUGH | IRP_CONTEXT_FLAG_WAIT);
 
     // Initialize an event for doing calls down to
     // our target device objects.
@@ -182,6 +184,8 @@ UDFCommonShutdown(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp)
                         }
                     }
 
+                    if (LowerStatus == STATUS_PENDING)
+                        LowerStatus = STATUS_IO_DEVICE_ERROR;
                     if (NT_SUCCESS(Status) && !NT_SUCCESS(LowerStatus))
                         Status = LowerStatus;
                 }
@@ -197,39 +201,37 @@ UDFCommonShutdown(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp)
 
             SetFlag(Vcb->VcbState, VCB_STATE_SHUTDOWN);
 
-            // Attempt to punch the volume down.
-
-            VcbPresent = UDFCheckForDismount(IrpContext, Vcb, FALSE);
-
-            if (VcbPresent)
-            {
-
-                UDFReleaseVcb(IrpContext, Vcb);
-            }
+            // Transfer the single exclusive acquisition; final deletion
+            // cannot leave a recursive acquisition or a stale finally release.
+            UDFCheckForDismountHeld(IrpContext, Vcb, FALSE);
         }
     }
     _SEH2_FINALLY
     {
 
+        // Detach under the global resource, then unregister outside it as in FastFAT.
+        // UDFS can receive repeated shutdown IRPs and has two nullable devices.
+        CdFileSystem = UdfData.UDFDeviceObject_CD;
+        DiskFileSystem = UdfData.UDFDeviceObject_HDD;
+        UdfData.UDFDeviceObject_CD = NULL;
+        UdfData.UDFDeviceObject_HDD = NULL;
         UDFReleaseUdfData(IrpContext);
 
-        // Now, delete any device objects, etc. we may have created
-        IoUnregisterFileSystem(UdfData.UDFDeviceObject_CD);
-        if (UdfData.UDFDeviceObject_CD)
+        if (CdFileSystem)
         {
-            IoDeleteDevice(UdfData.UDFDeviceObject_CD);
-            UdfData.UDFDeviceObject_CD = NULL;
+            IoUnregisterFileSystem(CdFileSystem);
+            IoDeleteDevice(CdFileSystem);
         }
-        IoUnregisterFileSystem(UdfData.UDFDeviceObject_HDD);
-        if (UdfData.UDFDeviceObject_HDD)
+        if (DiskFileSystem)
         {
-            IoDeleteDevice(UdfData.UDFDeviceObject_HDD);
-            UdfData.UDFDeviceObject_HDD = NULL;
+            IoUnregisterFileSystem(DiskFileSystem);
+            IoDeleteDevice(DiskFileSystem);
         }
 
-        UDFCompleteRequest(IrpContext, Irp, Status);
     }
     _SEH2_END; // end of "__finally" processing
 
+    // On abnormal unwind the common exception handler owns the IRP.
+    UDFCompleteRequest(IrpContext, Irp, Status);
     return Status;
 } // end UDFCommonShutdown()

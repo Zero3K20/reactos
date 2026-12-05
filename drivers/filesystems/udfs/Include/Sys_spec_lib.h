@@ -35,7 +35,8 @@ NTSTATUS
 UDFFileDirInfoToNT(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN PDIR_INDEX_ITEM FileDirNdx,
-                   OUT PFILE_BOTH_DIR_INFORMATION NTFileInfo);
+                   OUT PFILE_BOTH_DIR_INFORMATION NTFileInfo,
+                   IN BOOLEAN NamesOnly);
 
 // convert NT time to UDF timestamp
 VOID
@@ -103,9 +104,19 @@ UDFMakeLargeInteger(LONGLONG value)
     return result;
 }
 
-#define UDFGetNTFileId(Vcb, fi)                                                                    \
-    UDFMakeLargeInteger((((fi)->Dloc->FELoc.Mapping[0].extLocation - UDFPartStart(Vcb, -2)) +      \
-                         ((LONGLONG)((UINT_PTR)Vcb) << 32)))
+/* Keep the existing mount-local ID bit layout without shifting a signed
+ * kernel pointer or depending on signed-overflow behavior. */
+__inline LARGE_INTEGER
+UDFMakePhysicalFileId(PVCB Vcb, ULONG PartitionOffset)
+{
+    LARGE_INTEGER result;
+    result.LowPart = PartitionOffset;
+    result.HighPart = (LONG)(ULONG_PTR)Vcb;
+    return result;
+}
+
+#define UDFGetNTFileId(Vcb, fi) \
+    UDFMakePhysicalFileId((Vcb), (fi)->Dloc->FELoc.Mapping[0].extLocation - UDFPartStart((Vcb), -2))
 
 #define UnicodeIsPrint(a) RtlIsValidOemCharacter(&(a))
 

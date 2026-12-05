@@ -106,7 +106,6 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
     PVCB Vcb = NULL;
     BOOLEAN AcquiredVCB = FALSE;
     BOOLEAN AcquiredFCB = FALSE;
-    BOOLEAN AcquiredParentFcb = FALSE;
     PFCB HeldParentFcb = NULL;
     IO_STATUS_BLOCK FsIoStatus;
 
@@ -118,9 +117,17 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
 
     TypeOfOpen = UDFDecodeFileObject(IrpSp->FileObject, &Fcb, &Ccb);
 
-    Vcb = IrpContext->Vcb;
+    // FatCommonFlushBuffers dispatches on the decoded open type. An unopened
+    // object has no FCB; an internal stream has no user CCB.
+    if (TypeOfOpen == UnopenedFileObject)
+    {
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
+    Vcb = Fcb->Vcb;
 
-    ASSERT_CCB(Ccb);
+    if (TypeOfOpen != StreamFileOpen)
+        ASSERT_CCB(Ccb);
     ASSERT_FCB(Fcb);
     ASSERT_VCB(Vcb);
 
@@ -177,6 +184,11 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
 
         // Check the type of object passed-in. That will determine the course of
         // action we take.
+        // Internal cache streams need no namespace flush (FatCommonFlushBuffers).
+        // Still send the flush to the storage device below.
+        if (TypeOfOpen == StreamFileOpen)
+            try_return(Status);
+
         if ((Fcb == Fcb->Vcb->VolumeDasdFcb) || (Fcb->FcbState & UDF_FCB_ROOT_DIRECTORY))
         {
 
@@ -215,6 +227,7 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
             {
                 UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
                 AcquiredVCB = TRUE;
+                UDFVerifyFcbOperation(IrpContext, Fcb, Ccb);
                 UDFRememberFlushStatus(&FsIoStatus, UDFTakeMetadataWritebackError(Vcb));
                 UDFFlushADirectory(IrpContext, Vcb, Fcb->FileInfo, &FsIoStatus, 0);
                 if (NT_SUCCESS(FsIoStatus.Status))
@@ -223,7 +236,6 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
                                                                     Vcb,
                                                                     Fcb->FileInfo->ParentFile,
                                                                     &HeldParentFcb));
-                AcquiredParentFcb = HeldParentFcb != NULL;
                 Status = FsIoStatus.Status;
                 try_return(Status);
             }
@@ -235,13 +247,13 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
             UDF_CHECK_PAGING_IO_RESOURCE(Fcb);
             UDFAcquireFcbExclusive(IrpContext, Fcb, FALSE);
             AcquiredFCB = TRUE;
+            UDFVerifyFcbOperation(IrpContext, Fcb, Ccb);
 
             // Parent second (needed for DirIndex modification in UDFSetFileSizeInDirNdx)
             if (Fcb->FileInfo->ParentFile && Fcb->FileInfo->ParentFile->Fcb)
             {
                 UDF_CHECK_PAGING_IO_RESOURCE(Fcb->FileInfo->ParentFile->Fcb);
                 UDFAcquireFcbExclusive(IrpContext, Fcb->FileInfo->ParentFile->Fcb, FALSE);
-                AcquiredParentFcb = TRUE;
                 HeldParentFcb = Fcb->FileInfo->ParentFile->Fcb;
             }
 
@@ -253,7 +265,7 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
 
             /* Commit the namespace path too, including dirty ancestors
              * above an otherwise clean intermediate directory. */
-            if (NT_SUCCESS(Status) && AcquiredParentFcb)
+            if (NT_SUCCESS(Status) && HeldParentFcb != NULL)
             {
                 UDFRememberFlushStatus(&FsIoStatus,
                                        UDFFlushAncestorMetadata(IrpContext,
@@ -277,10 +289,12 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
     {
 
         // Release in reverse order of acquisition (parent first, then child)
-        if (AcquiredParentFcb)
+        // The ancestor walk can raise after acquiring its first resource,
+        // before the ancestor walk returns to its caller.
+        if (HeldParentFcb != NULL)
         {
             UDFReleaseFcb(IrpContext, HeldParentFcb);
-            AcquiredParentFcb = FALSE;
+            HeldParentFcb = NULL;
         }
 
         if (AcquiredFCB)
@@ -303,11 +317,11 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
             /* With copy-on-write, a flush is only durable once the buffered
              * metadata is committed. Done after the locks above are released
              * so the checkpoint can wait for other operations to finish. */
-            if (NT_SUCCESS(Status) && Vcb && Vcb->Cow)
+            if (NT_SUCCESS(Status) && TypeOfOpen != StreamFileOpen && Vcb)
             {
-                NTSTATUS cowStatus = UDFCowSync(IrpContext, Vcb);
-                if (!NT_SUCCESS(cowStatus))
-                    Status = cowStatus;
+                Status = UDFVolumeWriteFailureStatus(Vcb);
+                if (NT_SUCCESS(Status))
+                    Status = UDFCowSync(IrpContext, Vcb);
             }
 
             // Get the next stack location, and copy over the stack location
@@ -352,7 +366,7 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
 * Return Value: None
 *
 *************************************************************************/
-ULONG
+VOID
 UDFFlushAFile(IN PIRP_CONTEXT IrpContext,
               IN PFCB Fcb,
               IN PCCB Ccb,
@@ -361,12 +375,11 @@ UDFFlushAFile(IN PIRP_CONTEXT IrpContext,
 {
     BOOLEAN SetArchive = FALSE;
     BOOLEAN CacheFlushFailed = FALSE;
-    //    BOOLEAN PurgeCache = FALSE;
-    ULONG ret_val = 0;
+    ULONG ClearFileFlags = 0;
 
     UDFPrint(("UDFFlushAFile: \n"));
     if (!Fcb)
-        return 0;
+        return;
 
     // Flush SDir if any
     _SEH2_TRY
@@ -374,11 +387,11 @@ UDFFlushAFile(IN PIRP_CONTEXT IrpContext,
         if (UDFHasAStreamDir(Fcb->FileInfo) && Fcb->FileInfo->Dloc->SDirInfo &&
             !UDFIsSDirDeleted(Fcb->FileInfo->Dloc->SDirInfo))
         {
-            ret_val |= UDFFlushADirectory(IrpContext,
-                                          Fcb->Vcb,
-                                          Fcb->FileInfo->Dloc->SDirInfo,
-                                          PtrIoStatus,
-                                          FlushFlags);
+            UDFFlushADirectory(IrpContext,
+                              Fcb->Vcb,
+                              Fcb->FileInfo->Dloc->SDirInfo,
+                              PtrIoStatus,
+                              FlushFlags);
         }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -404,12 +417,9 @@ UDFFlushAFile(IN PIRP_CONTEXT IrpContext,
                 UDFRememberFlushStatus(PtrIoStatus, CacheIoStatus.Status);
                 CacheFlushFailed = !NT_SUCCESS(CacheIoStatus.Status);
             }
-            // notice, that we should purge cache
-            // we can't do it now, because it may cause last Close
-            // request & thus, structure deallocation
-            //            PurgeCache = TRUE;
-
-            if (Ccb)
+            // FastFAT reports the data-flush error. Do not consume UDF's
+            // per-handle change flags before both data and metadata succeed.
+            if (Ccb && !CacheFlushFailed)
             {
                 if ((Ccb->FileObject->Flags & FO_FILE_MODIFIED) &&
                     !(Ccb->Flags & UDF_CCB_WRITE_TIME_SET))
@@ -422,13 +432,13 @@ UDFFlushAFile(IN PIRP_CONTEXT IrpContext,
                         Fcb->LastWriteTime.QuadPart = NtTime;
                     }
                     SetArchive = TRUE;
-                    Ccb->FileObject->Flags &= ~FO_FILE_MODIFIED;
+                    SetFlag(ClearFileFlags, FO_FILE_MODIFIED);
                 }
                 if (Ccb->FileObject->Flags & FO_FILE_SIZE_CHANGED)
                 {
                     LONGLONG ASize = UDFGetFileAllocationSize(Fcb->Vcb, Fcb->FileInfo);
                     UDFSetFileSizeInDirNdx(Fcb->Vcb, Fcb->FileInfo, &ASize);
-                    Ccb->FileObject->Flags &= ~FO_FILE_SIZE_CHANGED;
+                    SetFlag(ClearFileFlags, FO_FILE_SIZE_CHANGED);
                 }
             }
         }
@@ -442,7 +452,7 @@ UDFFlushAFile(IN PIRP_CONTEXT IrpContext,
     _SEH2_END;
 
     if (CacheFlushFailed)
-        return ret_val;
+        return;
 
     _SEH2_TRY
     {
@@ -459,8 +469,10 @@ UDFFlushAFile(IN PIRP_CONTEXT IrpContext,
                                    Attr | FILE_ATTRIBUTE_ARCHIVE);
         }
 
-        UDFRememberFlushStatus(PtrIoStatus,
-                               UDFFlushFile__(IrpContext, Fcb->Vcb, Fcb->FileInfo, FlushFlags));
+        NTSTATUS Status = UDFFlushFile__(IrpContext, Fcb->Vcb, Fcb->FileInfo, FlushFlags);
+        UDFRememberFlushStatus(PtrIoStatus, Status);
+        if (NT_SUCCESS(PtrIoStatus->Status) && Ccb)
+            ClearFlag(Ccb->FileObject->Flags, ClearFileFlags);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -468,17 +480,6 @@ UDFFlushAFile(IN PIRP_CONTEXT IrpContext,
         UDFRememberFlushStatus(PtrIoStatus, _SEH2_GetExceptionCode());
     }
     _SEH2_END;
-
-    /*    if (PurgeCache) {
-        _SEH2_TRY {
-            MmPrint(("    CcPurgeCacheSection()\n"));
-            CcPurgeCacheSection( &(Fcb->NTRequiredFCB->SectionObject), NULL, 0, FALSE );
-        } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-            BrutePoint();
-        } _SEH2_END;
-    }*/
-
-    return ret_val;
 } // end UDFFlushAFile()
 
 /*************************************************************************
@@ -496,7 +497,7 @@ UDFFlushAFile(IN PIRP_CONTEXT IrpContext,
 * Return Value: None
 *
 *************************************************************************/
-ULONG
+VOID
 UDFFlushADirectory(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN PUDF_FILE_INFO FI,
@@ -504,22 +505,17 @@ UDFFlushADirectory(IN PIRP_CONTEXT IrpContext,
                    IN ULONG FlushFlags)
 {
     UDFPrint(("UDFFlushADirectory: \n"));
-    //    PDIR_INDEX_HDR hDI;
     PDIR_INDEX_ITEM DI;
-    //    BOOLEAN Referenced = FALSE;
-    ULONG ret_val = 0;
 
     if (!FI || !FI->Dloc || !FI->Dloc->DirIndex)
         goto SkipFlushDir;
-    //    hDI = FI->Dloc->DirIndex;
 
     // Flush SDir if any
     _SEH2_TRY
     {
         if (UDFHasAStreamDir(FI) && FI->Dloc->SDirInfo && !UDFIsSDirDeleted(FI->Dloc->SDirInfo))
         {
-            ret_val |=
-                UDFFlushADirectory(IrpContext, Vcb, FI->Dloc->SDirInfo, PtrIoStatus, FlushFlags);
+            UDFFlushADirectory(IrpContext, Vcb, FI->Dloc->SDirInfo, PtrIoStatus, FlushFlags);
         }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -576,11 +572,6 @@ UDFFlushADirectory(IN PIRP_CONTEXT IrpContext,
                     UDFRememberFlushStatus(PtrIoStatus, _SEH2_GetExceptionCode());
                 }
                 _SEH2_END;
-                if (UDFFlushIsBreaking(Vcb, FlushFlags))
-                {
-                    ret_val |= UDF_FLUSH_FLAGS_INTERRUPTED;
-                    break;
-                }
             }
         }
     }
@@ -603,7 +594,6 @@ SkipFlushDir:
     }
     _SEH2_END;
 
-    return ret_val;
 } // end UDFFlushADirectory()
 
 /*************************************************************************
@@ -624,7 +614,6 @@ SkipFlushDir:
 NTSTATUS
 UDFFlushVolume(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN ULONG FlushFlags)
 {
-    ULONG ret_val = 0;
     IO_STATUS_BLOCK IoStatus;
     NTSTATUS Status;
     BOOLEAN CloseDeferred = FALSE;
@@ -645,88 +634,79 @@ UDFFlushVolume(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN ULONG FlushFlags)
     if (!NT_SUCCESS(Status))
         return Status;
 
-    _SEH2_TRY
-    {
-        if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
-            return 0;
-        if (Vcb->VcbCondition != VcbMounted)
-            return 0;
+    Status = UDFVolumeWriteFailureStatus(Vcb);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Vcb->VcbState & VCB_STATE_VOLUME_READ_ONLY)
+        return STATUS_SUCCESS;
+    if (Vcb->VcbCondition != VcbMounted)
+        return STATUS_SUCCESS;
 
-        /* Closed handles can retain a live cache/section FILE_OBJECT and
-         * never reach delayed close. Prepare their owned FE generations in
-         * bounded cohorts; still drain Cc/data/tree before bitmap and LVID. */
-        Status = UDFWritebackNewVolumeFiles(IrpContext, Vcb);
+    /* Closed handles can retain a live cache/section FILE_OBJECT and
+     * never reach delayed close. Prepare their owned FE generations in
+     * bounded cohorts; still drain Cc/data/tree before bitmap and LVID. */
+    Status = UDFWritebackNewVolumeFiles(IrpContext, Vcb);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    // NOTE: This function may also be invoked internally as part of
+    // processing a shutdown request.
+    ASSERT(Vcb->RootIndexFcb);
+    UDFFlushADirectory(IrpContext, Vcb, Vcb->RootIndexFcb->FileInfo, &IoStatus, FlushFlags);
+    if (!NT_SUCCESS(IoStatus.Status))
+        return IoStatus.Status;
+
+    if (Vcb->MetadataBitmapModified)
+    {
+        NTSTATUS metadataStatus = UDFFlushMetadataBitmap(IrpContext, Vcb);
+        if (!NT_SUCCESS(metadataStatus))
+            return metadataStatus;
+    }
+
+    // flush internal cache
+    if (FlushFlags & UDF_FLUSH_FLAGS_LITE)
+    {
+        UDFPrint(("  Lite flush, keep Modified=%d.\n", Vcb->Modified));
+        if (Vcb->Cow)
+        {
+            Status = UDFCowCheckpoint(IrpContext, Vcb, FALSE);
+            if (!NT_SUCCESS(Status))
+                return Status;
+        }
+    }
+    else
+    {
+        /* Commit buffered metadata and return the disk to its home
+         * layout before the volume is closed. */
+        Status = UDFCowStop(IrpContext, Vcb);
         if (!NT_SUCCESS(Status))
             return Status;
 
-        // NOTE: This function may also be invoked internally as part of
-        // processing a shutdown request.
-        ASSERT(Vcb->RootIndexFcb);
-        ret_val |=
-            UDFFlushADirectory(IrpContext, Vcb, Vcb->RootIndexFcb->FileInfo, &IoStatus, FlushFlags);
-        if (!NT_SUCCESS(IoStatus.Status))
-            return IoStatus.Status;
+        // umount (this is internal operation, NT will "dismount" volume later)
+        Status = UDFUmount__(IrpContext, Vcb, &CloseDeferred);
+        if (!NT_SUCCESS(Status))
+            return Status;
 
-        if (Vcb->MetadataBitmapModified)
+        /* UDFUmount__ only issues its device barriers when the LVID or
+         * bitmap changed. FE/FID/data sectors written above can still sit
+         * in the lower device's volatile cache at shutdown/dismount, so
+         * always finish a full flush with a barrier. */
+        Status = UDFBarrierFlushDevice(Vcb->TargetDeviceObject);
+        if (!NT_SUCCESS(Status))
+            return Status;
+
+        if (!CloseDeferred)
         {
-            NTSTATUS metadataStatus = UDFFlushMetadataBitmap(IrpContext, Vcb);
-            if (!NT_SUCCESS(metadataStatus))
-                return metadataStatus;
+            UDFPreClrModified(Vcb);
+            UDFClrModified(Vcb);
         }
 
-        //        if (UDFFlushIsBreaking(Vcb, FlushFlags))
-        //            return;
-        // flush internal cache
-        if (FlushFlags & UDF_FLUSH_FLAGS_LITE)
-        {
-            UDFPrint(("  Lite flush, keep Modified=%d.\n", Vcb->Modified));
-            if (Vcb->Cow)
-            {
-                Status = UDFCowCheckpoint(IrpContext, Vcb, FALSE);
-                if (!NT_SUCCESS(Status))
-                    return Status;
-            }
-        }
-        else
-        {
-            /* Commit buffered metadata and return the disk to its home
-             * layout before the volume is closed. */
-            Status = UDFCowStop(IrpContext, Vcb);
-            if (!NT_SUCCESS(Status))
-                return Status;
-
-            // umount (this is internal operation, NT will "dismount" volume later)
-            Status = UDFUmount__(IrpContext, Vcb, &CloseDeferred);
-            if (!NT_SUCCESS(Status))
-                return Status;
-
-            /* UDFUmount__ only issues its device barriers when the LVID or
-             * bitmap changed. FE/FID/data sectors written above can still sit
-             * in the lower device's volatile cache at shutdown/dismount, so
-             * always finish a full flush with a barrier. */
-            Status = UDFBarrierFlushDevice(Vcb->TargetDeviceObject);
-            if (!NT_SUCCESS(Status))
-                return Status;
-
-            if (!CloseDeferred)
-            {
-                UDFPreClrModified(Vcb);
-                UDFClrModified(Vcb);
-            }
-
-            /* A user flush keeps the volume in use: start again. Shutdown,
-             * lock and dismount leave it off. */
-            if (IrpContext->MajorFunction == IRP_MJ_FLUSH_BUFFERS)
-                (VOID) UDFCowStart(IrpContext, Vcb);
-        }
+        /* A user flush keeps the volume in use: start again. Shutdown,
+         * lock and dismount leave it off. */
+        if (IrpContext->MajorFunction == IRP_MJ_FLUSH_BUFFERS)
+            (VOID) UDFCowStart(IrpContext, Vcb);
     }
-    _SEH2_FINALLY
-    {
-        ;
-    }
-    _SEH2_END;
-
-    return ret_val;
+    return STATUS_SUCCESS;
 } // end UDFFlushLogicalVolume()
 
 /*************************************************************************
@@ -749,54 +729,19 @@ UDFFlushCompletion(PDEVICE_OBJECT PtrDeviceObject, PIRP Irp, PVOID Context)
 {
     NTSTATUS Status = (NTSTATUS)(ULONG_PTR)Context;
 
-    // Add the hack-o-ramma to fix formats.
-
+    UNREFERENCED_PARAMETER(PtrDeviceObject);
     if (Irp->PendingReturned)
-    {
-
         IoMarkIrpPending(Irp);
-    }
 
-    //  If the Irp got STATUS_INVALID_DEVICE_REQUEST or a warning status,
-    //  normalize it to the original status value.
-
-    if (!NT_SUCCESS(Status) || NT_WARNING(Irp->IoStatus.Status) ||
+    // FatFlushCompletionRoutine preserves errors from the lower stack,
+    // except an unsupported flush. Keep UDF's first (filesystem) error
+    // if both layers fail. Match the synchronous dispatch return policy.
+    if (!NT_SUCCESS(Status) || NT_SUCCESS(Irp->IoStatus.Status) ||
         Irp->IoStatus.Status == STATUS_INVALID_DEVICE_REQUEST)
-    {
-
         Irp->IoStatus.Status = Status;
-    }
 
     return STATUS_SUCCESS;
 } // end UDFFlushCompletion()
-
-/*
-  Check if we should break FlushTree process
- */
-BOOLEAN
-UDFFlushIsBreaking(IN PVCB Vcb, IN ULONG FlushFlags)
-{
-    BOOLEAN ret_val = FALSE;
-    //    if (!(FlushFlags & UDF_FLUSH_FLAGS_BREAKABLE))
-    return FALSE;
-    UDFAcquireResourceExclusive(&(Vcb->FlushResource), TRUE);
-    ret_val = (Vcb->VcbState & UDF_VCB_FLAGS_FLUSH_BREAK_REQ) ? TRUE : FALSE;
-    Vcb->VcbState &= ~UDF_VCB_FLAGS_FLUSH_BREAK_REQ;
-    UDFReleaseResource(&(Vcb->FlushResource));
-    return ret_val;
-} // end UDFFlushIsBreaking()
-
-/*
-  Signal FlushTree break request. Note, this is
-  treated as recommendation only
- */
-VOID
-UDFFlushTryBreak(IN PVCB Vcb)
-{
-    UDFAcquireResourceExclusive(&(Vcb->FlushResource), TRUE);
-    Vcb->VcbState |= UDF_VCB_FLAGS_FLUSH_BREAK_REQ;
-    UDFReleaseResource(&(Vcb->FlushResource));
-} // end UDFFlushTryBreak()
 
 //  Tell prefast this is a completion routine.
 IO_COMPLETION_ROUTINE UDFHijackCompletionRoutine;
@@ -874,9 +819,8 @@ Return Value:
 
     // Get the next stack location, and copy over the stack location
 
+    IoCopyCurrentIrpStackLocationToNext(Irp);
     NextIrpSp = IoGetNextIrpStackLocation(Irp);
-
-    *NextIrpSp = *IoGetCurrentIrpStackLocation(Irp);
 
     NextIrpSp->MajorFunction = IRP_MJ_FLUSH_BUFFERS;
     NextIrpSp->MinorFunction = 0;
