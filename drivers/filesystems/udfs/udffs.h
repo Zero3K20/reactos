@@ -79,8 +79,9 @@
 typedef LARGE_INTEGER FILE_ID;
 typedef FILE_ID *PFILE_ID;
 
-#ifdef __REACTOS__
-// Downgrade unsupported NT6.2+ features.
+#if defined(__REACTOS__) || !defined(NTDDI_WIN8) || !defined(NTDDI_VERSION) || \
+    (NTDDI_VERSION < NTDDI_WIN8)
+// Use the existing legacy pool/MDL flags for pre-Windows 8 targets.
 #undef MdlMappingNoExecute
 #define MdlMappingNoExecute 0
 #define NonPagedPoolNx NonPagedPool
@@ -487,6 +488,7 @@ UDFIllegalFcbAccess(IN PVCB Vcb, IN ACCESS_MASK DesiredAccess)
 
 #define MAX_SECTOR_SIZE 0x1000
 
+#define UDF_RESIDUAL_BY_ID 0x100u
 #define FID_DIR_MASK 0x80000000 // high order bit means directory.
 
 inline FILE_ID

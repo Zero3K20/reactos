@@ -43,6 +43,7 @@ struct IRP_CONTEXT;
 **************************************************************************/
 
 #define UDF_MAX_PARALLEL_IOS 5
+#define UDF_MAX_ASYNC_IOS 64 /* bounded pool run array for eligible reads */
 
 struct UDF_IO_RUN
 {
@@ -52,13 +53,13 @@ struct UDF_IO_RUN
     LONGLONG DiskOffset;
     ULONG DiskByteCount;
 
-    //  Final destination in the user buffer for this portion of the transfer.
+    //  CPU destination for a partial-sector copy, if needed.
+    //  May be NULL for aligned MDL-only transfers.
 
     PVOID UserBuffer;
 
-    //  Buffer where data is actually read into.  May point to UserBuffer
-    //  (aligned case), an earlier scratch area in the user buffer, or
-    //  a separately allocated NonPagedPool buffer.
+    //  CPU-accessible transfer buffer, when required. May be NULL for
+    //  aligned MDL-only transfers, or point to a separate NonPagedPool buffer.
     //
     //  TransferByteCount != 0 means post-I/O copy is required.
     //  TransferBufferOffset is the byte offset within TransferBuffer
@@ -74,7 +75,7 @@ struct UDF_IO_RUN
     PMDL TransferMdl;
 
     //  Virtual address passed to IoBuildPartialMdl.  For user buffer
-    //  transfers this is Irp->UserBuffer + offset (original user VA).
+    //  transfers this is MmGetMdlVirtualAddress(Irp->MdlAddress) + offset.
 
     PVOID TransferVirtualAddress;
 
@@ -102,6 +103,11 @@ struct UDF_IO_CONTEXT
     BOOLEAN AllocatedContext;
     /* Physical transfer length; independent of the logical async result. */
     ULONG ExpectedByteCount;
+    // Independent admission reference for lower-driver asynchronous I/O.
+    struct VOLUME_DEVICE_OBJECT *DirectVolume;
+#if defined(UDFS_EXPERIMENTAL_ASYNC_VERIFY_REPOST) && UDFS_EXPERIMENTAL_ASYNC_VERIFY_REPOST
+    ULONG IrpContextFlags;
+#endif
 
     union
     {
@@ -111,6 +117,8 @@ struct UDF_IO_CONTEXT
         struct
         {
             PERESOURCE Resource;
+            PERESOURCE Resource2;
+            PFILE_OBJECT FileObject;
             ERESOURCE_THREAD ResourceThreadId;
             ULONG RequestedByteCount;
         };
@@ -140,26 +148,6 @@ struct UDFIdentifier
 };
 
 C_ASSERT(sizeof(struct UDFIdentifier) == offsetof(FSRTL_ADVANCED_FCB_HEADER, Flags));
-
-/**************************************************************************
-    Every open on-disk object must have a name associated with it
-    This name has two components:
-    (a) the path-name (prefix) that leads to this on-disk object
-    (b) the name of the object itself
-    Note that with multiply linked objects, a single object might be
-    associated with more than one name structure.
-    This UDF FSD does not correctly support multiply linked objects.
-
-    This structure must be quad-word aligned because it is zone allocated.
-**************************************************************************/
-struct UDFObjectName
-{
-    struct UDFIdentifier NodeIdentifier;
-    uint32 ObjectNameFlags;
-    // an absolute pathname of the object is stored below
-    UNICODE_STRING ObjectName;
-};
-typedef struct UDFObjectName *PtrUDFObjectName;
 
 /**************************************************************************
     Each file open instance is represented by a context control block.
@@ -198,6 +186,10 @@ struct CCB
 
     UNICODE_STRING SearchExpression;
     HASH_ENTRY hashes;
+
+    // Full watch name for a relative, short-name or file-ID directory open.
+    // FsRtl retains the descriptor until notification cleanup.
+    UNICODE_STRING NotifyName;
 };
 typedef struct CCB *PCCB;
 
@@ -303,16 +295,6 @@ typedef struct FCB_NONPAGED *PFCB_NONPAGED;
 /*      DO NOT FORGET TO UPDATE VCB's HEADER !     */
 /***************************************************/
 
-struct FCB_DATA
-{
-    ULONG Reserved;
-};
-
-struct FCB_INDEX
-{
-    ULONG Reserved;
-};
-
 struct FCB
 {
 
@@ -323,7 +305,6 @@ struct FCB
         FSRTL_ADVANCED_FCB_HEADER Header;
     };
 
-    LIST_ENTRY EofListHead;
     ULONG NtReqFCBFlags;
 
     // UDF related data
@@ -382,6 +363,10 @@ struct FCB
 
     PVOID LazyWriteThread;
 
+    // Section synchronization recursion, protected by the exclusive main resource.
+    ULONG SectionSyncDepth;
+    BOOLEAN SectionSyncReferenced;
+
     struct FCB *ParentFcb;
 
     // LCB queues for parent-child relationships
@@ -405,23 +390,11 @@ struct FCB
 
     //  The following field is used by the filelock module
     //  to maintain current byte range locking information.
-    //  A file lock is allocated as needed.
+    //  Embedded lock record, initialized with the FCB as in FastFAT.
 
-    PFILE_LOCK FileLock;
-
-    union
-    {
-
-        ULONG FcbType;
-        struct FCB_DATA FcbData;
-        struct FCB_INDEX FcbIndex;
-    };
+    FILE_LOCK FileLock;
 };
 typedef struct FCB *PFCB;
-
-#define SIZEOF_FCB_DATA (FIELD_OFFSET(struct FCB, FcbType) + sizeof(struct FCB_DATA))
-
-#define SIZEOF_FCB_INDEX (FIELD_OFFSET(struct FCB, FcbType) + sizeof(struct FCB_INDEX))
 
 /**************************************************************************
     the following FCBFlags values are relevant. These flag
@@ -450,6 +423,10 @@ typedef struct FCB *PFCB;
 #define FCB_STATE_IN_FCB_TABLE (0x00040000)
 
 #define UDF_FCB_DELETE_PARENT (0x10000000)
+// A retired child requested deletion; keep the intent across close refusals.
+#define UDF_FCB_TEARDOWN_DELETE_PENDING (0x20000000)
+// Identity retirement has started; do not reopen or replay uncertain cleanup.
+#define FCB_STATE_DETACHING (0x40000000)
 #define FCB_STATE_TEMPORARY (0x80000000)
 
 /**************************************************************************
@@ -594,7 +571,23 @@ struct VCB
     ULONG VcbUserReference;
     ULONG VcbResidualReference;
     ULONG VcbResidualUserReference;
-    ERESOURCE FlushResource;
+    // Count the actual internal holds rather than guessing from the mount stage.
+    BOOLEAN MountReferenceHeld;
+    BOOLEAN MountInProgressReferenceHeld;
+    BOOLEAN MetadataReferenceHeld;
+    BOOLEAN RootReferenceHeld;
+    BOOLEAN DasdReferenceHeld;
+    // Residual stream ownership: close consumed or completion uncertain.
+    ULONG ResidualStreamClosed;
+    ULONG ResidualStreamFailed;
+    // Sticky: identity removal/cleanup interrupted after detachment began.
+    BOOLEAN FcbDetachFailed;
+    // Exclusive VCB resource: unpublished or uncertain by-ID disk open.
+    PUDF_FILE_INFO ByIdFileInfo;
+    // An unpublished verification VCB whose disposal did not complete.
+    // Protected by the global and exclusive volume resources; never replay
+    // a failed probe against media that may have changed again.
+    struct VCB *FailedVerifyProbe;
 
     // Link into queue of Vcb's in the CdData structure.  We will create a union with
     // a LONGLONG to force the Vcb to be quad-aligned.
@@ -644,13 +637,9 @@ struct VCB
     ULONG Tree_FlushPriod;
     ULONG SkipCountLimit;
 
-    // File Id cache
-    struct _UDFFileIDCacheItem *FileIdCache;
-    ULONG FileIdCount;
-
     // FS size cache
     LONGLONG TotalAllocUnits;
-    LONGLONG FreeAllocUnits;
+    LONGLONG FreeAllocUnits; // last reported aggregate, not allocation authority
     LONGLONG EstimatedFreeUnits;
 
     // a resource to protect the fields contained within the VCB
@@ -661,6 +650,11 @@ struct VCB
     // copy-on-write of the metadata partition (cow.c)
     ERESOURCE CowResource;
     struct _UDF_COW *Cow;
+    volatile LONG CowFailureStatus; // sticky until this VCB is destroyed
+#if defined(UDFS_EXPERIMENTAL_COW_PAGING_GATE) && UDFS_EXPERIMENTAL_COW_PAGING_GATE
+    volatile LONG CowPagingGate; // ordinary paging writes / exclusive transition
+#endif
+    volatile LONG CowDataEpoch; // invalidates private ranges across checkpoints and COW restarts
     // guards UDF_DATALOC_INFO::CowDataFrees lists
     KSPIN_LOCK CowDataLock;
 
@@ -755,6 +749,8 @@ struct VCB
     /* First OPEN write can finish before its device barrier. Other writers
      * must wait for that barrier before using the already-OPEN fast path. */
     volatile LONG IntegrityOpenPending;
+    volatile LONG IntegrityOpenError; // failed OPEN or its device barrier
+    volatile LONG DeleteFailureStatus; // uncertain namespace deletion; sticky until remount
     extent_ad LVid_loc;
     // Optional two-slot journal in unused sectors of the LVID extent.
     uint32 LvidJournalSlot[2];
@@ -776,6 +772,7 @@ struct VCB
     uint32 VatCount;
     uint32 *Vat;
     uint32 VatPartNdx;
+    NTSTATUS VatRecordError; // persistent until remount after uncertain sequential writes
     PUDF_FILE_INFO VatFileInfo;
     uint32 MetadataRef;
     uint32 MetadataPhysRef;
@@ -828,6 +825,10 @@ struct VCB
     ULONG TruncateTxnCapacity;
     NTSTATUS TruncateTxnError;
     ULONG BitmapModified;
+    ULONG PhysicalFreeCount; // cached population of the physical bitmap only
+    BOOLEAN PhysicalFreeCountValid; // protected by BitMapResource1, independent of writeback
+    BOOLEAN PhysicalFreeCountScanBlocked; // reject scans during a scan or Cache Manager callback
+    ULONGLONG PhysicalFreeCountEpoch; // increments on bitmap mutation under BitMapResource1
     LONG DirectoryAppendBytes;          // bounded pending-directory buffers
     LONG DirectoryFECheckpointBytes;    // bounded successful-FE proofs
     LONG DirectoryFECheckpointDisabled; // raw volume writes invalidate all proofs
@@ -916,11 +917,8 @@ typedef struct VCB *PVCB;
 #define UDFS_BASE_RESIDUAL_USER_REFERENCE (1) //(3)
 
 // input flush flags
-#define UDF_FLUSH_FLAGS_BREAKABLE (0x00000001)
 // see also udf_rel.h
 #define UDF_FLUSH_FLAGS_LITE (0x80000000)
-// output flush flags
-#define UDF_FLUSH_FLAGS_INTERRUPTED (0x00000001)
 
 #define UDF_MAX_BG_WRITERS 16
 
@@ -947,6 +945,20 @@ struct VOLUME_DEVICE_OBJECT
     // to be serviced in the overflow queue.
 
     ULONG OverflowQueueCount;
+
+    // Cache Manager owns these writes until their callback enqueues them.
+    ULONG DeferredWriteCount;
+
+    // Foreground dispatches that must keep VCB resources alive.
+    ULONG DirectRequestCount;
+    // An embedded, device-referenced work item rechecks final dismount
+    // from PASSIVE_LEVEL after the last foreground or async owner exits.
+    WORK_QUEUE_ITEM DirectRundownWorkItem;
+    BOOLEAN DirectRundownQueued;
+    BOOLEAN DirectRundownAgain;
+
+    // Terminal admission bit, protected by OverflowQueueSpinLock.
+    BOOLEAN PostedAdmissionClosed;
 
     // The following field contains the queue header of the overflow queue.
     // The Overflow queue is a list of IRP's linked via the IRP's ListEntry
@@ -1012,15 +1024,8 @@ struct IRP_CONTEXT
     // For queued close operation we save Fcb
     PFCB Fcb;
 
-    // Io context for a read request.
-    // Address of Fcb for teardown oplock in create case.
-
-    union
-    {
-
-        PIO_CONTEXT IoContext;
-        PFCB *TeardownFcb;
-    };
+    // I/O context for read/write requests.
+    PIO_CONTEXT IoContext;
 
     // Top level irp context for this thread.
     struct IRP_CONTEXT *TopLevel;
@@ -1030,6 +1035,11 @@ struct IRP_CONTEXT
     PTHREAD_CONTEXT ThreadContext;
 
     PVCB Vcb;
+
+    // Captured METHOD_NEITHER start offset survives verification and posting.
+    LARGE_INTEGER FsctlStartingCluster;
+    BOOLEAN FsctlStartCaptured;
+    BOOLEAN DeferredWriteReserved;
 };
 typedef struct IRP_CONTEXT *PIRP_CONTEXT;
 
@@ -1044,11 +1054,28 @@ typedef struct IRP_CONTEXT *PIRP_CONTEXT;
 #define IRP_CONTEXT_FLAG_ALLOC_IO (0x00000100)
 #define IRP_CONTEXT_FLAG_DISABLE_POPUPS (0x00000200)
 #define IRP_CONTEXT_FLAG_DEFERRED_WRITE (0x00000400)
+#define IRP_CONTEXT_FLAG_OVERRIDE_VERIFY (0x00000800)
 #define IRP_CONTEXT_FLAG_WRITE_THROUGH (0x00020000)
 #define IRP_CONTEXT_FLAG_FULL_NAME (0x00040000)
 #define IRP_CONTEXT_FLAG_TRAIL_BACKSLASH (0x00080000)
 #define IRP_CONTEXT_FLAG_METADATA_WRITER (0x01000000)
 #define IRP_CONTEXT_FLAG_METADATA_PUBLISH (0x02000000)
+#define IRP_CONTEXT_FLAG_WRITE_NO_REPLAY (0x04000000)
+
+/* Once a write can have changed EOF, allocation or data, the dispatcher
+ * must not replay it at a newly selected append offset or on changed media.
+ * These three statuses are internal retry/ownership tokens, not terminal
+ * write results. Keep ordinary failures unchanged. */
+static __inline NTSTATUS
+UDFNormalizeWriteRetryStatus(ULONG Flags, NTSTATUS Status)
+{
+    if ((Flags & IRP_CONTEXT_FLAG_WRITE_NO_REPLAY) &&
+        (Status == STATUS_CANT_WAIT || Status == STATUS_PENDING ||
+         Status == STATUS_VERIFY_REQUIRED))
+        return STATUS_IO_DEVICE_ERROR;
+    return Status;
+}
+
 #define UDF_IRP_CONTEXT_NOT_TOP_LEVEL (0x10000000)
 #define IRP_CONTEXT_FLAG_ALLOW_MEDIA_EJECT (0x80000000)
 
@@ -1057,13 +1084,13 @@ typedef struct IRP_CONTEXT *PIRP_CONTEXT;
 #define IRP_CONTEXT_FLAGS_CLEAR_ON_POST                                                            \
     (IRP_CONTEXT_FLAG_MORE_PROCESSING | IRP_CONTEXT_FLAG_WAIT | IRP_CONTEXT_FLAG_FORCE_POST |      \
      IRP_CONTEXT_FLAG_TOP_LEVEL | IRP_CONTEXT_FLAG_TOP_LEVEL_UDFS | IRP_CONTEXT_FLAG_IN_FSP |      \
-     IRP_CONTEXT_FLAG_IN_TEARDOWN | IRP_CONTEXT_FLAG_DISABLE_POPUPS)
+     IRP_CONTEXT_FLAG_IN_TEARDOWN | IRP_CONTEXT_FLAG_DISABLE_POPUPS | IRP_CONTEXT_FLAG_OVERRIDE_VERIFY)
 
 //  The following flags need to be cleared when a request is retried.
 
 #define IRP_CONTEXT_FLAGS_CLEAR_ON_RETRY                                                           \
     (IRP_CONTEXT_FLAG_MORE_PROCESSING | IRP_CONTEXT_FLAG_IN_TEARDOWN |                             \
-     IRP_CONTEXT_FLAG_DISABLE_POPUPS)
+     IRP_CONTEXT_FLAG_DISABLE_POPUPS | IRP_CONTEXT_FLAG_OVERRIDE_VERIFY)
 
 //  The following flags are set each time through the Fsp loop.
 
@@ -1124,11 +1151,7 @@ typedef struct _UDFData
 
     // Our lookaside lists.
     NPAGED_LOOKASIDE_LIST IrpContextLookasideList;
-    NPAGED_LOOKASIDE_LIST ObjectNameLookasideList;
-    NPAGED_LOOKASIDE_LIST NonPagedFcbLookasideList;
     NPAGED_LOOKASIDE_LIST UDFNonPagedFcbLookasideList;
-    PAGED_LOOKASIDE_LIST UDFFcbIndexLookasideList;
-    PAGED_LOOKASIDE_LIST UDFFcbDataLookasideList;
 
     PAGED_LOOKASIDE_LIST CcbLookasideList;
     PAGED_LOOKASIDE_LIST LcbLookasideList;
@@ -1152,12 +1175,9 @@ typedef struct _UDFData
     PVOID UdfDataLockThread;
     FAST_MUTEX UdfDataMutex;
 
-    WORK_QUEUE_ITEM LicenseKeyItem;
-    BOOLEAN LicenseKeyItemStarted;
 
     LARGE_INTEGER UDFLargeZero;
 
-    UNICODE_STRING SavedRegPath;
     UNICODE_STRING UnicodeStrRoot;
     UNICODE_STRING UnicodeStrSDir;
     UNICODE_STRING AclName;
@@ -1168,7 +1188,6 @@ typedef struct _UDFData
 
 #define TAG_IRP_CONTEXT 'cidU'
 #define TAG_IRP_CONTEXT_LITE 'lidU'
-#define TAG_OBJECT_NAME 'nodU'
 #define TAG_FCB_NONPAGED 'nfdU'
 #define TAG_FCB 'pfdU'
 #define TAG_CCB 'ccdU'
@@ -1195,8 +1214,8 @@ typedef struct _UDFData
 #define VCB_STATE_SEQUENCE_CACHE (0x00010000)
 #define VCB_STATE_PNP_NOTIFICATION (0x00020000)
 #define UDF_VCB_FLAGS_RAW_DISK (0x00040000)
+#define VCB_STATE_VERIFY_ONLY (0x00080000) // Unpublished media verification VCB
 
-#define UDF_VCB_FLAGS_FLUSH_BREAK_REQ (0x01000000)
 #define UDF_VCB_FLAGS_EJECT_REQ (0x02000000)
 #define UDF_VCB_FLAGS_FORCE_SYNC_CACHE (0x04000000)
 #define UDF_VCB_FLAGS_DEAD (0x20000000) // device unexpectedly disappeared
@@ -1218,18 +1237,10 @@ typedef struct _UDFData
 
 #define UDF_VCB_IC_DIRTY_RO (0x04000000)
 
-#define FILE_ID_CACHE_GRANULARITY 16
 #define DLOC_LIST_GRANULARITY 16
 
 // Some defines
 #define UDFIsDvdMedia(Vcb) (Vcb->DVD_Mode)
-
-typedef struct _UDFFileIDCacheItem
-{
-    FILE_ID Id;
-    UNICODE_STRING FullName;
-    BOOLEAN IgnoreCase;
-} UDFFileIDCacheItem, *PUDFFileIDCacheItem;
 
 #define DIRTY_PAGE_LIMIT 32
 

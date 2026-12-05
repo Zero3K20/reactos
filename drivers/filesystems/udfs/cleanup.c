@@ -136,6 +136,14 @@ UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp)
         return STATUS_SUCCESS;
     }
 
+    // FatCommonCleanup: do not decrement counts or remove sharing twice.
+    // UDF has its own deferred metadata flushing, so leave that policy intact.
+    if (FlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE))
+    {
+        UDFCompleteRequest(IrpContext, Irp, STATUS_SUCCESS);
+        return STATUS_SUCCESS;
+    }
+
     //  Keep a local pointer to the Vcb.
     Vcb = Fcb->Vcb;
 
@@ -169,8 +177,15 @@ UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp)
             {
 
                 UDFAcquireUdfData(IrpContext);
-                UDFCheckForDismount(IrpContext, Vcb, TRUE);
-                UDFReleaseUdfData(IrpContext);
+                _SEH2_TRY
+                {
+                    UDFCheckForDismount(IrpContext, Vcb, TRUE);
+                }
+                _SEH2_FINALLY
+                {
+                    UDFReleaseUdfData(IrpContext);
+                }
+                _SEH2_END;
 
                 // If this handle actually wrote something, flush the device buffers,
                 // and then set the verify bit now just to be safe (in case there is no
@@ -211,6 +226,8 @@ UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp)
             //  get a Close call for awhile if the file was mapped through this
             //  File Object.
             IoRemoveShareAccess(FileObject, &Fcb->ShareAccess);
+            SetFlag(Ccb->Flags, UDF_CCB_CLEANED);
+            SetFlag(FileObject->Flags, FO_CLEANUP_COMPLETE);
 
             try_return(RC = STATUS_SUCCESS);
         }
@@ -226,6 +243,11 @@ UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp)
         UDF_CHECK_PAGING_IO_RESOURCE(Fcb);
         UDFAcquireFcbExclusive(IrpContext, Fcb, FALSE);
         AcquiredFCB = TRUE;
+
+        // Recheck the FastFAT cleanup guard after acquiring the resources;
+        // a second cleanup may have passed the initial unlocked check.
+        if (FlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE))
+            try_return(RC = STATUS_SUCCESS);
 
         // Decrement the cleanup counts in the Vcb and Fcb.
         // Also decrement LCB reference count.
@@ -275,11 +297,7 @@ UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp)
         {
 
             //  Unlock all outstanding file locks.
-            if (Fcb->FileLock != NULL)
-            {
-
-                FsRtlFastUnlockAll(Fcb->FileLock, FileObject, IoGetRequestorProcess(Irp), NULL);
-            }
+            FsRtlFastUnlockAll(&Fcb->FileLock, FileObject, IoGetRequestorProcess(Irp), NULL);
         }
         // get Link count
         lc = UDFGetFileNameLinkCount(Fcb->FileInfo);
@@ -556,9 +574,11 @@ UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp)
                 if ((OldFileSize = Fcb->Header.ValidDataLength.QuadPart) <
                     (NewFileSize = Fcb->Header.FileSize.QuadPart))
                 {
-                    UDFZeroData(Vcb, FileObject, OldFileSize, NewFileSize - OldFileSize, TRUE);
-
-                    Fcb->Header.ValidDataLength.QuadPart = NewFileSize;
+                    // Never publish initialized bytes on a failed zero operation.
+                    if (UDFZeroData(Vcb, FileObject, OldFileSize, NewFileSize - OldFileSize, TRUE))
+                        Fcb->Header.ValidDataLength.QuadPart = NewFileSize;
+                    else if (NT_SUCCESS(UnlinkError))
+                        UnlinkError = STATUS_UNSUCCESSFUL;
                 }
 
                 MmPrint(("    CcFlushCache()\n"));
@@ -566,9 +586,10 @@ UDFCommonCleanup(PIRP_CONTEXT IrpContext, PIRP Irp)
                 if (!NT_SUCCESS(IoStatus.Status))
                 {
                     MmPrint(("    CcFlushCache() error: %x\n", IoStatus.Status));
-                    RC = IoStatus.Status;
+                    if (NT_SUCCESS(UnlinkError))
+                        UnlinkError = IoStatus.Status;
                 }
-                else if (NextFileInfo && NextFileInfo->Dloc)
+                else if (NT_SUCCESS(UnlinkError) && NextFileInfo && NextFileInfo->Dloc)
                 {
                     NextFileInfo->Dloc->FE_Flags &= ~UDF_FE_FLAG_CACHED_DATA_PENDING;
                 }

@@ -31,6 +31,18 @@ UDFCheckAccessRights(PFILE_OBJECT FileObject, // OPTIONAL
     NTSTATUS RC;
     BOOLEAN ROCheck = FALSE;
 
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(AccessState);
+    UNREFERENCED_PARAMETER(Ccb);
+
+    // FatCheckFileAccess rejects access bits it does not understand.
+    if (FlagOn(DesiredAccess, ~(DELETE | READ_CONTROL | WRITE_OWNER | WRITE_DAC |
+                              SYNCHRONIZE | ACCESS_SYSTEM_SECURITY | FILE_WRITE_DATA |
+                              FILE_READ_EA | FILE_WRITE_EA | FILE_READ_ATTRIBUTES |
+                              FILE_WRITE_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE |
+                              FILE_DELETE_CHILD | FILE_APPEND_DATA | MAXIMUM_ALLOWED)))
+        return STATUS_ACCESS_DENIED;
+
     // Check attr compatibility
     ASSERT(Fcb);
     ASSERT(Fcb->Vcb);
@@ -123,17 +135,3 @@ UDFCheckAccessRights(PFILE_OBJECT FileObject, // OPTIONAL
     return RC;
 } // end UDFCheckAccessRights()
 
-NTSTATUS
-UDFSetAccessRights(PFILE_OBJECT FileObject,
-                   PACCESS_STATE AccessState,
-                   PFCB Fcb,
-                   PCCB Ccb,
-                   ACCESS_MASK DesiredAccess,
-                   USHORT ShareAccess)
-{
-    ASSERT(Ccb);
-    ASSERT(Fcb->FileInfo);
-
-    return UDFCheckAccessRights(FileObject, AccessState, Fcb, Ccb, DesiredAccess, ShareAccess);
-
-} // end UDFSetAccessRights()

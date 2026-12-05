@@ -9,7 +9,7 @@ UDFNewMetadataVolume(PVCB Vcb)
 {
     return Vcb->VcbCondition == VcbMounted && !Vcb->CDR_Mode && Vcb->SectorSize == 512 &&
            (Vcb->UdfRevision == 0x201 || Vcb->UdfRevision == 0x250) &&
-           Vcb->TargetDeviceObject->DeviceType == FILE_DEVICE_DISK &&
+           Vcb->TargetDeviceObject && Vcb->TargetDeviceObject->DeviceType == FILE_DEVICE_DISK &&
            !FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD);
 }
 
@@ -18,11 +18,13 @@ UDFNewMetadataVolume(PVCB Vcb)
 BOOLEAN
 UDFCanStageFileEntry(PVCB Vcb, PUDF_FILE_INFO FileInfo)
 {
-    PUDF_DATALOC_INFO dloc = FileInfo->Dloc;
-    return !Vcb->CDR_Mode && Vcb->SectorSize == 512 && dloc->FELoc.Mapping &&
+    PUDF_DATALOC_INFO dloc;
+    PEXTENT_MAP map;
+    return FileInfo && (dloc = FileInfo->Dloc) && dloc->FileEntry &&
+           !Vcb->CDR_Mode && Vcb->SectorSize == 512 && (map = dloc->FELoc.Mapping) &&
            dloc->FELoc.Offset == 0 && dloc->FELoc.Length > 0 && dloc->FELoc.Length <= 512 &&
-           UDFGetExtentLength(dloc->FELoc.Mapping) == 512 &&
-           !(dloc->FELoc.Mapping[0].extLength & ~UDF_EXTENT_LENGTH_MASK);
+           map[0].extLength == 512 && map[0].extLocation &&
+           map[0].extLocation < LBA_NOT_ALLOCATED && !map[1].extLength;
 }
 
 BOOLEAN
@@ -122,7 +124,7 @@ UDFDrainNewFileData(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo)
         !(dloc->FE_Flags & UDF_FE_FLAG_CACHED_DATA_PENDING))
         return STATUS_SUCCESS;
     fcb = dloc->CommonFcb;
-    if (!fcb || !fcb->FileInfo || fcb->FileInfo->Dloc != dloc || !fcb->FcbNonpaged)
+    if (!IrpContext || !fcb || !fcb->FileInfo || fcb->FileInfo->Dloc != dloc || !fcb->FcbNonpaged)
         return STATUS_FILE_CORRUPT_ERROR;
     /* STATUS_CANT_WAIT is the dispatcher's internal retry token. These
      * are terminal guard failures: callers complete/free their IRP context,
@@ -151,7 +153,7 @@ UDFDrainNewFileData(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo)
                 UDF_METADATA_COUNT(Vcb, 48);
                 CcFlushCache(&fcb->FcbNonpaged->SegmentObject, NULL, 0, &io);
             }
-            status = io.Status;
+            status = io.Status == STATUS_PENDING ? STATUS_IO_DEVICE_ERROR : io.Status;
             if (NT_SUCCESS(status))
             {
                 dloc->FE_Flags &= ~UDF_FE_FLAG_CACHED_DATA_PENDING;
@@ -311,6 +313,8 @@ UDFDrainVolumeDataParallel(PIRP_CONTEXT IrpContext, PVCB Vcb, PFCB *Files, uint3
     drain->Files = Files;
     drain->Count = (LONG)Count;
     status = UDFOpenIntegrityForWrite(IrpContext, Vcb, FALSE);
+    if (status == STATUS_PENDING)
+        status = STATUS_IO_DEVICE_ERROR;
     if (!NT_SUCCESS(status))
     {
         MyFreePool__(drain);
@@ -368,17 +372,22 @@ UDFReadNewFileData(PVCB Vcb,
                    int8 *Buffer,
                    PBOOLEAN Handled)
 {
-    PUDF_DATALOC_INFO dloc = FileInfo->Dloc;
+    PUDF_DATALOC_INFO dloc;
     *Handled = FALSE;
-    if (!FlagOn(dloc->FE_Flags, UDF_FE_FLAG_NEW_UNPUBLISHED) ||
-        (((PFILE_ENTRY)dloc->FileEntry)->icbTag.flags & ICB_FLAG_ALLOC_MASK) !=
-            ICB_FLAG_AD_IN_ICB ||
-        dloc->DataLoc.Offset != dloc->FileEntryLen)
+    if (!FileInfo || !(dloc = FileInfo->Dloc))
+        return STATUS_FILE_CORRUPT_ERROR;
+    if (!FlagOn(dloc->FE_Flags, UDF_FE_FLAG_NEW_UNPUBLISHED))
         return STATUS_SUCCESS;
+    if (!dloc->FileEntry || dloc->FileEntryLen < sizeof(tag) + sizeof(icbtag) ||
+        dloc->FileEntryLen > Vcb->SectorSize)
+        return STATUS_FILE_CORRUPT_ERROR;
+    if ((((PFILE_ENTRY)dloc->FileEntry)->icbTag.flags & ICB_FLAG_ALLOC_MASK) != ICB_FLAG_AD_IN_ICB)
+        return dloc->DataLoc.Offset ? STATUS_FILE_CORRUPT_ERROR : STATUS_SUCCESS;
     *Handled = TRUE;
-    if (Offset < 0 || (uint64)Offset > (uint64)dloc->DataLoc.Length ||
-        Length > (uint64)dloc->DataLoc.Length - (uint64)Offset ||
-        (uint64)dloc->FileEntryLen + (uint64)dloc->DataLoc.Length > Vcb->SectorSize)
+    if (dloc->DataLoc.Offset != dloc->FileEntryLen || dloc->DataLoc.Length < 0 ||
+        (uint64)dloc->DataLoc.Length > Vcb->SectorSize - dloc->FileEntryLen ||
+        Offset < 0 || (uint64)Offset > (uint64)dloc->DataLoc.Length ||
+        Length > (uint64)dloc->DataLoc.Length - (uint64)Offset || (Length && !Buffer))
         return STATUS_FILE_CORRUPT_ERROR;
     if (Length)
         RtlCopyMemory(Buffer,
@@ -605,8 +614,9 @@ static BOOLEAN
 UDFNewFidRecorded(PVCB Vcb, PUDF_FILE_INFO Directory, int64 Offset, SIZE_T Length)
 {
     SIZE_T available;
-    uint32 flags, lba;
-    if (Offset < 0 || Directory->Dloc->DataLoc.Offset || Directory->Dloc->DataLoc.Length < Offset ||
+    uint32 flags, lba, sectorOffset;
+    if (Offset < 0 || !Length || !Vcb->SectorSize || !Directory->Dloc->DataLoc.Mapping ||
+        Directory->Dloc->DataLoc.Offset || Directory->Dloc->DataLoc.Length < Offset ||
         Length > (uint64)(Directory->Dloc->DataLoc.Length - Offset))
         return FALSE;
     while (Length)
@@ -614,13 +624,17 @@ UDFNewFidRecorded(PVCB Vcb, PUDF_FILE_INFO Directory, int64 Offset, SIZE_T Lengt
         lba = UDFExtentOffsetToLba(Vcb,
                                    Directory->Dloc->DataLoc.Mapping,
                                    Offset,
-                                   NULL,
+                                   &sectorOffset,
                                    &available,
                                    &flags,
                                    NULL);
-        if (lba == LBA_OUT_OF_EXTENT || !available || flags != EXTENT_RECORDED_ALLOCATED)
+        if (!lba || lba >= LBA_NOT_ALLOCATED || !available || sectorOffset >= Vcb->SectorSize ||
+            flags != EXTENT_RECORDED_ALLOCATED)
             return FALSE;
         available = min(available, Length);
+        if (((uint64)sectorOffset + available - 1) / Vcb->SectorSize >=
+            (uint64)LBA_NOT_ALLOCATED - lba)
+            return FALSE;
         Offset += available;
         Length -= available;
     }
@@ -633,20 +647,19 @@ UDFNewFidReady(PVCB Vcb, UDF_FE_OWNER *Owner, PUDF_FILE_INFO Directory)
     PUDF_FILE_INFO fi = Owner->FileInfo;
     PDIR_INDEX_HDR header;
     PDIR_INDEX_ITEM index;
-    uint32 frame, count;
+    uint32 frame, count, childLbn;
     if (!Owner->Staged || !Owner->MainHeld || !Owner->PagingHeld || Owner->Fcb->FileInfo != fi ||
         !UDFNewFileCacheable(Vcb, fi) || fi->Dloc != Owner->Dloc || fi->ParentFile != Directory ||
-        Owner->Partition >= Vcb->PartitionMaps ||
+        Owner->Partition >= Vcb->PartitionMaps || !UDFCanStageFileEntry(Vcb, fi) ||
         Owner->Dloc->FELoc.Mapping[0].extLocation != Owner->Lba || UDFNewEntryDirty(fi) ||
         RtlCompareMemory(Owner->Bytes, Owner->Dloc->FileEntry, 512) != 512 || !fi->FileIdent ||
         fi->FileIdentLen < sizeof(FILE_IDENT_DESC) || fi->FileIdentLen > UDF_FID_WINDOW_BYTES ||
         fi->FileIdent->descTag.tagIdent != TID_FILE_IDENT_DESC ||
-        (uint32)sizeof(FILE_IDENT_DESC) + fi->FileIdent->lengthOfImpUse +
-                fi->FileIdent->lengthFileIdent >
-            fi->FileIdentLen ||
+        (((uint32)sizeof(FILE_IDENT_DESC) + fi->FileIdent->lengthOfImpUse +
+          fi->FileIdent->lengthFileIdent + 3) & ~3u) != fi->FileIdentLen ||
         fi->FileIdent->icb.extLocation.partitionReferenceNum != Owner->Partition ||
-        fi->FileIdent->icb.extLocation.logicalBlockNum !=
-            UDFPhysLbaToPart(Vcb, Owner->Partition, Owner->Lba))
+        (childLbn = UDFPhysLbaToPart(Vcb, Owner->Partition, Owner->Lba)) >= LBA_NOT_ALLOCATED ||
+        fi->FileIdent->icb.extLocation.logicalBlockNum != childLbn)
         return NULL;
     header = Directory->Dloc->DirIndex;
     frame = fi->Index >> UDF_DIR_INDEX_FRAME_SH;
@@ -667,6 +680,71 @@ UDFNewFidReady(PVCB Vcb, UDF_FE_OWNER *Owner, PUDF_FILE_INFO Directory)
         !UDFNewFidRecorded(Vcb, Directory, index->Offset, index->Length))
         return NULL;
     return index;
+}
+
+/* A complete transfer (or a complete resident append) is not enough to
+ * retire an FI if its namespace or FE owner changed. Validate the entire
+ * cohort before clearing even the first dirty flag. */
+static NTSTATUS
+UDFCompleteFidWindow(UDF_FE_WRITEBACK *Batch,
+                     UDF_FID_PUBLISH_WINDOW *Window,
+                     PUDF_FILE_INFO Directory,
+                     uint32 First,
+                     uint32 End,
+                     PEXTENT_MAP Mapping,
+                     int64 LogicalLength,
+                     uint32 Length,
+                     SIZE_T Written,
+                     NTSTATUS Status)
+{
+    PVCB vcb = Batch->Vcb;
+    uint32 j, offset = 0;
+    if (Status == STATUS_PENDING || (NT_SUCCESS(Status) && Written != Length))
+    {
+        Status = STATUS_IO_DEVICE_ERROR;
+        UDFCowFail(vcb, Status);
+    }
+    else if (!NT_SUCCESS(Status) && Written)
+        UDFCowFail(vcb, Status);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (First >= End || End > UDF_FE_BATCH_CAPACITY || Length > UDF_FID_WINDOW_BYTES ||
+        Directory->Dloc->DataLoc.Mapping != Mapping ||
+        Directory->Dloc->DataLoc.Length != LogicalLength)
+        goto changed;
+    for (j = First; j < End; j++)
+    {
+        UDF_FID_WINDOW_ITEM *item = &Window->Item[j];
+        UDF_FE_OWNER *owner;
+        if (item->Owner >= Batch->Count || item->Owner >= UDF_FE_BATCH_CAPACITY || !item->Index)
+            goto changed;
+        owner = &Batch->Owner[item->Owner];
+        if (UDFNewFidReady(vcb, owner, Directory) != item->Index ||
+            item->Length != item->Index->Length || item->Offset != item->Index->Offset ||
+            item->Offset != (uint64)Window->Item[First].Offset + offset ||
+            !item->Length || item->Length > Length - offset)
+            goto changed;
+        offset += item->Length;
+    }
+    if (offset != Length)
+        goto changed;
+    offset = 0;
+    for (j = First; j < End; j++)
+    {
+        UDF_FID_WINDOW_ITEM *item = &Window->Item[j];
+        UDF_FE_OWNER *owner = &Batch->Owner[item->Owner];
+        RtlCopyMemory(owner->FileInfo->FileIdent, Window->Bytes + offset, item->Length);
+        item->Index->FI_Flags &= ~UDF_FI_FLAG_FI_MODIFIED;
+        owner->Dloc->FE_Flags &= ~UDF_FE_FLAG_NEW_UNPUBLISHED;
+        UDF_METADATA_COUNT(vcb, 31);
+        UDF_METADATA_COUNT(vcb, 35);
+        UDF_METADATA_COUNT(vcb, 58);
+        offset += item->Length;
+    }
+    return STATUS_SUCCESS;
+changed:
+    UDFCowFail(vcb, STATUS_FILE_CORRUPT_ERROR);
+    return STATUS_FILE_CORRUPT_ERROR;
 }
 
 static NTSTATUS
@@ -726,7 +804,7 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
             directory = parent->FileInfo;
             if (directory && directory->Fcb == parent && directory->Dloc &&
                 directory->Dloc->CommonFcb == parent && directory->Dloc->DirIndex &&
-                directory->Dloc->FELoc.Mapping && !directory->Dloc->DataLoc.Offset &&
+                UDFCanStageFileEntry(vcb, directory) && !directory->Dloc->DataLoc.Offset &&
                 !parent->FcbCleanup && UDFIsADirectory(directory) && !UDFIsAStreamDir(directory) &&
                 !UDFHasAStreamDir(directory) &&
                 !FlagOn(parent->FcbState, UDF_FCB_DELETED | UDF_FCB_DELETE_ON_CLOSE))
@@ -785,6 +863,8 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
                         if (!tagged)
                         {
                             status = UDFReTagDirectory(context, vcb, directory);
+                            if (status == STATUS_PENDING)
+                                status = STATUS_IO_DEVICE_ERROR;
                             if (!NT_SUCCESS(status))
                                 break;
                             tagged = TRUE;
@@ -795,7 +875,7 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
                             UDF_FID_WINDOW_ITEM *item = &window->Item[j];
                             UDF_FE_OWNER *owner = &Batch->Owner[item->Owner];
                             PFILE_IDENT_DESC fid = (PFILE_IDENT_DESC)(window->Bytes + length);
-                            uint32 lba;
+                            uint32 lba, tagLoc;
                             if (item->Length < sizeof(FILE_IDENT_DESC) ||
                                 item->Length > UDF_FID_WINDOW_BYTES - length)
                             {
@@ -814,12 +894,18 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
                                                        NULL,
                                                        NULL,
                                                        NULL);
+                            if (!lba || lba >= LBA_NOT_ALLOCATED ||
+                                (tagLoc = UDFPhysLbaToPart(vcb, partition, lba)) >= LBA_NOT_ALLOCATED)
+                            {
+                                status = STATUS_FILE_CORRUPT_ERROR;
+                                break;
+                            }
                             RtlCopyMemory(fid, owner->FileInfo->FileIdent, item->Length);
                             fid->fileCharacteristics = item->Index->FileCharacteristics;
                             UDFSetUpTag(vcb,
                                         &fid->descTag,
                                         (uint16)item->Length,
-                                        UDFPhysLbaToPart(vcb, partition, lba),
+                                        tagLoc,
                                         0);
                             length += item->Length;
                         }
@@ -845,38 +931,14 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
                         {
                             if (!previous)
                                 ClearFlag(context->Flags, IRP_CONTEXT_FLAG_METADATA_PUBLISH);
+                            if (_SEH2_AbnormalTermination())
+                                UDFCowFail(vcb, STATUS_IO_DEVICE_ERROR);
                         }
                         _SEH2_END;
-                        if (NT_SUCCESS(status) && written != length)
-                            status = STATUS_IO_DEVICE_ERROR;
+                        status = UDFCompleteFidWindow(Batch, window, directory, i, end,
+                                                      mapping, logicalLength, length, written, status);
                         if (!NT_SUCCESS(status))
-                            break; // Every FI in this window remains dirty/NEW.
-                        if (directory->Dloc->DataLoc.Mapping != mapping ||
-                            directory->Dloc->DataLoc.Length != logicalLength)
-                        {
-                            status = STATUS_FILE_CORRUPT_ERROR;
                             break;
-                        }
-                        length = 0;
-                        for (j = i; j < end; j++)
-                        {
-                            UDF_FID_WINDOW_ITEM *item = &window->Item[j];
-                            UDF_FE_OWNER *owner = &Batch->Owner[item->Owner];
-                            if (UDFNewFidReady(vcb, owner, directory) != item->Index)
-                            {
-                                status = STATUS_FILE_CORRUPT_ERROR;
-                                break;
-                            }
-                            RtlCopyMemory(owner->FileInfo->FileIdent,
-                                          window->Bytes + length,
-                                          item->Length);
-                            item->Index->FI_Flags &= ~UDF_FI_FLAG_FI_MODIFIED;
-                            owner->Dloc->FE_Flags &= ~UDF_FE_FLAG_NEW_UNPUBLISHED;
-                            UDF_METADATA_COUNT(vcb, 31);
-                            UDF_METADATA_COUNT(vcb, 35);
-                            UDF_METADATA_COUNT(vcb, 58);
-                            length += item->Length;
-                        }
                         i = end;
                     }
                 }
@@ -1061,6 +1123,8 @@ UDFWritebackNewFileBatchInternal(PIRP_CONTEXT IrpContext,
                     uint32 partition;
                     owner->FileInfo = owner->Fcb->FileInfo;
                     owner->Dloc = owner->FileInfo->Dloc;
+                    if (!UDFCanStageFileEntry(Vcb, owner->FileInfo))
+                        _SEH2_LEAVE; // Scalar tree/close flush owns non-stagable FEs.
                     partition =
                         UDFGetRefPartNumByPhysLba(Vcb, owner->Dloc->FELoc.Mapping[0].extLocation);
                     if (partition < Vcb->PartitionMaps)
@@ -1071,8 +1135,16 @@ UDFWritebackNewFileBatchInternal(PIRP_CONTEXT IrpContext,
                                                       partition,
                                                       owner->Bytes,
                                                       &owner->Staged);
+                        if (status == STATUS_PENDING)
+                            status = STATUS_IO_DEVICE_ERROR;
                         if (NT_SUCCESS(status) && owner->Staged)
                         {
+                            if (owner->FileInfo->Dloc != owner->Dloc ||
+                                !UDFCanStageFileEntry(Vcb, owner->FileInfo))
+                            {
+                                status = STATUS_FILE_CORRUPT_ERROR;
+                                _SEH2_LEAVE;
+                            }
                             /* Serialization may relocate a known-bad FE.
                              * Bind the staged bytes to its final mapping,
                              * never the address seen before preparation. */
@@ -1128,6 +1200,7 @@ UDFWritebackNewFileBatchInternal(PIRP_CONTEXT IrpContext,
                      * its valid FID is written. */
                     if (owner->Fcb->FileInfo == owner->FileInfo &&
                         owner->FileInfo->Dloc == owner->Dloc &&
+                        UDFCanStageFileEntry(Vcb, owner->FileInfo) &&
                         owner->Dloc->FELoc.Mapping[0].extLocation == owner->Lba &&
                         !owner->Dloc->DataLoc.Modified && !owner->Dloc->AllocLoc.Modified &&
                         RtlCompareMemory(owner->Bytes, owner->Dloc->FileEntry, 512) == 512)

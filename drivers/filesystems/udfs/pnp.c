@@ -21,25 +21,13 @@
 // define the file specific bug-check id
 #define UDF_BUG_CHECK_ID UDF_FILE_PNP
 
-_Requires_lock_held_(_Global_critical_region_)
-    _Releases_nonreentrant_lock_(UdfData.GlobalDataResource) NTSTATUS
-    UDFPnpQueryRemove(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp, _Inout_ PVCB Vcb);
-
-_Requires_lock_held_(_Global_critical_region_)
-    _Releases_nonreentrant_lock_(UdfData.GlobalDataResource) NTSTATUS
-    UDFPnpRemove(PIRP_CONTEXT IrpContext, PIRP Irp, PVCB Vcb);
-
-_Requires_lock_held_(_Global_critical_region_)
-    _Releases_nonreentrant_lock_(UdfData.GlobalDataResource) NTSTATUS
-    UDFPnpSurpriseRemove(PIRP_CONTEXT IrpContext, PIRP Irp, PVCB Vcb);
-
-_Requires_lock_held_(_Global_critical_region_)
-    _Releases_nonreentrant_lock_(UdfData.GlobalDataResource) NTSTATUS
-    UDFPnpCancelRemove(PIRP_CONTEXT IrpContext, PIRP Irp, PVCB Vcb);
-
-NTSTATUS
-NTAPI
-UDFPnpCompletionRoutine(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp, IN PVOID Contxt);
+/* Adapted from the supplied FastFAT PnP routines (Microsoft Corporation,
+ * 1989-2000). UDF has a separate VCB reference count and an inverted
+ * UDFCheckForDismount return convention: TRUE means still present. */
+static NTSTATUS UDFPnpQueryRemove(PIRP_CONTEXT IrpContext, PIRP Irp, PVCB Vcb);
+static NTSTATUS UDFPnpRemove(PIRP_CONTEXT IrpContext, PIRP Irp, PVCB Vcb,
+                            BOOLEAN Surprise);
+NTSTATUS UDFPnpCancelRemove(PIRP_CONTEXT IrpContext, PIRP Irp, PVCB Vcb);
 
 /*
     This is the common routine for doing PnP operations called
@@ -135,12 +123,12 @@ UDFCommonPnp(PIRP_CONTEXT IrpContext, IN PIRP Irp)
 
             case IRP_MN_SURPRISE_REMOVAL:
 
-                Status = UDFPnpSurpriseRemove(IrpContext, Irp, Vcb);
+                Status = UDFPnpRemove(IrpContext, Irp, Vcb, TRUE);
                 break;
 
             case IRP_MN_REMOVE_DEVICE:
 
-                Status = UDFPnpRemove(IrpContext, Irp, Vcb);
+                Status = UDFPnpRemove(IrpContext, Irp, Vcb, FALSE);
                 break;
 
             case IRP_MN_CANCEL_REMOVE_DEVICE:
@@ -175,409 +163,162 @@ UDFCommonPnp(PIRP_CONTEXT IrpContext, IN PIRP Irp)
     return Status;
 }
 
-_Requires_lock_held_(_Global_critical_region_)
-    _Releases_nonreentrant_lock_(UdfData.GlobalDataResource) NTSTATUS
-    UDFPnpQueryRemove(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp, _Inout_ PVCB Vcb)
+/* Common FastFAT synchronous lower-stack forwarding sequence. Its
+ * completion routine retains the IRP for the caller's dismount processing. */
+static NTSTATUS
+UDFPnpForwardSynchronous(PVCB Vcb, PIRP Irp)
+{
+    KEVENT Event;
+    NTSTATUS Status;
 
-/*++
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    IoSetCompletionRoutine(Irp, UDFHijackCompletionRoutine, &Event, TRUE, TRUE, TRUE);
+    Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        (VOID) KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = Irp->IoStatus.Status;
+    }
+    else if (NT_SUCCESS(Status))
+        Status = Irp->IoStatus.Status;
+    // The completion routine retained the IRP. A pending final status
+    // cannot authorize query-remove or be completed back to the caller.
+    return Status == STATUS_PENDING ? STATUS_IO_DEVICE_ERROR : Status;
+}
 
-Routine Description:
+/* UDF's existing VCB reference, corresponding to FatPnpAdjustVpbRefCount. */
+static VOID
+UDFPnpAdjustVcbReference(PIRP_CONTEXT IrpContext, PVCB Vcb, LONG Delta)
+{
+    UDFLockVcb(IrpContext, Vcb);
+    ASSERT(Delta > 0 || Vcb->VcbReference > 0);
+    Vcb->VcbReference += Delta;
+    UDFUnlockVcb(IrpContext, Vcb);
+}
 
-    This routine handles the PnP query remove operation.  The filesystem
-    is responsible for answering whether there are any reasons it sees
-    that the volume can not go away (and the device removed).  Initiation
-    of the dismount begins when we answer yes to this question.
-
-    Query will be followed by a Cancel or Remove.
-
-Arguments:
-
-    Irp - Supplies the Irp to process
-
-    Vcb - Supplies the volume being queried.
-
-Return Value:
-
-    NTSTATUS - The return status for the operation
-
---*/
-
+static NTSTATUS
+UDFPnpQueryRemove(PIRP_CONTEXT IrpContext, PIRP Irp, PVCB Vcb)
 {
     NTSTATUS Status;
-    KEVENT Event;
+    BOOLEAN GlobalHeld = TRUE;
+    BOOLEAN VcbHeld = FALSE;
+    BOOLEAN ReferenceHeld = FALSE;
     BOOLEAN VcbPresent = TRUE;
 
     PAGED_CODE();
-
     ASSERT_EXCLUSIVE_CDDATA;
 
-    // Having said yes to a QUERY, any communication with the
-    // underlying storage stack is undefined (and may block)
-    // until the bounding CANCEL or REMOVE is sent.
-
-    // Acquire the global resource so that we can try to vaporize the volume,
-    // and the vcb resource itself.
-
-    UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
-
-    // Drop a reference on the Vcb to keep it around after we drop the locks.
-
-    UDFLockVcb(IrpContext, Vcb);
-    Vcb->VcbReference += 1;
-    UDFUnlockVcb(IrpContext, Vcb);
-
-    UDFReleaseUdfData(IrpContext);
-
-    Status = UDFLockVolumeInternal(IrpContext, Vcb, NULL);
-
-    // Reacquire the global lock,  which means dropping the Vcb resource.
-
-    UDFReleaseVcb(IrpContext, Vcb);
-
-    UDFAcquireUdfData(IrpContext);
-    UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
-
-    //  Remove our extra reference.
-
-    UDFLockVcb(IrpContext, Vcb);
-    Vcb->VcbReference -= 1;
-    UDFUnlockVcb(IrpContext, Vcb);
-
-    if (NT_SUCCESS(Status))
+    _SEH2_TRY
     {
+        UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
+        VcbHeld = TRUE;
 
-        //  We need to pass this down before starting the dismount, which
-        //  could disconnect us immediately from the stack.
+        // Keep the VCB alive across UDFLockVolumeInternal's lazy-writer wait
+        // and the subsequent drop/reacquire of the global and VCB locks.
+        UDFPnpAdjustVcbReference(IrpContext, Vcb, 1);
+        ReferenceHeld = TRUE;
+        UDFReleaseUdfData(IrpContext);
+        GlobalHeld = FALSE;
 
-        //  Get the next stack location, and copy over the stack location
+        Status = UDFLockVolumeInternal(IrpContext, Vcb, NULL);
 
-        IoCopyCurrentIrpStackLocationToNext(Irp);
+        UDFReleaseVcb(IrpContext, Vcb);
+        VcbHeld = FALSE;
+        UDFAcquireUdfData(IrpContext);
+        GlobalHeld = TRUE;
+        UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
+        VcbHeld = TRUE;
 
-        //  Set up the completion routine
-
-        KeInitializeEvent(&Event, NotificationEvent, FALSE);
-        IoSetCompletionRoutine(Irp, UDFPnpCompletionRoutine, &Event, TRUE, TRUE, TRUE);
-
-        //  Send the request and wait.
-
-        Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
-
-        if (Status == STATUS_PENDING)
-        {
-
-            (VOID) KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-
-            Status = Irp->IoStatus.Status;
-        }
-
-        //  Now if no one below us failed already, initiate the dismount
-        //  on this volume, make it go away.  PnP needs to see our internal
-        //  streams close and drop their references to the target device.
-
-        //  Since we were able to lock the volume, we are guaranteed to
-        //  move this volume into dismount state and disconnect it from
-        //  the underlying storage stack.  The force on our part is actually
-        //  unnecesary, though complete.
-
-        //  What is not strictly guaranteed, though, is that the closes
-        //  for the metadata streams take effect synchronously underneath
-        //  of this call.  This would leave references on the target device
-        //  even though we are disconnected!
+        UDFPnpAdjustVcbReference(IrpContext, Vcb, -1);
+        ReferenceHeld = FALSE;
 
         if (NT_SUCCESS(Status))
         {
-
-            VcbPresent = UDFCheckForDismount(IrpContext, Vcb, TRUE);
-
-            NT_ASSERT(!VcbPresent || Vcb->VcbCondition == VcbDismountInProgress);
+            // The lock-volume operation releases the VCB while waiting.
+            // Check again after reacquiring in global/VCB order.
+            if (!Vcb->Vpb || Vcb->VcbCondition != VcbMounted ||
+                !FlagOn(Vcb->VcbState, VCB_STATE_LOCKED) ||
+                Vcb->VolumeLockFileObject != NULL)
+            {
+                Status = STATUS_DEVICE_BUSY;
+            }
+            else
+            {
+                Status = UDFPnpForwardSynchronous(Vcb, Irp);
+                if (NT_SUCCESS(Status))
+                {
+                    // The dismount checker consumes this acquisition even
+                    // if terminal cleanup raises. Never release it twice.
+                    VcbHeld = FALSE;
+                    VcbPresent = UDFCheckForDismountHeld(IrpContext, Vcb, TRUE);
+                    if (VcbPresent)
+                    {
+                        // Global ownership keeps the surviving VCB alive.
+                        UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
+                        VcbHeld = TRUE;
+                        NT_ASSERT(Vcb->VcbCondition == VcbDismountInProgress);
+                        if (Vcb->VcbReference != 0)
+                            Status = STATUS_DEVICE_BUSY;
+                    }
+                }
+            }
         }
-
-        //
-        //  Note: Normally everything will complete and the internal streams will
-        //  vaporise.  However there is some code in the system which drops additional
-        //  references on fileobjects,  including our internal stream file objects,
-        //  for (WMI) tracing purposes.  If that happens to run concurrently with our
-        //  teardown, our internal streams will not vaporise until those references
-        //  are removed.  So it's possible that the volume still remains at this
-        //  point.  The pnp query remove will fail due to our references on the device.
-        //  To be cleaner we will return an error here.  We could pend the pnp
-        //  IRP until the volume goes away, but since we don't know when that will
-        //  be, and this is a very rare case, we'll just fail the query.
-        //
-        // The reason this is the case is that handles/fileobjects place a reference
-        // on the device objects they overly.  In the filesystem case, these references
-        // are on our target devices.  PnP correcly thinks that if references remain
-        // on the device objects in the stack that someone has a handle, and that this
-        // counts as a reason to not succeed the query - even though every interrogated
-        // driver thinks that it is OK.
-
-        if (NT_SUCCESS(Status) && VcbPresent && (Vcb->VcbReference != 0))
-        {
-
-            Status = STATUS_DEVICE_BUSY;
-        }
     }
-
-    //  Release the Vcb if it could still remain.
-
-    if (VcbPresent)
+    _SEH2_FINALLY
     {
-
-        UDFReleaseVcb(IrpContext, Vcb);
+        // The temporary reference must be retired even if locking raises.
+        // UDFLockVolumeInternal returns/unwinds with the VCB held.
+        if (ReferenceHeld)
+            UDFPnpAdjustVcbReference(IrpContext, Vcb, -1);
+        if (VcbPresent && VcbHeld)
+            UDFReleaseVcb(IrpContext, Vcb);
+        if (GlobalHeld)
+            UDFReleaseUdfData(IrpContext);
     }
-    else
-    {
-        _Analysis_assume_lock_not_held_(Vcb->VcbResource);
-    }
-
-    UDFReleaseUdfData(IrpContext);
-
-    // Cleanup our IrpContext and complete the IRP if neccesary.
+    _SEH2_END;
 
     UDFCompleteRequest(IrpContext, Irp, Status);
-
     return Status;
 }
 
-_Requires_lock_held_(_Global_critical_region_)
-    _Releases_nonreentrant_lock_(UdfData.GlobalDataResource) NTSTATUS
-    UDFPnpRemove(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp, _Inout_ PVCB Vcb)
-
-/*++
-
-Routine Description:
-
-    This routine handles the PnP remove operation.  This is our notification
-    that the underlying storage device for the volume we have is gone, and
-    an excellent indication that the volume will never reappear. The filesystem
-    is responsible for initiation or completion the dismount.
-
-Arguments:
-
-    Irp - Supplies the Irp to process
-
-    Vcb - Supplies the volume being removed.
-
-Return Value:
-
-    NTSTATUS - The return status for the operation
-
---*/
-
+/* Remove and surprise-remove share FastFAT's forward/dismount/finally
+ * sequence. Preserve UDF's different system-lock invalidation policies. */
+static NTSTATUS
+UDFPnpRemove(PIRP_CONTEXT IrpContext, PIRP Irp, PVCB Vcb, BOOLEAN Surprise)
 {
     NTSTATUS Status;
-    KEVENT Event;
-    BOOLEAN VcbPresent = TRUE;
+    BOOLEAN VcbHeld = FALSE;
 
     PAGED_CODE();
-
     ASSERT_EXCLUSIVE_CDDATA;
 
-    //
-    //  REMOVE - a storage device is now gone.  We either got
-    //  QUERY'd and said yes OR got a SURPRISE OR a storage
-    //  stack failed to spin back up from a sleep/stop state
-    //  (the only case in which this will be the first warning).
-
-    //  Note that it is entirely unlikely that we will be around
-    //  for a REMOVE in the first two cases, as we try to intiate
-    //  dismount.
-
-    //  Acquire the global resource so that we can try to vaporize
-    //  the volume, and the vcb resource itself.
-
-    UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
-
-    //  The device will be going away.  Remove our lock and find
-    //  out if we ever had one in the first place.
-
-    Status = UDFUnlockVolumeInternal(Vcb, NULL);
-
-    //  If the volume had not been locked, we must invalidate the
-    //  volume to ensure it goes away properly.  The remove will
-    //  succeed.
-
-    if (!NT_SUCCESS(Status))
+    _SEH2_TRY
     {
+        UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
+        VcbHeld = TRUE;
 
-        UDFLockVcb(IrpContext, Vcb);
-
-        if (Vcb->VcbCondition != VcbDismountInProgress)
+        if (Surprise || !NT_SUCCESS(UDFUnlockVolumeInternal(Vcb, NULL)))
         {
-
-            UDFUpdateVcbCondition(Vcb, VcbInvalid);
+            UDFLockVcb(IrpContext, Vcb);
+            if (Vcb->VcbCondition != VcbDismountInProgress)
+                UDFUpdateVcbCondition(Vcb, VcbInvalid);
+            UDFUnlockVcb(IrpContext, Vcb);
         }
 
-        UDFUnlockVcb(IrpContext, Vcb);
-
-        Status = STATUS_SUCCESS;
+        Status = UDFPnpForwardSynchronous(Vcb, Irp);
+        VcbHeld = FALSE;
+        UDFCheckForDismountHeld(IrpContext, Vcb, TRUE);
     }
-
-    //  We need to pass this down before starting the dismount, which
-    //  could disconnect us immediately from the stack.
-
-    //  Get the next stack location, and copy over the stack location
-
-    IoCopyCurrentIrpStackLocationToNext(Irp);
-
-    //  Set up the completion routine
-
-    KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    IoSetCompletionRoutine(Irp, UDFPnpCompletionRoutine, &Event, TRUE, TRUE, TRUE);
-
-    //  Send the request and wait.
-
-    Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
-
-    if (Status == STATUS_PENDING)
+    _SEH2_FINALLY
     {
-
-        (VOID) KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-
-        Status = Irp->IoStatus.Status;
+        if (VcbHeld)
+            UDFReleaseVcb(IrpContext, Vcb);
+        UDFReleaseUdfData(IrpContext);
     }
-
-    // Now make our dismount happen.  This may not vaporize the
-    // Vcb, of course, since there could be any number of handles
-    // outstanding if we were not preceeded by a QUERY.
-
-    // PnP will take care of disconnecting this stack if we
-    // couldn't get off of it immediately.
-
-    VcbPresent = UDFCheckForDismount(IrpContext, Vcb, TRUE);
-
-    //  Release the Vcb if it could still remain.
-
-    if (VcbPresent)
-    {
-
-        UDFReleaseVcb(IrpContext, Vcb);
-    }
-    else
-    {
-        _Analysis_assume_lock_not_held_(Vcb->VcbResource);
-    }
-
-    UDFReleaseUdfData(IrpContext);
-
-    // Cleanup our IrpContext and complete the IRP.
+    _SEH2_END;
 
     UDFCompleteRequest(IrpContext, Irp, Status);
-
-    return Status;
-}
-
-_Requires_lock_held_(_Global_critical_region_)
-    _Releases_nonreentrant_lock_(UdfData.DataResource) NTSTATUS
-    UDFPnpSurpriseRemove(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp, _Inout_ PVCB Vcb)
-
-/*++
-
-Routine Description:
-
-    This routine handles the PnP surprise remove operation.  This is another
-    type of notification that the underlying storage device for the volume we
-    have is gone, and is excellent indication that the volume will never reappear.
-    The filesystem is responsible for initiation or completion the dismount.
-
-    For the most part, only "real" drivers care about the distinction of a
-    surprise remove, which is a result of our noticing that a user (usually)
-    physically reached into the machine and pulled something out.
-
-    Surprise will be followed by a Remove when all references have been shut down.
-
-Arguments:
-
-    Irp - Supplies the Irp to process
-
-    Vcb - Supplies the volume being removed.
-
-Return Value:
-
-    NTSTATUS - The return status for the operation
-
---*/
-
-{
-    NTSTATUS Status;
-    KEVENT Event;
-    BOOLEAN VcbPresent = TRUE;
-
-    PAGED_CODE();
-
-    ASSERT_EXCLUSIVE_CDDATA;
-
-    //  SURPRISE - a device was physically yanked away without
-    //  any warning.  This means external forces.
-
-    UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
-
-    //  Invalidate the volume right now.
-
-    //  The intent here is to make every subsequent operation
-    //  on the volume fail and grease the rails toward dismount.
-    //  By definition there is no going back from a SURPRISE.
-
-    UDFLockVcb(IrpContext, Vcb);
-
-    if (Vcb->VcbCondition != VcbDismountInProgress)
-    {
-
-        UDFUpdateVcbCondition(Vcb, VcbInvalid);
-    }
-
-    UDFUnlockVcb(IrpContext, Vcb);
-
-    //  We need to pass this down before starting the dismount, which
-    //  could disconnect us immediately from the stack.
-
-    //  Get the next stack location, and copy over the stack location
-
-    IoCopyCurrentIrpStackLocationToNext(Irp);
-
-    //
-    //  Set up the completion routine
-    //
-
-    KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    IoSetCompletionRoutine(Irp, UDFPnpCompletionRoutine, &Event, TRUE, TRUE, TRUE);
-
-    //  Send the request and wait.
-
-    Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
-
-    if (Status == STATUS_PENDING)
-    {
-
-        (VOID) KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-
-        Status = Irp->IoStatus.Status;
-    }
-
-    //  Now make our dismount happen.  This may not vaporize the
-    //  Vcb, of course, since there could be any number of handles
-    //  outstanding since this is an out of band notification.
-
-    VcbPresent = UDFCheckForDismount(IrpContext, Vcb, TRUE);
-
-    //  Release the Vcb if it could still remain.
-
-    if (VcbPresent)
-    {
-
-        UDFReleaseVcb(IrpContext, Vcb);
-    }
-    else
-    {
-        _Analysis_assume_lock_not_held_(Vcb->VcbResource);
-    }
-
-    UDFReleaseUdfData(IrpContext);
-
-    // Cleanup our IrpContext and complete the IRP.
-
-    UDFCompleteRequest(IrpContext, Irp, Status);
-
     return Status;
 }
 
@@ -608,6 +349,8 @@ Return Value:
 
 {
     NTSTATUS Status;
+    BOOLEAN GlobalHeld = TRUE;
+    BOOLEAN VcbHeld = FALSE;
 
     PAGED_CODE();
 
@@ -627,40 +370,29 @@ Return Value:
     // with respect to the Vcb getting torn apart - merely referencing
     // the volume device object is insufficient to keep us intact.
 
-    UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
-    UDFReleaseUdfData(IrpContext);
-
-    // Unlock the volume.  This is benign if we never had seen
-    // a QUERY.
-
-    (VOID) UDFUnlockVolumeInternal(Vcb, NULL);
-
-    UDFReleaseVcb(IrpContext, Vcb);
-
-    //  Send the request.  The underlying driver will complete the
-    //  IRP.  Since we don't need to be in the way, simply ellide
-    //  ourselves out of the IRP stack.
-
-    IoSkipCurrentIrpStackLocation(Irp);
-
-    Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
+    // FastFAT keeps the VCB held until the lower dispatch returns.
+    _SEH2_TRY
+    {
+        UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
+        VcbHeld = TRUE;
+        UDFReleaseUdfData(IrpContext);
+        GlobalHeld = FALSE;
+        // Benign when no query-remove preceded this cancel.
+        (VOID) UDFUnlockVolumeInternal(Vcb, NULL);
+        IoSkipCurrentIrpStackLocation(Irp);
+        Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
+    }
+    _SEH2_FINALLY
+    {
+        if (VcbHeld)
+            UDFReleaseVcb(IrpContext, Vcb);
+        if (GlobalHeld)
+            UDFReleaseUdfData(IrpContext);
+    }
+    _SEH2_END;
 
     UDFCompleteRequest(IrpContext, NULL, STATUS_SUCCESS);
 
     return Status;
 }
 
-//  Local support routine
-NTSTATUS
-NTAPI
-UDFPnpCompletionRoutine(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp, IN PVOID Contxt)
-{
-    PKEVENT Event = (PKEVENT)Contxt;
-
-    KeSetEvent(Event, 0, FALSE);
-
-    return STATUS_MORE_PROCESSING_REQUIRED;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-    UNREFERENCED_PARAMETER(Contxt);
-}

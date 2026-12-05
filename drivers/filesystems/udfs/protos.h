@@ -20,6 +20,14 @@
 
 #include "mem.h"
 
+// Existing UDF extent iterator, also used by direct retrieval-pointer output.
+uint32
+UDFNextExtentToLba(IN PVCB Vcb,
+                   IN PEXTENT_MAP Extent,
+                   OUT PSIZE_T AvailLength,
+                   OUT uint32 *Flags,
+                   OUT uint32 *Index);
+
 //  Type of opens.  FilObSup.c depends on this order.
 
 typedef enum _TYPE_OF_OPEN
@@ -53,9 +61,6 @@ _When_(return == UnopenedFileObject, _At_(*Fcb, _Post_null_))
         _When_(return == UnopenedFileObject, _At_(*Ccb, _Post_null_))
             _When_(return != UnopenedFileObject, _At_(Ccb, _Outptr_)) TYPE_OF_OPEN
     UDFDecodeFileObject(_In_ PFILE_OBJECT FileObject, PFCB *Fcb, PCCB *Ccb);
-
-TYPE_OF_OPEN
-UDFFastDecodeFileObject(_In_ PFILE_OBJECT FileObject, _Out_ PFCB *Fcb);
 
 /*************************************************************************
 * Prototypes for the file create.cpp
@@ -168,6 +173,30 @@ UDFFastIoCheckIfPossible(IN PFILE_OBJECT FileObject,
                          OUT PIO_STATUS_BLOCK IoStatus,
                          IN PDEVICE_OBJECT DeviceObject);
 
+#if defined(UDFS_EXPERIMENTAL_FAST_READ) && UDFS_EXPERIMENTAL_FAST_READ
+BOOLEAN NTAPI
+UDFFastReadCached(IN PFILE_OBJECT FileObject,
+                  IN PLARGE_INTEGER FileOffset,
+                  IN ULONG Length,
+                  IN BOOLEAN Wait,
+                  IN ULONG LockKey,
+                  OUT PVOID Buffer,
+                  OUT PIO_STATUS_BLOCK IoStatus,
+                  IN PDEVICE_OBJECT DeviceObject);
+#endif
+
+#if defined(UDFS_EXPERIMENTAL_FAST_WRITE) && UDFS_EXPERIMENTAL_FAST_WRITE
+BOOLEAN NTAPI
+UDFFastWriteCached(IN PFILE_OBJECT FileObject,
+                   IN PLARGE_INTEGER FileOffset,
+                   IN ULONG Length,
+                   IN BOOLEAN Wait,
+                   IN ULONG LockKey,
+                   IN PVOID Buffer,
+                   OUT PIO_STATUS_BLOCK IoStatus,
+                   IN PDEVICE_OBJECT DeviceObject);
+#endif
+
 FAST_IO_POSSIBLE
 NTAPI
 UDFIsFastIoPossible(IN PFCB Fcb);
@@ -186,9 +215,6 @@ UDFFastIoQueryStdInfo(IN PFILE_OBJECT FileObject,
                       OUT PIO_STATUS_BLOCK IoStatus,
                       IN PDEVICE_OBJECT DeviceObject);
 
-extern VOID NTAPI
-UDFFastIoRelCreateSec(IN PFILE_OBJECT FileObject);
-
 extern BOOLEAN NTAPI
 UDFAcqLazyWrite(IN PVOID Context, IN BOOLEAN Wait);
 
@@ -201,44 +227,12 @@ UDFAcqReadAhead(IN PVOID Context, IN BOOLEAN Wait);
 extern VOID NTAPI
 UDFRelReadAhead(IN PVOID Context);
 
-VOID NTAPI
-UDFDriverUnload(IN PDRIVER_OBJECT DriverObject);
-
 extern BOOLEAN NTAPI
 UDFFastIoQueryNetInfo(IN PFILE_OBJECT FileObject,
                       IN BOOLEAN Wait,
                       OUT struct _FILE_NETWORK_OPEN_INFORMATION *Buffer,
                       OUT PIO_STATUS_BLOCK IoStatus,
                       IN PDEVICE_OBJECT DeviceObject);
-
-extern BOOLEAN NTAPI
-UDFFastIoMdlRead(IN PFILE_OBJECT FileObject,
-                 IN PLARGE_INTEGER FileOffset,
-                 IN ULONG Length,
-                 IN ULONG LockKey,
-                 OUT PMDL *MdlChain,
-                 OUT PIO_STATUS_BLOCK IoStatus,
-                 IN PDEVICE_OBJECT DeviceObject);
-
-extern BOOLEAN
-UDFFastIoMdlReadComplete(IN PFILE_OBJECT FileObject,
-                         OUT PMDL MdlChain,
-                         IN PDEVICE_OBJECT DeviceObject);
-
-extern BOOLEAN NTAPI
-UDFFastIoPrepareMdlWrite(IN PFILE_OBJECT FileObject,
-                         IN PLARGE_INTEGER FileOffset,
-                         IN ULONG Length,
-                         IN ULONG LockKey,
-                         OUT PMDL *MdlChain,
-                         OUT PIO_STATUS_BLOCK IoStatus,
-                         IN PDEVICE_OBJECT DeviceObject);
-
-extern BOOLEAN NTAPI
-UDFFastIoMdlWriteComplete(IN PFILE_OBJECT FileObject,
-                          IN PLARGE_INTEGER FileOffset,
-                          OUT PMDL MdlChain,
-                          IN PDEVICE_OBJECT DeviceObject);
 
 NTSTATUS
 NTAPI
@@ -252,33 +246,11 @@ UDFFastIoRelModWrite(IN PFILE_OBJECT FileObject,
                      IN PERESOURCE ResourceToRelease,
                      IN PDEVICE_OBJECT DeviceObject);
 
-extern NTSTATUS NTAPI
+NTSTATUS NTAPI
 UDFFastIoAcqCcFlush(IN PFILE_OBJECT FileObject, IN PDEVICE_OBJECT DeviceObject);
 
 extern NTSTATUS NTAPI
 UDFFastIoRelCcFlush(IN PFILE_OBJECT FileObject, IN PDEVICE_OBJECT DeviceObject);
-
-BOOLEAN
-NTAPI
-UDFFastIoCopyRead(IN PFILE_OBJECT FileObject,
-                  IN PLARGE_INTEGER FileOffset,
-                  IN ULONG Length,
-                  IN BOOLEAN Wait,
-                  IN ULONG LockKey,
-                  IN PVOID Buffer,
-                  OUT PIO_STATUS_BLOCK IoStatus,
-                  IN PDEVICE_OBJECT DeviceObject);
-
-BOOLEAN
-NTAPI
-UDFFastIoCopyWrite(IN PFILE_OBJECT FileObject,
-                   IN PLARGE_INTEGER FileOffset,
-                   IN ULONG Length,
-                   IN BOOLEAN Wait,
-                   IN ULONG LockKey,
-                   IN PVOID Buffer,
-                   OUT PIO_STATUS_BLOCK IoStatus,
-                   IN PDEVICE_OBJECT DeviceObject);
 
 /*************************************************************************
 * Prototypes for the file fileinfo.cpp
@@ -386,21 +358,7 @@ UDFSetRenameInfo(IN PIRP_CONTEXT IrpContext,
                  IN PFILE_RENAME_INFORMATION PtrBuffer);
 
 NTSTATUS
-UDFStoreFileId(IN PVCB Vcb, IN PCCB Ccb, IN PUDF_FILE_INFO fi, IN FILE_ID FileId);
-
-NTSTATUS
 UDFRemoveFileId(IN PVCB Vcb, IN FILE_ID FileId);
-
-#define UDFRemoveFileId__(Vcb, fi) UDFRemoveFileId(Vcb, UDFGetNTFileId(Vcb, fi));
-
-extern VOID
-UDFReleaseFileIdCache(IN PVCB Vcb);
-
-NTSTATUS
-UDFGetOpenParamsByFileId(IN PVCB Vcb,
-                         IN FILE_ID FileId,
-                         OUT PUNICODE_STRING *FName,
-                         OUT BOOLEAN *CaseSens);
 
 NTSTATUS
 UDFHardLink(IN PIRP_CONTEXT IrpContext,
@@ -420,14 +378,14 @@ UDFFlushBuffers(PDEVICE_OBJECT DeviceObject, // the logical volume device object
 extern NTSTATUS
 UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp);
 
-ULONG
+VOID
 UDFFlushAFile(IN PIRP_CONTEXT IrpContext,
               IN PFCB Fcb,
               IN PCCB Ccb,
               OUT PIO_STATUS_BLOCK PtrIoStatus,
               IN ULONG FlushFlags);
 
-ULONG
+VOID
 UDFFlushADirectory(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN PUDF_FILE_INFO FI,
@@ -439,12 +397,6 @@ UDFFlushVolume(PIRP_CONTEXT IrpContext, PVCB Vcb, ULONG FlushFlags);
 
 extern NTSTATUS NTAPI
 UDFFlushCompletion(PDEVICE_OBJECT PtrDeviceObject, PIRP Irp, PVOID Context);
-
-extern BOOLEAN
-UDFFlushIsBreaking(IN PVCB Vcb, IN ULONG FlushFlags);
-
-extern VOID
-UDFFlushTryBreak(IN PVCB Vcb);
 
 /*************************************************************************
 * Prototypes for the file fscntrl.cpp
@@ -473,6 +425,10 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb);
 
 NTSTATUS
 UDFRecoverDirtyVolumeBeforeLoad(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb);
+
+BOOLEAN
+UDFCloseResidualStream(PIRP_CONTEXT IrpContext, PVCB Vcb,
+                       PUDF_FILE_INFO *Slot, ULONG Bit);
 
 VOID
 UDFCloseResidual(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb);
@@ -505,6 +461,9 @@ UDFDismountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp);
 
 extern NTSTATUS
 UDFGetVolumeBitmap(IN PIRP_CONTEXT IrpContext, IN PIRP Irp);
+
+NTSTATUS
+UDFCaptureFsctlStart(IN PIRP_CONTEXT IrpContext, IN PIRP Irp);
 
 extern NTSTATUS
 UDFGetRetrievalPointers(IN PIRP_CONTEXT IrpContext, IN PIRP Irp);
@@ -584,16 +543,8 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
                         _Inout_ PIRP Irp,
                         _In_ NTSTATUS ExceptionCode);
 
-extern PtrUDFObjectName UDFAllocateObjectName(VOID);
-
-extern VOID
-UDFReleaseObjectName(PtrUDFObjectName PtrObjectName);
-
 PCCB
 UDFCreateCcb();
-
-VOID
-UDFDeallocateCcb(PCCB Ccb);
 
 VOID
 UDFDeleteCcb(PCCB Ccb);
@@ -697,7 +648,7 @@ UDFCreateFcb(_In_ PIRP_CONTEXT IrpContext,
 VOID
 UDFDeleteFcb(_In_opt_ PIRP_CONTEXT IrpContext, _In_ PFCB Fcb);
 
-VOID
+NTSTATUS
 UDFInsertFcbIntoTable(_In_ PIRP_CONTEXT IrpContext, _In_ PFCB Fcb);
 
 _Ret_valid_ PIRP_CONTEXT
@@ -705,6 +656,16 @@ UDFCreateIrpContext(_In_ PIRP Irp, _In_ BOOLEAN Wait);
 
 VOID
 UDFCleanupIrpContext(_In_ PIRP_CONTEXT IrpContext, _In_ BOOLEAN Post);
+
+BOOLEAN UDFVolumeHasPostedRequests(PVCB Vcb);
+BOOLEAN UDFTryClosePostedAdmission(PVCB Vcb);
+NTSTATUS UDFReserveDeferredWrite(PIRP_CONTEXT IrpContext);
+NTSTATUS UDFReferenceDirectRequest(PDEVICE_OBJECT DeviceObject, UCHAR MajorFunction,
+                                   PFILE_OBJECT FileObject, BOOLEAN PagingIo,
+                                   PVOLUME_DEVICE_OBJECT *Volume);
+VOID UDFDereferenceDirectRequest(PVOLUME_DEVICE_OBJECT Volume, BOOLEAN Recheck);
+VOID UDFInitializeDirectRundown(PVOLUME_DEVICE_OBJECT Volume);
+VOID UDFRecheckPostedDismount(PVOLUME_DEVICE_OBJECT VolDo);
 
 VOID
 UDFCompleteRequest(_Inout_opt_ PIRP_CONTEXT IrpContext OPTIONAL,
@@ -719,6 +680,9 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
 
 VOID NTAPI
 UDFFspDispatch(PVOID Context);
+
+NTSTATUS
+UDFDispatchRequest(PIRP_CONTEXT IrpContext, PIRP Irp);
 
 VOID
 UDFInitializeVCB(_In_ PIRP_CONTEXT IrpContext,
@@ -737,28 +701,12 @@ UDFGetRegParameter(IN PVCB Vcb, IN PCWSTR Name, IN ULONG DefValue);
 VOID
 UDFDeleteVCB(PIRP_CONTEXT IrpContext, PVCB Vcb);
 
-extern VOID
-UDFInitializeStackIrpContextFromLite(OUT PIRP_CONTEXT IrpContext,
-                                     IN PIRP_CONTEXT_LITE IrpContextLite);
-
-extern ULONG
-UDFIsResourceAcquired(IN PERESOURCE Resource);
-
-extern BOOLEAN
-UDFAcquireResourceExclusiveWithCheck(IN PERESOURCE Resource);
-
-extern BOOLEAN
-UDFAcquireResourceSharedWithCheck(IN PERESOURCE Resource);
-
 extern NTSTATUS NTAPI
 UDFFilterCallbackAcquireForCreateSection(IN PFS_FILTER_CALLBACK_DATA CallbackData,
                                          IN PVOID *CompletionContext);
 
-_When_(RaiseOnError || return, _At_(Fcb->FileLock, _Post_notnull_))
-    _When_(RaiseOnError, _At_(IrpContext, _Pre_notnull_)) BOOLEAN
-    UDFCreateFileLock(_In_opt_ PIRP_CONTEXT IrpContext,
-                      _Inout_ PFCB Fcb,
-                      _In_ BOOLEAN RaiseOnError);
+VOID NTAPI
+UDFFastIoRelSection(IN PFILE_OBJECT FileObject);
 
 /*************************************************************************
 * Prototypes for the file NameSup.cpp
@@ -792,6 +740,10 @@ UDFMapUserBuffer(PIRP Irp);
 NTSTATUS
 UDFLockUserBuffer(PIRP_CONTEXT IrpContext, ULONG BufferLength, LOCK_OPERATION LockOperation);
 
+NTSTATUS
+UDFClampDasdTransfer(PFCB Fcb, PCCB Ccb, LONGLONG StartingOffset,
+                     PULONG ByteCount, BOOLEAN IsWrite);
+
 extern NTSTATUS
 UDFUnlockCallersBuffer(PIRP_CONTEXT IrpContext, PIRP Irp, PVOID SystemBuffer);
 
@@ -805,14 +757,6 @@ UDFCheckAccessRights(PFILE_OBJECT FileObject,
                      PCCB Ccb,
                      ACCESS_MASK DesiredAccess,
                      USHORT ShareAccess);
-
-extern NTSTATUS
-UDFSetAccessRights(PFILE_OBJECT FileObject,
-                   PACCESS_STATE AccessState,
-                   PFCB Fcb,
-                   PCCB Ccb,
-                   ACCESS_MASK DesiredAccess,
-                   USHORT ShareAccess);
 
 /*************************************************************************
 * Prototypes for the file Shutdown.cpp
@@ -850,8 +794,12 @@ UDFPerformVerify(IN PIRP_CONTEXT IrpContext, IN PIRP Irp, IN PDEVICE_OBJECT Devi
 BOOLEAN
 UDFCheckForDismount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN Force);
 
+/* Consumes the caller's exclusive VCB acquisition, even on exception. */
 BOOLEAN
-UDFDismountVcb(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN IN BOOLEAN FlushBeforeDismount);
+UDFCheckForDismountHeld(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN Force);
+
+VOID
+UDFDismountVcb(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT PBOOLEAN VcbPresent);
 
 NTSTATUS
 UDFCompareVcb(IN PIRP_CONTEXT IrpContext, IN PVCB OldVcb, IN PVCB NewVcb, IN BOOLEAN PhysicalOnly);
@@ -887,16 +835,6 @@ UDFDeferredWriteCallBack(VOID *Context1,  // Should be IrpContext
                          VOID *Context2); // Should be Irp
 
 extern VOID
-UDFPurgeCacheEx_(PFCB Fcb,
-                 LONGLONG Offset,
-                 LONGLONG Length,
-                 //#ifndef ALLOW_SPARSE
-                 BOOLEAN CanWait,
-                 //#endif ALLOW_SPARSE
-                 PVCB Vcb,
-                 PFILE_OBJECT FileObject);
-
-extern VOID
 UDFSetModified(IN PVCB Vcb);
 
 extern VOID
@@ -905,23 +843,11 @@ UDFPreClrModified(IN PVCB Vcb);
 extern VOID
 UDFClrModified(IN PVCB Vcb);
 
-/*#ifdef ALLOW_SPARSE
-  #define UDFZeroDataEx(Fcb, Offset, Length, CanWait) \
-      UDFPurgeCacheEx_(Fcb, Offset, Length)
-  #define UDFPurgeCacheEx(Fcb, Offset, Length, CanWait) \
-      UDFPurgeCacheEx_(Fcb, Offset, Length)
-#else // ALLOW_SPARSE*/
-#define UDFZeroDataEx(Fcb, Offset, Length, CanWait, Vcb, FileObject)                               \
-    UDFPurgeCacheEx_(Fcb, Offset, Length, CanWait, Vcb, FileObject)
-#define UDFPurgeCacheEx(Fcb, Offset, Length, CanWait, Vcb, FileObject)                             \
-    UDFPurgeCacheEx_(Fcb, Offset, Length, CanWait, Vcb, FileObject)
-//#endif //ALLOW_SPARSE
-
 BOOLEAN
 UDFZeroData(IN PVCB Vcb,
             IN PFILE_OBJECT FileObject,
-            IN ULONG StartingZero,
-            IN ULONG ByteCount,
+            IN LONGLONG StartingZero,
+            IN LONGLONG ByteCount,
             IN BOOLEAN CanWait);
 
 NTSTATUS
@@ -1160,10 +1086,8 @@ UDFIsStreamsSupported(_In_ PVCB Vcb)
 }
 
 VOID
-UDFFinishIoAtEof(IN PFCB Fcb);
-
-BOOLEAN
-UDFWaitForIoAtEof(IN PFCB Fcb, IN LONGLONG FileOffset, IN ULONG Length);
+UDFInitializeFileCacheMap(PIRP_CONTEXT IrpContext, PFILE_OBJECT FileObject,
+                          PFCB Fcb, BOOLEAN ReadAhead);
 
 VOID
 UDFPrePostIrp(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp);
@@ -1207,5 +1131,9 @@ UDFPagingFileIo(_In_ PIRP_CONTEXT IrpContext,
                 _In_ PFCB Fcb,
                 _In_ LONGLONG StartingOffset,
                 _In_ ULONG ByteCount);
+
+NTSTATUS
+UDFBitmapPagingIo(PIRP_CONTEXT IrpContext, PFCB Fcb,
+                  LONGLONG StartingOffset, ULONG ByteCount);
 
 #endif // _UDF_PROTOS_H_

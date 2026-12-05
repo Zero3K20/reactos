@@ -70,7 +70,7 @@ int64
 UDFGetExtentLength(IN PEXTENT_MAP Extent); // Extent array
 
 // convert compressed Unicode to standard
-VOID
+NTSTATUS
 UDFDecompressUnicode(IN OUT PUNICODE_STRING UName,
                      IN uint8 *CS0,
                      IN SIZE_T Length,
@@ -157,37 +157,9 @@ UDFOpenFileInfoFromDirContext(IN PIRP_CONTEXT IrpContext,
 // calculate file mapping length (in bytes) including ZERO-terminator
 uint32
 UDFGetMappingLength(IN PEXTENT_MAP Extent);
-// merge 2 sequencial file mappings
-PEXTENT_MAP
-__fastcall UDFMergeMappings(IN PEXTENT_MAP Extent, IN PEXTENT_MAP Extent2);
-
-// build file mapping according to ShortAllocDesc (SHORT_AD) array
-PEXTENT_MAP
-UDFShortAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
-                           IN PVCB Vcb,
-                           IN uint32 PartNum,
-                           IN PSHORT_AD AllocDesc,
-                           IN uint32 AllocDescLength,
-                           IN uint32 SubCallCount,
-                           OUT PEXTENT_INFO AllocLoc);
-
-// build file mapping according to LongAllocDesc (LONG_AD) array
-PEXTENT_MAP
-UDFLongAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
-                          IN PVCB Vcb,
-                          IN PLONG_AD AllocDesc,
-                          IN uint32 AllocDescLength,
-                          IN uint32 SubCallCount,
-                          OUT PEXTENT_INFO AllocLoc);
-
-// build file mapping according to ExtendedAllocDesc (EXT_AD) array
-PEXTENT_MAP
-UDFExtAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
-                         IN PVCB Vcb,
-                         IN PEXT_AD AllocDesc,
-                         IN uint32 AllocDescLength,
-                         IN uint32 SubCallCount,
-                         OUT PEXTENT_INFO AllocLoc);
+// Append a terminated mapping; neither input is consumed on returned failure.
+BOOLEAN
+UDFTryMergeMappings(IN OUT PEXTENT_MAP *Extent, IN PEXTENT_MAP Extent2);
 
 // build file mapping according to (Extended)FileEntry
 PEXTENT_MAP
@@ -363,8 +335,8 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
 );
 
 #ifdef UDF_TRACK_ALLOC_FREE_EXTENT
-#define UDFAllocFreeExtent(v, l, ss, sl, e, af)                                                    \
-    UDFAllocFreeExtent_(v, l, ss, sl, e, af, UDF_BUG_CHECK_ID, __LINE__)
+#define UDFAllocFreeExtent(c, v, l, ss, sl, e, af)                                                    \
+    UDFAllocFreeExtent_(c, v, l, ss, sl, e, af, UDF_BUG_CHECK_ID, __LINE__)
 #else //UDF_TRACK_ALLOC_FREE_EXTENT
 #define UDFAllocFreeExtent(c, v, l, ss, sl, e, af) UDFAllocFreeExtent_(c, v, l, ss, sl, e, af)
 #endif //UDF_TRACK_ALLOC_FREE_EXTENT
@@ -373,6 +345,7 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
 uint32 __fastcall UDFGetPartFreeSpace(IN PVCB Vcb, IN uint32 partNum);
 
 #define UDF_PREALLOC_CLASS_DIR 0x00
+#define UDF_PREALLOC_CACHE_ENTRIES 32
 
 // try to find cached allocation
 NTSTATUS
@@ -391,6 +364,9 @@ UDFStoreCachedAllocation(IN PVCB Vcb,
 // discard all cached allocations
 NTSTATUS
 UDFFlushAllCachedAllocations(IN PVCB Vcb, IN uint32 AllocClass);
+
+void
+UDFAbandonCachedAllocations(IN PVCB Vcb);
 
 // allocate space for FE
 NTSTATUS
@@ -571,6 +547,17 @@ UDFZeroExtent(IN PIRP_CONTEXT IrpContext,
 uint32 __fastcall UDFPartStart(PVCB Vcb, uint32 PartNum);
 uint32 __fastcall UDFPartEnd(PVCB Vcb, uint32 PartNum);
 
+// Ordinary fixed-disk staged growth admission (shared with embedded replay).
+#ifdef UDF_ALLOW_FRAG_AD
+BOOLEAN
+UDFCanStageExtentGrowth(PVCB Vcb, uint32 PartNum, int64 Length,
+                         BOOLEAN AlwaysInIcb, PEXTENT_INFO ExtInfo);
+// Requires successful admission and valid sector geometry.
+NTSTATUS
+UDFGrowOrdinaryExtent(PIRP_CONTEXT IrpContext, PVCB Vcb, uint32 PartNum,
+                      int64 Length, BOOLEAN AlwaysInIcb, PEXTENT_INFO ExtInfo);
+#endif
+
 // resize extent & associated mapping
 NTSTATUS
 UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
@@ -658,6 +645,9 @@ UDFWriteFile__(IN PIRP_CONTEXT IrpContext,
                OUT PSIZE_T WrittenBytes);
 
 // mark file as deleted & decrease file link counter.
+VOID
+UDFLatchDeleteFailure(PVCB Vcb, NTSTATUS Status);
+
 NTSTATUS
 UDFUnlinkFile__(IN PIRP_CONTEXT IrpContext,
                 IN PVCB Vcb,
@@ -695,6 +685,13 @@ UDFOpenRootFile__(IN PIRP_CONTEXT IrpContext,
                   IN PVCB Vcb,
                   IN lb_addr *RootLoc,
                   OUT PUDF_FILE_INFO FileInfo);
+
+// Predict a stream-owner refusal before detaching the specified FCB.
+BOOLEAN
+UDFCanRetireStreamOwner(PUDF_FILE_INFO FileInfo, PFCB DetachingFcb);
+
+BOOLEAN
+UDFCanRetireFileOwner(PVCB Vcb, PUDF_FILE_INFO FileInfo, PFCB DetachingFcb);
 
 // free all memory blocks referenced by given FileInfo
 uint32
@@ -748,7 +745,7 @@ UDFReadDirectoryAppend(PIRP_CONTEXT IrpContext,
                        int8 *Buffer);
 BOOLEAN
 UDFDirectoryAppendPending(PUDF_FILE_INFO FileInfo);
-VOID
+NTSTATUS
 UDFDirectoryAppendFECommitted(PUDF_FILE_INFO FileInfo);
 BOOLEAN
 UDFReleaseDirectoryAppend(PVCB Vcb, PUDF_DATALOC_INFO Dloc);
@@ -966,9 +963,10 @@ UDFOpenMetadataFile(IN PIRP_CONTEXT IrpContext,
                     IN uint32 PhysRef,
                     IN uint32 FELbn,
                     IN uint8 FileType,
+                    IN ULONG Bit,
                     OUT PUDF_FILE_INFO *FileInfo);
 
-void
+BOOLEAN
 UDFReleaseMetadata(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb);
 
 // get volume free space
@@ -1039,6 +1037,10 @@ UDFUpdateVolIdent(IN PIRP_CONTEXT IrpContext,
 uint32 __fastcall crc32(IN uint8 *s, IN uint32 len);
 // calculate a 16-bit CRC checksum using ITU-T V.41 polynomial
 uint16 __fastcall UDFCrc(IN uint8 *Data, IN SIZE_T Size, IN uint16 Crc);
+
+// Validate an already-read tagged sector without performing I/O.
+BOOLEAN
+UDFTaggedSectorValid(IN PVCB Vcb, IN const int8 *Buf, IN uint32 Location);
 
 // read the first block of a tagged descriptor & check it
 NTSTATUS
@@ -1163,17 +1165,21 @@ UDFReleaseDloc(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
 //
 NTSTATUS
 UDFStoreDloc(IN PVCB Vcb, IN PUDF_FILE_INFO fi, IN uint32 Lba);
+NTSTATUS
+UDFStoreNewDloc(IN PVCB Vcb, IN PUDF_FILE_INFO fi, IN uint32 Lba);
 //
+BOOLEAN
+UDFBeginDlocRetirement(PVCB Vcb, PUDF_FILE_INFO FileInfo);
 NTSTATUS
 UDFRemoveDloc(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
 //
 NTSTATUS
 UDFUnlinkDloc(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
 //
-void
+NTSTATUS
 UDFFreeDloc(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
 //
-void
+NTSTATUS
 UDFRelocateDloc(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN uint32 NewLba);
 //
 void
@@ -1236,6 +1242,10 @@ UDFModifyVAT(IN PVCB Vcb, IN uint32 Lba, IN uint32 Length);
 NTSTATUS
 UDFUpdateVAT(IN void *_Vcb, IN uint32 Lba, IN uint32 *RelocTab, IN uint32 BCount);
 //
+NTSTATUS
+UDFPlanAllocDescs(IN uint32 SectorSize, IN uint32 InitSz, IN uint32 Stride,
+                  IN uint32 Count, OUT uint32 *Length, OUT uint32 *Blocks);
+
 NTSTATUS
 __fastcall UDFUnPackMapping(IN PVCB Vcb,
                             IN PEXTENT_INFO ExtInfo); // Extent array
@@ -1400,7 +1410,8 @@ UDFDirIndex(IN PDIR_INDEX_HDR hDirNdx, IN uint_di i);
 
 extern const char hexChar[];
 
-BOOLEAN
-__fastcall UDFCheckArea(PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN lba_t LBA, IN uint32 BCount);
+NTSTATUS
+__fastcall UDFCheckArea(PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN lba_t LBA,
+                        IN uint32 BCount, OUT PBOOLEAN Good);
 
 #endif // __UDF_STRUCT_SUPPORT_H__

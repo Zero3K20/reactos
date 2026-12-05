@@ -25,20 +25,29 @@ static BOOLEAN
 UDFDirectoryAppendAllocated(PVCB Vcb, PUDF_DATALOC_INFO Dloc, int64 Offset, SIZE_T Length)
 {
     SIZE_T available;
-    uint32 flags, lba;
+    uint32 flags, lba, sectorOffset;
+    if (Offset < 0 || (uint64)Length > MAXLONGLONG - (uint64)Offset ||
+        !Vcb->SectorSize || !Dloc->DataLoc.Mapping)
+        return FALSE;
     while (Length)
     {
         lba = UDFExtentOffsetToLba(Vcb,
                                    Dloc->DataLoc.Mapping,
                                    Offset,
-                                   NULL,
+                                   &sectorOffset,
                                    &available,
                                    &flags,
                                    NULL);
-        if (lba == LBA_OUT_OF_EXTENT || !available ||
+        if (!lba || lba >= LBA_NOT_ALLOCATED || !available ||
+            sectorOffset >= Vcb->SectorSize ||
             (flags != EXTENT_RECORDED_ALLOCATED && flags != EXTENT_NOT_RECORDED_ALLOCATED))
             return FALSE;
         available = min(available, Length);
+        /* Check the last physical sector as well as the first. An extent
+         * with an overflowing LBA cannot back a deferred directory write. */
+        if (((uint64)sectorOffset + available - 1) / Vcb->SectorSize >=
+            (uint64)LBA_NOT_ALLOCATED - lba)
+            return FALSE;
         Offset += available;
         Length -= available;
     }
@@ -124,15 +133,16 @@ UDFEnsureDirectoryAppendBuffer(PVCB Vcb, UDF_DIR_APPEND_CACHE *Cache, ULONG Requ
 {
     ULONG capacity;
     int8 *buffer;
-    ASSERT(Required && Required <= UDF_DIR_APPEND_CAPACITY);
-    ASSERT(Cache->Length <= Cache->Capacity);
-    if (!Required || Required > UDF_DIR_APPEND_CAPACITY)
+    if (!Required || Required > UDF_DIR_APPEND_CAPACITY ||
+        Cache->Capacity > UDF_DIR_APPEND_CAPACITY ||
+        Cache->Length > Cache->Capacity ||
+        (!!Cache->Buffer != !!Cache->Capacity) || Required < Cache->Length)
         return FALSE;
     if (Cache->Buffer && Required <= Cache->Capacity)
         return TRUE;
     capacity = Cache->Capacity ? Cache->Capacity : 512;
     while (capacity < Required)
-        capacity *= 2;
+        capacity = min(capacity * 2, (ULONG)UDF_DIR_APPEND_CAPACITY);
     if (!UDFChargeDirectoryAppend(Vcb, (LONG)capacity))
         return FALSE;
     buffer = MyAllocatePool__(NonPagedPool, capacity);
@@ -177,7 +187,9 @@ UDFDirectoryAppendPending(PUDF_FILE_INFO FileInfo)
     BOOLEAN pending;
     if (!FileInfo || !FileInfo->Dloc || !(cache = FileInfo->Dloc->DirectoryAppend))
         return FALSE;
-    UDFAcquireResourceShared(&cache->Resource, TRUE);
+    /* A refused acquisition cannot prove that teardown is safe. */
+    if (!UDFAcquireResourceShared(&cache->Resource, TRUE))
+        return TRUE;
     pending = cache->Length != 0 || cache->InlineOwned;
     UDFReleaseResource(&cache->Resource);
     return pending;
@@ -191,25 +203,38 @@ UDFFlushDirectoryAppend(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileIn
     SIZE_T written = 0;
     if (!cache)
         return STATUS_SUCCESS;
-    UDFAcquireResourceExclusive(&cache->Resource, TRUE);
-    if (cache->Length)
+    if (!UDFAcquireResourceExclusive(&cache->Resource, TRUE))
+        return STATUS_CANT_WAIT;
+    _SEH2_TRY
     {
-        status = UDFWriteExtent(IrpContext,
-                                Vcb,
-                                &FileInfo->Dloc->DataLoc,
-                                cache->Offset,
-                                cache->Length,
-                                FALSE,
-                                cache->Buffer,
-                                &written);
-        if (NT_SUCCESS(status) && written != cache->Length)
-            status = STATUS_IO_DEVICE_ERROR;
-        if (NT_SUCCESS(status))
+        if (cache->Capacity > UDF_DIR_APPEND_CAPACITY || cache->Length > cache->Capacity ||
+            (!!cache->Buffer != !!cache->Capacity) ||
+            (cache->Length && (cache->Offset < 0 || cache->Offset > MAXLONGLONG - cache->Length ||
+                               FileInfo->Dloc->DataLoc.Offset ||
+                               FileInfo->Dloc->DataLoc.Length < cache->Offset + cache->Length)))
+            status = STATUS_FILE_CORRUPT_ERROR;
+        else if (cache->Length)
         {
-            cache->Length = 0;
-            UDFReturnDirectoryAppendBuffer(Vcb, cache);
+            status = UDFWriteExtent(IrpContext,
+                                    Vcb,
+                                    &FileInfo->Dloc->DataLoc,
+                                    cache->Offset,
+                                    cache->Length,
+                                    FALSE,
+                                    cache->Buffer,
+                                    &written);
+            if (status == STATUS_PENDING || (NT_SUCCESS(status) && written != cache->Length))
+                status = STATUS_IO_DEVICE_ERROR;
+            if (NT_SUCCESS(status))
+            {
+                cache->Length = 0;
+                UDFReturnDirectoryAppendBuffer(Vcb, cache);
+            }
         }
-        else
+    }
+    _SEH2_FINALLY
+    {
+        if (_SEH2_AbnormalTermination() || !NT_SUCCESS(status))
         {
             UDF_DIR_STAT(Vcb, 15);
             /* Keep the complete generation, including a possibly written
@@ -217,24 +242,32 @@ UDFFlushDirectoryAppend(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileIn
             FileInfo->Dloc->DataLoc.Modified = TRUE;
             FileInfo->Dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
         }
+        UDFReleaseResource(&cache->Resource);
     }
-    UDFReleaseResource(&cache->Resource);
+    _SEH2_END;
     return status;
 }
 
 /* Only the complete, successful parent FE write releases an inline
  * generation. A failed payload or FE write must keep the Dloc owner. */
-VOID
+NTSTATUS
 UDFDirectoryAppendFECommitted(PUDF_FILE_INFO FileInfo)
 {
     UDF_DIR_APPEND_CACHE *cache = FileInfo->Dloc->DirectoryAppend;
+    NTSTATUS status = STATUS_SUCCESS;
     if (!cache)
-        return;
-    UDFAcquireResourceExclusive(&cache->Resource, TRUE);
-    ASSERT(!cache->Length);
-    if (!cache->Length)
+        return STATUS_SUCCESS;
+    if (!UDFAcquireResourceExclusive(&cache->Resource, TRUE))
+        return STATUS_CANT_WAIT;
+    /* A new buffered generation must not be retired by an older FE write. */
+    if (cache->Length)
+        status = STATUS_CANT_WAIT;
+    else if (cache->Capacity > UDF_DIR_APPEND_CAPACITY || (!!cache->Buffer != !!cache->Capacity))
+        status = STATUS_FILE_CORRUPT_ERROR;
+    else
         cache->InlineOwned = FALSE;
     UDFReleaseResource(&cache->Resource);
+    return status;
 }
 
 /* Only FE-before-FID publication may buffer an overwrite in the suffix
@@ -303,7 +336,7 @@ UDFTryDirectoryAppendInternal(PIRP_CONTEXT IrpContext,
     UDF_DIR_APPEND_CACHE *cache = dloc->DirectoryAppend;
     PFILE_OBJECT fileObject = NULL;
     NTSTATUS status;
-    BOOLEAN eligible = FALSE;
+    BOOLEAN eligible = FALSE, drain = FALSE, changed = FALSE;
     int64 allocated;
 
     *Handled = FALSE;
@@ -321,13 +354,14 @@ UDFTryDirectoryAppendInternal(PIRP_CONTEXT IrpContext,
         (Offset == dloc->DataLoc.Length ||
          (!ReserveTombstone &&
           UDFMayBufferUnpublishedFids(IrpContext, Vcb, FileInfo, Offset, Length, Buffer))) &&
-        dloc->DirectoryCommitKnown && Offset >= dloc->DirectoryCommittedLength &&
-        (uint64)Offset + Length <= (uint64)allocated && dloc->DirIndex && !dloc->DataLoc.Offset &&
+        dloc->DataLoc.Length >= 0 && dloc->DirectoryCommitKnown &&
+        dloc->DirectoryCommittedLength >= 0 && Offset >= dloc->DirectoryCommittedLength &&
+        allocated >= 0 && (uint64)Offset + Length <= (uint64)allocated && dloc->DirIndex && !dloc->DataLoc.Offset &&
         FileInfo->Fcb && dloc->CommonFcb == FileInfo->Fcb &&
         FlagOn(FileInfo->Fcb->FcbState, FCB_STATE_IN_FCB_TABLE) &&
         Vcb->VcbCondition == VcbMounted && !Vcb->CDR_Mode && Vcb->SectorSize == 512 &&
         (Vcb->UdfRevision == 0x201 || Vcb->UdfRevision == 0x250) &&
-        Vcb->TargetDeviceObject->DeviceType == FILE_DEVICE_DISK &&
+        Vcb->TargetDeviceObject && Vcb->TargetDeviceObject->DeviceType == FILE_DEVICE_DISK &&
         !FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD) &&
         (ReserveTombstone ||
          (IrpContext->MajorFunction == IRP_MJ_CLEANUP && fileObject &&
@@ -362,55 +396,75 @@ UDFTryDirectoryAppendInternal(PIRP_CONTEXT IrpContext,
 #endif
     if (cache)
     {
-        UDFAcquireResourceShared(&cache->Resource, TRUE);
-        if (cache->Length && (!eligible || cache->Offset + cache->Length != Offset ||
-                              Length > UDF_DIR_APPEND_CAPACITY - cache->Length))
+        if (!UDFAcquireResourceShared(&cache->Resource, TRUE))
+            return STATUS_CANT_WAIT;
+        drain = cache->Length && (!eligible || cache->Length > UDF_DIR_APPEND_CAPACITY ||
+                                  cache->Offset < 0 ||
+                                  cache->Offset > MAXLONGLONG - cache->Length ||
+                                  cache->Offset + cache->Length != Offset ||
+                                  Length > UDF_DIR_APPEND_CAPACITY - cache->Length);
+        UDFReleaseResource(&cache->Resource);
+        if (drain)
         {
-            UDFReleaseResource(&cache->Resource);
             status = UDFFlushDirectoryAppend(IrpContext, Vcb, FileInfo);
             if (!NT_SUCCESS(status))
                 return status;
-        }
-        else
-        {
-            UDFReleaseResource(&cache->Resource);
         }
     }
     if (!eligible)
         return STATUS_SUCCESS;
     status = UDFOpenIntegrityForWrite(IrpContext, Vcb, FALSE);
+    if (status == STATUS_PENDING)
+        return STATUS_IO_DEVICE_ERROR;
     if (!NT_SUCCESS(status))
         return status;
     if (!cache && !(cache = UDFAllocateDirectoryAppend(Vcb, dloc)))
         return STATUS_SUCCESS; // Memory/budget failure preserves the old I/O path.
 
-    UDFAcquireResourceExclusive(&cache->Resource, TRUE);
-    if (!UDFEnsureDirectoryAppendBuffer(Vcb, cache, cache->Length + (ULONG)Length))
+    if (!UDFAcquireResourceExclusive(&cache->Resource, TRUE))
+        return STATUS_CANT_WAIT;
+    drain = FALSE;
+    _SEH2_TRY
+    {
+        /* Recheck the live generation after the shared-to-exclusive gap. */
+        if (cache->Capacity > UDF_DIR_APPEND_CAPACITY ||
+            cache->Length > cache->Capacity || (!!cache->Buffer != !!cache->Capacity))
+            status = STATUS_FILE_CORRUPT_ERROR;
+        else if (cache->Length && (cache->Offset < 0 ||
+                             cache->Offset > MAXLONGLONG - cache->Length ||
+                             cache->Offset + cache->Length != Offset ||
+                             Length > UDF_DIR_APPEND_CAPACITY - cache->Length))
+            status = STATUS_CANT_WAIT;
+        else if (!UDFEnsureDirectoryAppendBuffer(Vcb, cache, cache->Length + (ULONG)Length))
+            drain = TRUE;
+        else
+        {
+            if (!cache->Length)
+                cache->Offset = Offset;
+            changed = TRUE;
+            RtlCopyMemory(cache->Buffer + cache->Length, Buffer, Length);
+            cache->Length += (ULONG)Length;
+            dloc->DataLoc.Modified = TRUE;
+            dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
+            if ((uint64)Offset + Length > (uint64)dloc->DataLoc.Length)
+            {
+                UDFSetFileSize(FileInfo, Offset + Length);
+                dloc->DataLoc.Length = Offset + Length;
+            }
+            *WrittenBytes = Length;
+            *Handled = TRUE;
+            UDF_DIR_STAT(Vcb, 14);
+        }
+    }
+    _SEH2_FINALLY
     {
         UDFReleaseResource(&cache->Resource);
-        /* A failed resize keeps the old payload intact. Materialize it
-         * before scalar fallback can change the surrounding mapping/data.
-         * A failed drain retains ownership and is propagated, not hidden. */
-        return UDFFlushDirectoryAppend(IrpContext, Vcb, FileInfo);
+        if (_SEH2_AbnormalTermination() && changed)
+            UDFCowFail(Vcb, STATUS_IO_DEVICE_ERROR);
     }
-    if (!cache->Length)
-        cache->Offset = Offset;
-    ASSERT(cache->Offset + cache->Length == Offset);
-    ASSERT(Length <= UDF_DIR_APPEND_CAPACITY - cache->Length);
-    RtlCopyMemory(cache->Buffer + cache->Length, Buffer, Length);
-    cache->Length += (ULONG)Length;
-    if ((uint64)Offset + Length > (uint64)dloc->DataLoc.Length)
-    {
-        UDFSetFileSize(FileInfo, Offset + Length);
-        dloc->DataLoc.Length = Offset + Length;
-    }
-    dloc->DataLoc.Modified = TRUE;
-    dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
-    *WrittenBytes = Length;
-    *Handled = TRUE;
-    UDF_DIR_STAT(Vcb, 14);
-    UDFReleaseResource(&cache->Resource);
-    return STATUS_SUCCESS;
+    _SEH2_END;
+    /* A failed resize preserves the old payload. Drain before scalar fallback. */
+    return drain ? UDFFlushDirectoryAppend(IrpContext, Vcb, FileInfo) : status;
 }
 
 NTSTATUS
@@ -455,13 +509,16 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
     PUDF_DATALOC_INFO dloc = Directory->Dloc;
     UDF_DIR_APPEND_CACHE *cache = dloc->DirectoryAppend;
     int64 allocated = dloc->DataLoc.Mapping ? UDFGetExtentLength(dloc->DataLoc.Mapping) : 0;
-    NTSTATUS status;
+    NTSTATUS status = STATUS_SUCCESS;
     EXTENT_INFO extra;
-    PEXTENT_MAP newMap;
-    uint32 part, lba, mapBytes;
-    BOOLEAN ownsRange;
+    PEXTENT_MAP oldMap = dloc->DataLoc.Mapping, newMap = NULL;
+    PEXTENT_MAP feMap = dloc->FELoc.Mapping;
+    uint32 part, lba, tagLoc, mapBytes;
+    BOOLEAN cacheHeld = FALSE, allocationStarted = FALSE;
+    BOOLEAN reserved = FALSE, published = FALSE, aborted;
 
     if (FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH) || dloc->DataLoc.Offset ||
+        !Vcb->SectorSize || !Length || Length > Vcb->SectorSize || !Buffer ||
         Offset < 0 || Offset != dloc->DataLoc.Length || allocated <= 0 ||
         !dloc->DirectoryCommitKnown || dloc->DirectoryCommittedLength < 0 ||
         Offset < dloc->DirectoryCommittedLength || allocated < Offset ||
@@ -471,114 +528,206 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
         (Offset < allocated &&
          !UDFDirectoryAppendAllocated(Vcb, dloc, Offset, (SIZE_T)(allocated - Offset))))
         return STATUS_SUCCESS;
-    part = UDFGetRefPartNumByPhysLba(Vcb, dloc->FELoc.Mapping[0].extLocation);
+    if (!feMap || !feMap[0].extLength || !feMap[0].extLocation ||
+        feMap[0].extLocation >= LBA_NOT_ALLOCATED)
+        return STATUS_FILE_CORRUPT_ERROR;
+    part = UDFGetRefPartNumByPhysLba(Vcb, feMap[0].extLocation);
     if (part >= Vcb->PartitionMaps)
         return STATUS_FILE_CORRUPT_ERROR;
     if (!cache && !(cache = UDFAllocateDirectoryAppend(Vcb, dloc)))
         return STATUS_SUCCESS;
-    /* The ordinary append gate drained an incompatible previous range.
-     * Own retry storage before changing allocation. No FID is written
-     * while its final tag address is still unknown. */
-    UDFAcquireResourceExclusive(&cache->Resource, TRUE);
-    ASSERT(!cache->Length);
-    if (cache->Length)
+    RtlZeroMemory(&extra, sizeof(extra));
+    _SEH2_TRY
     {
+        /* Reserve retry storage before reserving any physical blocks. */
+        if (!(cacheHeld = UDFAcquireResourceExclusive(&cache->Resource, TRUE)))
+        {
+            status = STATUS_CANT_WAIT;
+            goto growth_done;
+        }
+        if (cache->Capacity > UDF_DIR_APPEND_CAPACITY ||
+            cache->Length > cache->Capacity || (!!cache->Buffer != !!cache->Capacity))
+        {
+            status = STATUS_FILE_CORRUPT_ERROR;
+            goto growth_done;
+        }
+        if (cache->Length)
+        {
+            status = STATUS_CANT_WAIT;
+            goto growth_done;
+        }
+        if (!UDFEnsureDirectoryAppendBuffer(Vcb, cache, (ULONG)Length))
+            goto growth_done; // no namespace or allocation change; scalar fallback
         UDFReleaseResource(&cache->Resource);
-        return STATUS_FILE_CORRUPT_ERROR;
-    }
-    if (!UDFEnsureDirectoryAppendBuffer(Vcb, cache, (ULONG)Length))
-    {
-        UDFReleaseResource(&cache->Resource);
-        return STATUS_SUCCESS;
-    }
-    RtlCopyMemory(cache->Buffer, Buffer, Length);
-    UDFReleaseResource(&cache->Resource);
+        cacheHeld = FALSE;
 
-    mapBytes = UDFGetMappingLength(dloc->DataLoc.Mapping);
-    if (mapBytes < 2 * sizeof(EXTENT_MAP) || mapBytes > MAXULONG - sizeof(EXTENT_MAP))
-    {
-        status = STATUS_FILE_CORRUPT_ERROR;
-    }
-    else
-    {
+        mapBytes = UDFGetMappingLength(oldMap);
+        if (mapBytes < 2 * sizeof(EXTENT_MAP) ||
+            mapBytes % sizeof(EXTENT_MAP) ||
+            mapBytes > MAXULONG - sizeof(EXTENT_MAP) - MY_HEAP_ALIGN)
+        {
+            status = STATUS_FILE_CORRUPT_ERROR;
+            goto growth_done;
+        }
         newMap = MyAllocatePool__(NonPagedPool, mapBytes + sizeof(EXTENT_MAP));
         if (!newMap)
-        {
-            /* No allocation or namespace change has happened yet. */
-            UDFAcquireResourceExclusive(&cache->Resource, TRUE);
-            UDFReturnDirectoryAppendBuffer(Vcb, cache);
-            UDFReleaseResource(&cache->Resource);
-            return STATUS_SUCCESS;
-        }
-        RtlZeroMemory(&extra, sizeof(extra));
+            goto growth_done;
         status = UDFOpenIntegrityForWrite(IrpContext, Vcb, FALSE);
-        if (NT_SUCCESS(status))
-            status = UDFAllocFreeExtent(IrpContext,
-                                        Vcb,
-                                        Vcb->SectorSize,
-                                        UDFPartStart(Vcb, part),
-                                        UDFPartEnd(Vcb, part),
-                                        &extra,
-                                        dloc->DataLoc.Flags);
-        if (NT_SUCCESS(status) &&
-            (!extra.Mapping || extra.Offset || extra.Length != Vcb->SectorSize ||
-             UDFGetExtentLength(extra.Mapping) != Vcb->SectorSize || extra.Mapping[1].extLength ||
-             (extra.Mapping[0].extLength >> 30) > EXTENT_NOT_RECORDED_ALLOCATED))
+        if (status == STATUS_PENDING)
+            status = STATUS_IO_DEVICE_ERROR;
+        if (!NT_SUCCESS(status))
+            goto growth_done;
+        allocationStarted = TRUE;
+        status = UDFAllocFreeExtent(IrpContext, Vcb, Vcb->SectorSize,
+                                    UDFPartStart(Vcb, part), UDFPartEnd(Vcb, part),
+                                    &extra, dloc->DataLoc.Flags);
+        if (status == STATUS_PENDING || (!NT_SUCCESS(status) && extra.Mapping))
+        {
+            status = STATUS_IO_DEVICE_ERROR;
+            UDFCowFail(Vcb, status);
+            goto growth_done;
+        }
+        if (!NT_SUCCESS(status))
+            goto growth_done;
+        /* A successful allocator result must describe exactly one owned sector.
+         * Never send a malformed or overlapping reservation back to the bitmap. */
+        if (!extra.Mapping || extra.Offset || extra.Length != Vcb->SectorSize ||
+            (extra.Mapping[0].extLength & UDF_EXTENT_LENGTH_MASK) != Vcb->SectorSize ||
+            extra.Mapping[1].extLength || !extra.Mapping[0].extLocation ||
+            extra.Mapping[0].extLocation >= LBA_NOT_ALLOCATED ||
+            (extra.Mapping[0].extLength >> 30) > EXTENT_NOT_RECORDED_ALLOCATED ||
+            dloc->DataLoc.Mapping != oldMap || dloc->FELoc.Mapping != feMap ||
+            UDFLocateLbaInExtent(Vcb, oldMap, extra.Mapping[0].extLocation) != LBA_OUT_OF_EXTENT ||
+            UDFLocateLbaInExtent(Vcb, dloc->FELoc.Mapping, extra.Mapping[0].extLocation) != LBA_OUT_OF_EXTENT)
+        {
             status = STATUS_FILE_CORRUPT_ERROR;
-        if (NT_SUCCESS(status))
-        {
-            /* Both storage allocations preceded the one-sector bitmap
-             * reservation. Installing this mapping needs no late realloc;
-             * never lose a reserved block in an unchecked merge failure. */
-            RtlCopyMemory(newMap, dloc->DataLoc.Mapping, mapBytes - sizeof(EXTENT_MAP));
-            newMap[mapBytes / sizeof(EXTENT_MAP) - 1] = extra.Mapping[0];
-            RtlZeroMemory((int8 *)newMap + mapBytes, sizeof(EXTENT_MAP));
-            UDFCowDataHintInvalidate(dloc);
-            MyFreePool__(dloc->DataLoc.Mapping);
-            dloc->DataLoc.Mapping = newMap;
-            newMap = NULL;
-            dloc->DataLoc.Length = Offset + Length;
-            UDFSetFileSize(Directory, dloc->DataLoc.Length);
+            UDFCowFail(Vcb, status);
+            goto growth_done;
         }
-        else if (extra.Mapping)
+        /* Verify partition membership even for a metadata partition whose
+         * physical backing does not use the ordinary partition's LBA bounds. */
+        lba = extra.Mapping[0].extLocation;
+        if (Vcb->MetadataFileInfo && part == Vcb->MetadataRef ?
+            UDFPhysLbaToPart(Vcb, part, lba) == LBA_OUT_OF_EXTENT :
+            lba < UDFPartStart(Vcb, part) || lba >= UDFPartEnd(Vcb, part))
         {
-            UDFMarkSpaceAsXXX(Vcb, 0, extra.Mapping, AS_DISCARDED);
+            status = STATUS_FILE_CORRUPT_ERROR;
+            UDFCowFail(Vcb, status);
+            goto growth_done;
         }
-        if (extra.Mapping)
-            MyFreePool__(extra.Mapping);
-        if (newMap)
-            MyFreePool__(newMap);
-    }
-    ownsRange = dloc->DataLoc.Length >= 0 &&
-                (uint64)Offset + Length <= (uint64)dloc->DataLoc.Length &&
-                UDFDirectoryAppendAllocated(Vcb, dloc, Offset, Length);
-    if (NT_SUCCESS(status) && !ownsRange)
-        status = STATUS_FILE_CORRUPT_ERROR;
-    if (ownsRange)
-    {
-        lba = UDFExtentOffsetToLba(Vcb, dloc->DataLoc.Mapping, Offset, NULL, NULL, NULL, NULL);
-    }
-    UDFAcquireResourceExclusive(&cache->Resource, TRUE);
-    ASSERT(!cache->Length);
-    if (ownsRange)
-    {
-        /* The placeholder for an unmapped start never reaches disk. */
-        UDFSetUpTag(Vcb, (tag *)cache->Buffer, (uint16)Length, UDFPhysLbaToPart(Vcb, part, lba), 0);
+        reserved = TRUE;
+        status = UDFVolumeWriteFailureStatus(Vcb);
+        if (NT_SUCCESS(status) && FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY))
+            status = STATUS_MEDIA_WRITE_PROTECTED;
+        if (!NT_SUCCESS(status))
+            goto growth_done;
+
+        RtlCopyMemory(newMap, oldMap, mapBytes - sizeof(EXTENT_MAP));
+        newMap[mapBytes / sizeof(EXTENT_MAP) - 1] = extra.Mapping[0];
+        RtlZeroMemory((int8 *)newMap + mapBytes, sizeof(EXTENT_MAP));
+        lba = UDFExtentOffsetToLba(Vcb, newMap, Offset, NULL, NULL, NULL, NULL);
+        if (lba >= LBA_NOT_ALLOCATED || (tagLoc = UDFPhysLbaToPart(Vcb, part, lba)) == LBA_OUT_OF_EXTENT)
+        {
+            status = STATUS_FILE_CORRUPT_ERROR;
+            UDFCowFail(Vcb, status);
+            goto growth_done;
+        }
+        if (!(cacheHeld = UDFAcquireResourceExclusive(&cache->Resource, TRUE)))
+        {
+            status = STATUS_CANT_WAIT;
+            goto growth_done;
+        }
+        if (dloc->DataLoc.Mapping != oldMap || dloc->FELoc.Mapping != feMap)
+        {
+            /* A changed owner no longer proves that the reservation is private. */
+            status = STATUS_FILE_CORRUPT_ERROR;
+            UDFCowFail(Vcb, status);
+            goto growth_done;
+        }
+        status = UDFVolumeWriteFailureStatus(Vcb);
+        if (NT_SUCCESS(status) && FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY))
+            status = STATUS_MEDIA_WRITE_PROTECTED;
+        if (!NT_SUCCESS(status))
+            goto growth_done;
+        if (cache->Length || !cache->Buffer || cache->Capacity < Length ||
+            dloc->DataLoc.Length != Offset ||
+            dloc->DataLoc.Offset || !dloc->DirectoryCommitKnown ||
+            Offset < dloc->DirectoryCommittedLength)
+        {
+            status = STATUS_CANT_WAIT;
+            goto growth_done;
+        }
+        /* Prepare the complete tag while the old mapping and EOF still own
+         * the directory. Publication below performs no further disk I/O. */
+        RtlCopyMemory(cache->Buffer, Buffer, Length);
+        UDFSetUpTag(Vcb, (tag *)cache->Buffer, (uint16)Length, tagLoc, 0);
+        UDFCowDataHintInvalidate(dloc);
+        dloc->DataLoc.Mapping = newMap;
+        published = TRUE;
+        newMap = NULL;
         cache->Offset = Offset;
         cache->Length = (ULONG)Length;
         cache->InlineOwned = TRUE;
+        dloc->DataLoc.Length = Offset + Length;
         dloc->DataLoc.Modified = TRUE;
         dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
+        UDFSetFileSize(Directory, dloc->DataLoc.Length);
         *Handled = TRUE;
+        *WrittenBytes = Length;
+    growth_done:;
     }
-    else
+    _SEH2_FINALLY
     {
-        UDFReturnDirectoryAppendBuffer(Vcb, cache);
+        aborted = _SEH2_AbnormalTermination();
+        if (cacheHeld)
+            UDFReleaseResource(&cache->Resource);
+        /* Exceptions leave physical reservation provenance uncertain. A
+         * returned failure before publication may retire a proven private run. */
+        if (aborted && allocationStarted)
+            UDFCowFail(Vcb, STATUS_IO_DEVICE_ERROR);
+        if (published)
+            MyFreePool__(oldMap);
+        if (newMap)
+            MyFreePool__(newMap);
+        if (extra.Mapping)
+        {
+            _SEH2_TRY
+            {
+                if (!aborted && !published && reserved)
+                {
+                    if (dloc->DataLoc.Mapping != oldMap || dloc->FELoc.Mapping != feMap)
+                    {
+                        status = STATUS_FILE_CORRUPT_ERROR;
+                        UDFCowFail(Vcb, status);
+                    }
+                    else if (!FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY) &&
+                             NT_SUCCESS(UDFVolumeWriteFailureStatus(Vcb)))
+                    {
+                        NTSTATUS releaseStatus;
+                        UDFMarkSpaceAsXXX(Vcb, 0, extra.Mapping, AS_DISCARDED);
+                        /* The bitmap helper can latch a failure without returning
+                         * one, for example when COW cannot queue a deferred free. */
+                        releaseStatus = UDFVolumeWriteFailureStatus(Vcb);
+                        if (NT_SUCCESS(releaseStatus) &&
+                            FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY))
+                            releaseStatus = STATUS_MEDIA_WRITE_PROTECTED;
+                        if (!NT_SUCCESS(releaseStatus))
+                            status = releaseStatus;
+                    }
+                }
+            }
+            _SEH2_FINALLY
+            {
+                if (_SEH2_AbnormalTermination())
+                    UDFCowFail(Vcb, STATUS_IO_DEVICE_ERROR);
+                MyFreePool__(extra.Mapping);
+            }
+            _SEH2_END;
+        }
     }
-    UDFReleaseResource(&cache->Resource);
+    _SEH2_END;
     if (!NT_SUCCESS(status))
         UDFRememberMetadataWritebackError(IrpContext, Vcb, Directory, status);
-    *WrittenBytes = NT_SUCCESS(status) ? Length : 0;
     return status;
 }
 
@@ -619,7 +768,10 @@ UDFReserveDirectoryFid(PIRP_CONTEXT IrpContext,
         PUDF_DATALOC_INFO dloc = Directory->Dloc;
         UDF_DIR_APPEND_CACHE *cache;
         NTSTATUS status;
-        if (!dloc->FileEntry || !UDFCanStageFileEntry(Vcb, Directory) ||
+        if (!dloc->FileEntry || !dloc->FELoc.Mapping || !UDFCanStageFileEntry(Vcb, Directory) ||
+            dloc->FileEntryLen < sizeof(tag) + sizeof(icbtag) ||
+            !dloc->FELoc.Mapping[0].extLength || !dloc->FELoc.Mapping[0].extLocation ||
+            dloc->FELoc.Mapping[0].extLocation >= LBA_NOT_ALLOCATED ||
             dloc->DataLoc.Offset != dloc->FileEntryLen ||
             (((icbtag *)(dloc->FileEntry + 1))->flags & ICB_FLAG_ALLOC_MASK) !=
                 ICB_FLAG_AD_IN_ICB ||
@@ -629,29 +781,39 @@ UDFReserveDirectoryFid(PIRP_CONTEXT IrpContext,
                                             : UDFAllocateDirectoryAppend(Vcb, dloc)))
             return STATUS_SUCCESS;
         status = UDFOpenIntegrityForWrite(IrpContext, Vcb, FALSE);
+        if (status == STATUS_PENDING)
+            return STATUS_IO_DEVICE_ERROR;
         if (!NT_SUCCESS(status))
             return status;
         if (Length <= Vcb->SectorSize - dloc->DataLoc.Offset - (SIZE_T)Offset)
         {
-            UDFAcquireResourceExclusive(&cache->Resource, TRUE);
-            ASSERT(!cache->Length);
-            if (cache->Length)
+            if (!UDFAcquireResourceExclusive(&cache->Resource, TRUE))
+                return STATUS_CANT_WAIT;
+            _SEH2_TRY
+            {
+                if (cache->Length)
+                    status = STATUS_CANT_WAIT;
+                else
+                {
+                    RtlCopyMemory((int8 *)dloc->FileEntry + dloc->DataLoc.Offset + (SIZE_T)Offset,
+                                  Buffer, Length);
+                    dloc->DataLoc.Length = Offset + Length;
+                    dloc->DataLoc.Modified = TRUE;
+                    dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
+                    cache->InlineOwned = TRUE;
+                    UDFSetFileSize(Directory, dloc->DataLoc.Length);
+                    *WrittenBytes = Length;
+                    *Handled = TRUE;
+                }
+            }
+            _SEH2_FINALLY
             {
                 UDFReleaseResource(&cache->Resource);
-                return STATUS_FILE_CORRUPT_ERROR;
+                if (_SEH2_AbnormalTermination())
+                    UDFCowFail(Vcb, STATUS_IO_DEVICE_ERROR);
             }
-            RtlCopyMemory((int8 *)dloc->FileEntry + dloc->DataLoc.Offset + (SIZE_T)Offset,
-                          Buffer,
-                          Length);
-            dloc->DataLoc.Length = Offset + Length;
-            UDFSetFileSize(Directory, dloc->DataLoc.Length);
-            dloc->DataLoc.Modified = TRUE;
-            dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
-            cache->InlineOwned = TRUE;
-            *WrittenBytes = Length;
-            *Handled = TRUE;
-            UDFReleaseResource(&cache->Resource);
-            return STATUS_SUCCESS;
+            _SEH2_END;
+            return status;
         }
         /* Keep the existing move's input durable, as it was before inline
          * deferral. In particular, a failed/partial copy to the new extent
@@ -663,20 +825,44 @@ UDFReserveDirectoryFid(PIRP_CONTEXT IrpContext,
             if (part >= Vcb->PartitionMaps)
                 return STATUS_FILE_CORRUPT_ERROR;
             status = UDFFlushFE(IrpContext, Vcb, Directory, part);
+            if (status == STATUS_PENDING)
+                return STATUS_IO_DEVICE_ERROR;
             if (!NT_SUCCESS(status))
                 return status;
         }
-        status =
-            UDFWriteFile__(IrpContext, Vcb, Directory, Offset, Length, FALSE, Buffer, WrittenBytes);
-        if (NT_SUCCESS(status) && *WrittenBytes != Length)
-            status = STATUS_IO_DEVICE_ERROR;
-        if (NT_SUCCESS(status))
+        _SEH2_TRY
         {
-            UDFAcquireResourceExclusive(&cache->Resource, TRUE);
-            cache->InlineOwned = TRUE;
-            UDFReleaseResource(&cache->Resource);
-            *Handled = TRUE;
+            status = UDFWriteFile__(IrpContext, Vcb, Directory, Offset, Length,
+                                    FALSE, Buffer, WrittenBytes);
+            if (status == STATUS_PENDING || (NT_SUCCESS(status) && *WrittenBytes != Length))
+            {
+                status = STATUS_IO_DEVICE_ERROR;
+                UDFCowFail(Vcb, status);
+                *WrittenBytes = 0;
+            }
+            if (NT_SUCCESS(status))
+            {
+                if (!UDFAcquireResourceExclusive(&cache->Resource, TRUE))
+                {
+                    /* Payload has changed; do not permit scalar replay. */
+                    status = STATUS_CANT_WAIT;
+                    UDFCowFail(Vcb, status);
+                    *WrittenBytes = 0;
+                }
+                else
+                {
+                    cache->InlineOwned = TRUE;
+                    UDFReleaseResource(&cache->Resource);
+                    *Handled = TRUE;
+                }
+            }
         }
+        _SEH2_FINALLY
+        {
+            if (_SEH2_AbnormalTermination())
+                UDFCowFail(Vcb, STATUS_IO_DEVICE_ERROR);
+        }
+        _SEH2_END;
         return status;
     }
     {
@@ -712,73 +898,84 @@ UDFReadDirectoryAppend(PIRP_CONTEXT IrpContext,
                        BOOLEAN Direct,
                        int8 *Buffer)
 {
-    UDF_DIR_APPEND_CACHE *cache = FileInfo->Dloc->DirectoryAppend;
+    PUDF_DATALOC_INFO dloc = FileInfo->Dloc;
+    UDF_DIR_APPEND_CACHE *cache = dloc->DirectoryAppend;
     NTSTATUS status = STATUS_SUCCESS;
     int64 end, first, last;
     SIZE_T prefix, middle;
-    if (Offset < 0 || (uint64)Length > MAXLONGLONG - (uint64)Offset)
+    if (Offset < 0 || (uint64)Length > MAXLONGLONG - (uint64)Offset ||
+        (Length && !Buffer))
         return STATUS_INVALID_PARAMETER;
-    end = Offset + Length;
-    UDFAcquireResourceShared(&cache->Resource, TRUE);
-    if (FileInfo->Dloc->DataLoc.Offset)
+    if (!UDFAcquireResourceShared(&cache->Resource, TRUE))
+        return STATUS_CANT_WAIT;
+    _SEH2_TRY
     {
-        PUDF_DATALOC_INFO dloc = FileInfo->Dloc;
-        /* The cache control owns the resident in-ICB generation even when
-         * it has no external append buffer. This also feeds externalization. */
-        if (!dloc->FileEntry || dloc->DataLoc.Offset != dloc->FileEntryLen ||
-            dloc->DataLoc.Length < 0 || (uint64)end > (uint64)dloc->DataLoc.Length ||
-            (uint64)dloc->FileEntryLen + (uint64)dloc->DataLoc.Length > Vcb->SectorSize ||
-            (((icbtag *)(dloc->FileEntry + 1))->flags & ICB_FLAG_ALLOC_MASK) != ICB_FLAG_AD_IN_ICB)
+        end = Offset + Length;
+        if (cache->Capacity > UDF_DIR_APPEND_CAPACITY || cache->Length > cache->Capacity ||
+            (!!cache->Buffer != !!cache->Capacity))
+            status = STATUS_FILE_CORRUPT_ERROR;
+        else if (dloc->DataLoc.Offset)
+        {
+            /* The cache control also owns the resident in-ICB generation. */
+            if (cache->Length || !dloc->FileEntry ||
+                dloc->FileEntryLen < sizeof(tag) + sizeof(icbtag) ||
+                dloc->DataLoc.Offset != dloc->FileEntryLen || dloc->DataLoc.Length < 0 || (uint64)end > (uint64)dloc->DataLoc.Length ||
+                (uint64)dloc->FileEntryLen + (uint64)dloc->DataLoc.Length > Vcb->SectorSize ||
+                (((icbtag *)(dloc->FileEntry + 1))->flags & ICB_FLAG_ALLOC_MASK) != ICB_FLAG_AD_IN_ICB)
+                status = STATUS_FILE_CORRUPT_ERROR;
+            else if (Length)
+                RtlCopyMemory(Buffer, (int8 *)dloc->FileEntry + dloc->FileEntryLen + (SIZE_T)Offset, Length);
+        }
+        else if (cache->Length &&
+                 (cache->Offset < 0 || (uint64)cache->Offset > MAXLONGLONG - cache->Length ||
+                  dloc->DataLoc.Length < cache->Offset + cache->Length))
         {
             status = STATUS_FILE_CORRUPT_ERROR;
         }
-        else if (Length)
+        else if (dloc->DataLoc.Length < 0)
         {
-            RtlCopyMemory(Buffer,
-                          (int8 *)dloc->FileEntry + dloc->FileEntryLen + (SIZE_T)Offset,
-                          Length);
+            status = STATUS_FILE_CORRUPT_ERROR;
         }
+        else if (Offset > dloc->DataLoc.Length)
+        {
+            status = STATUS_END_OF_FILE;
+        }
+        else
+        {
+            /* Match UDFReadExtent's EOF clipping before overlay arithmetic. */
+            end = min(end, dloc->DataLoc.Length);
+            if (end > Offset)
+            {
+                first = cache->Length ? max(Offset, cache->Offset) : end;
+                last = cache->Length ? min(end, cache->Offset + cache->Length) : end;
+                if (first >= last)
+                    status = UDFReadExtent(IrpContext, Vcb, &dloc->DataLoc, Offset,
+                                           (SIZE_T)(end - Offset), Direct, Buffer);
+                else
+                {
+                    prefix = (SIZE_T)(first - Offset);
+                    middle = (SIZE_T)(last - first);
+                    if (prefix)
+                        status = UDFReadExtent(IrpContext, Vcb, &dloc->DataLoc, Offset,
+                                               prefix, Direct, Buffer);
+                    if (NT_SUCCESS(status) && status != STATUS_PENDING)
+                    {
+                        RtlCopyMemory(Buffer + prefix, cache->Buffer + (first - cache->Offset), middle);
+                        if (last < end)
+                            status = UDFReadExtent(IrpContext, Vcb, &dloc->DataLoc, last,
+                                                   (SIZE_T)(end - last), Direct, Buffer + prefix + middle);
+                    }
+                }
+                if (status == STATUS_PENDING)
+                    status = STATUS_IO_DEVICE_ERROR;
+            }
+        }
+    }
+    _SEH2_FINALLY
+    {
         UDFReleaseResource(&cache->Resource);
-        return status;
     }
-    first = max(Offset, cache->Offset);
-    last = min(end, cache->Offset + cache->Length);
-    if (!cache->Length || first >= last)
-    {
-        status = UDFReadExtent(IrpContext,
-                               Vcb,
-                               &FileInfo->Dloc->DataLoc,
-                               Offset,
-                               Length,
-                               Direct,
-                               Buffer);
-    }
-    else
-    {
-        prefix = (SIZE_T)(first - Offset);
-        middle = (SIZE_T)(last - first);
-        if (prefix)
-            status = UDFReadExtent(IrpContext,
-                                   Vcb,
-                                   &FileInfo->Dloc->DataLoc,
-                                   Offset,
-                                   prefix,
-                                   Direct,
-                                   Buffer);
-        if (NT_SUCCESS(status))
-        {
-            RtlCopyMemory(Buffer + prefix, cache->Buffer + first - cache->Offset, middle);
-            if (last < end)
-                status = UDFReadExtent(IrpContext,
-                                       Vcb,
-                                       &FileInfo->Dloc->DataLoc,
-                                       last,
-                                       (SIZE_T)(end - last),
-                                       Direct,
-                                       Buffer + prefix + middle);
-        }
-    }
-    UDFReleaseResource(&cache->Resource);
+    _SEH2_END;
     return status;
 }
 
@@ -790,12 +987,14 @@ UDFReleaseDirectoryAppend(PVCB Vcb, PUDF_DATALOC_INFO Dloc)
         return TRUE;
     /* Normal teardown flushed before removing the FCB/LCBs. Never discard a
      * failed dirty generation merely because its last handle was closed. */
-    if (cache->Length || cache->InlineOwned)
+    if (cache->Length || cache->InlineOwned || cache->Capacity > UDF_DIR_APPEND_CAPACITY ||
+        (!!cache->Buffer != !!cache->Capacity))
     {
         return FALSE;
     }
+    if (!NT_SUCCESS(ExDeleteResourceLite(&cache->Resource)))
+        return FALSE;
     UDFReturnDirectoryAppendBuffer(Vcb, cache);
-    ExDeleteResourceLite(&cache->Resource);
     MyFreePool__(cache);
     Dloc->DirectoryAppend = NULL;
     InterlockedExchangeAdd(&Vcb->DirectoryAppendBytes, -(LONG)sizeof(*cache));

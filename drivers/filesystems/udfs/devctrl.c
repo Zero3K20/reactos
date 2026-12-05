@@ -1,3 +1,4 @@
+/* Adapted from the supplied FastFAT source (Microsoft Corporation, 1989-2000). */
 ////////////////////////////////////////////////////////////////////
 // Copyright (C) Alexander Telyatnikov, Ivan Keliukh, Yegor Anchishkin, SKIF Software
 // (1999-2013), Kiev, Ukraine
@@ -17,46 +18,13 @@
 
 #include "udffs.h"
 
-#define UDF_CURRENT_BUILD 123456789
-
 // define the file specific bug-check id
 #ifdef UDF_BUG_CHECK_ID
 #undef UDF_BUG_CHECK_ID
 #endif
 #define UDF_BUG_CHECK_ID UDF_FILE_DEVICE_CONTROL
 
-#ifndef OBSOLETE_IOCTL_CDROM_GET_CONTROL
-#define OBSOLETE_IOCTL_CDROM_GET_CONTROL                                                           \
-    CTL_CODE(IOCTL_CDROM_BASE, 0x000D, METHOD_BUFFERED, FILE_READ_ACCESS)
-#endif // OBSOLETE_IOCTL_CDROM_GET_CONTROL
-
-NTSTATUS
-NTAPI
-UDFDevCtrlCompletionRoutine(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp, IN PVOID Contxt);
-
-NTSTATUS
-UDFDvdTransferKey(IN PIRP_CONTEXT IrpContext, IN PIRP Irp, IN PFCB Fcb)
-{
-    // TODO: Impl
-    NTSTATUS Status = STATUS_NOT_IMPLEMENTED;
-
-    UDFCompleteRequest(IrpContext, Irp, Status);
-
-    return Status;
-}
-
-NTSTATUS
-UDFDvdReadStructure(IN PIRP_CONTEXT IrpContext, IN PIRP Irp, IN PFCB Fcb)
-{
-    // TODO: Impl
-    NTSTATUS Status = STATUS_NOT_IMPLEMENTED;
-
-    UDFCompleteRequest(IrpContext, Irp, Status);
-
-    return Status;
-}
-
-BOOLEAN
+static BOOLEAN
 UdfIsVolumeModifyingScsiOp(IN UCHAR OperationCode)
 {
     switch (OperationCode)
@@ -81,11 +49,20 @@ UdfIsVolumeModifyingScsiOp(IN UCHAR OperationCode)
     return FALSE;
 }
 
+// Retained only for IRPs already marked pending before forwarding.
+static NTSTATUS NTAPI
+UDFDevCtrlCompletionRoutine(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Context);
+    if (Irp->PendingReturned)
+        IoMarkIrpPending(Irp);
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp)
 {
-    BOOLEAN DeviceAcquired = FALSE;
-    BOOLEAN IsOpticalWriteRModeActive = FALSE;
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
     PCDB Cdb = NULL;
     PVCB Vcb;
@@ -99,7 +76,21 @@ UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp)
 
     // Extract and decode the file object.
 
+    if (!IrpSp->FileObject)
+    {
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
     TypeOfOpen = UDFDecodeFileObject(IrpSp->FileObject, &Fcb, &Ccb);
+
+    // FatCommonDeviceControl rejects unsupported opens before dereferencing.
+    // UDF additionally accepts file opens for the DVD-specific requests.
+    if ((TypeOfOpen != UserVolumeOpen && TypeOfOpen != UserFileOpen) ||
+        Fcb == NULL || Ccb == NULL)
+    {
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
 
     Vcb = Fcb->Vcb;
 
@@ -108,13 +99,6 @@ UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp)
     ASSERT_VCB(Vcb);
 
     IoControlCode = IrpSp->Parameters.DeviceIoControl.IoControlCode;
-
-    if (FlagOn(Vcb->VcbState, VCB_STATE_RMW_INITIALIZED) ||
-        FlagOn(Vcb->VcbState, VCB_STATE_SEQUENCE_CACHE))
-    {
-
-        IsOpticalWriteRModeActive = TRUE;
-    }
 
     if (TypeOfOpen == UserFileOpen)
     {
@@ -127,57 +111,31 @@ UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp)
 
             UDFVerifyFcbOperation(IrpContext, Fcb, Ccb);
 
-            if (IsOpticalWriteRModeActive)
-            {
-                UDFAcquireDeviceShared(IrpContext, Vcb, NULL);
-                DeviceAcquired = TRUE;
-            }
-
-            switch (IrpSp->Parameters.DeviceIoControl.IoControlCode)
+            switch (IoControlCode)
             {
                 case IOCTL_STORAGE_SET_READ_AHEAD:
-
                     Status = STATUS_SUCCESS;
-
-                    UDFCompleteRequest(IrpContext, Irp, Status);
                     break;
-
                 case IOCTL_DVD_READ_KEY:
                 case IOCTL_DVD_SEND_KEY:
-
-                    Status = UDFDvdTransferKey(IrpContext, Irp, Fcb);
-                    break;
-
                 case IOCTL_DVD_READ_STRUCTURE:
-
-                    Status = UDFDvdReadStructure(IrpContext, Irp, Fcb);
+                    Status = STATUS_NOT_IMPLEMENTED;
                     break;
-
                 default:
-
                     Status = STATUS_INVALID_PARAMETER;
-                    UDFCompleteRequest(IrpContext, Irp, Status);
                     break;
             }
         }
         _SEH2_FINALLY
         {
 
-            if (DeviceAcquired)
-                UDFReleaseDevice(IrpContext, Vcb, NULL);
-
             UDFReleaseFcb(IrpContext, Fcb);
         }
         _SEH2_END;
 
+        // As in FatCommonDeviceControl, complete only after releasing resources.
+        UDFCompleteRequest(IrpContext, Irp, Status);
         return Status;
-    }
-
-    if (TypeOfOpen != UserVolumeOpen)
-    {
-
-        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
-        return STATUS_INVALID_PARAMETER;
     }
 
     switch (IoControlCode)
@@ -234,7 +192,8 @@ UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp)
 
             // Check the size of the output buffer.
 
-            if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength < sizeof(CDROM_DISK_DATA))
+            if (!Irp->AssociatedIrp.SystemBuffer ||
+                IrpSp->Parameters.DeviceIoControl.OutputBufferLength < sizeof(CDROM_DISK_DATA))
             {
 
                 UDFCompleteRequest(IrpContext, Irp, STATUS_BUFFER_TOO_SMALL);
@@ -247,40 +206,12 @@ UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp)
             UDFCompleteRequest(IrpContext, Irp, STATUS_SUCCESS);
             return STATUS_SUCCESS;
 
-        case IOCTL_CDROM_EJECT_MEDIA:
-        case IOCTL_STORAGE_EJECT_MEDIA:
-        case IOCTL_DISK_EJECT_MEDIA:
-
-            if (!FlagOn(Vcb->VcbState, VCB_STATE_PNP_NOTIFICATION))
-            {
-
-                UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
-
-                if (Vcb->VcbCondition == VcbMounted && FALSE /*IsWritableOpticalMedia()*/)
-                {
-
-                    if (FlagOn(Vcb->VcbState, VCB_STATE_SEQUENCE_CACHE))
-                    {
-
-                        FsRtlNotifyVolumeEvent(IrpSp->FileObject, FSRTL_VOLUME_PREPARING_EJECT);
-                        //UdfSeqCacheCloseSession(IrpContext, 0);
-                    }
-                    else
-                    {
-
-                        //UdfStopBackgroundFormat(IrpContext, Vcb);
-                    }
-                }
-
-                UDFReleaseVcb(IrpContext, Vcb);
-            }
-
-            break;
-
         case IOCTL_SCSI_PASS_THROUGH:
         case IOCTL_SCSI_PASS_THROUGH_DIRECT:
+#if defined(IOCTL_SCSI_PASS_THROUGH_EX) && defined(IOCTL_SCSI_PASS_THROUGH_DIRECT_EX)
         case IOCTL_SCSI_PASS_THROUGH_EX:
         case IOCTL_SCSI_PASS_THROUGH_DIRECT_EX:
+#endif
 
             //  If someone is issuing a format unit command underneath us, then make
             //  sure we mark the device as needing verification when they close their
@@ -314,6 +245,7 @@ UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp)
                                       ->Cdb;
                         }
                     }
+#if defined(IOCTL_SCSI_PASS_THROUGH_EX) && defined(IOCTL_SCSI_PASS_THROUGH_DIRECT_EX)
                     else
                     {
 
@@ -325,6 +257,7 @@ UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp)
                                       ->Cdb;
                         }
                     }
+#endif
                 }
                 else
                 {
@@ -343,6 +276,7 @@ UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp)
                                 (PCDB)((PSCSI_PASS_THROUGH)(Irp->AssociatedIrp.SystemBuffer))->Cdb;
                         }
                     }
+#if defined(IOCTL_SCSI_PASS_THROUGH_EX) && defined(IOCTL_SCSI_PASS_THROUGH_DIRECT_EX)
                     else
                     {
 
@@ -354,6 +288,7 @@ UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp)
                                       ->Cdb;
                         }
                     }
+#endif
 
 #if defined(_WIN64)
                 }
@@ -393,41 +328,20 @@ UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp)
             break;
     }
 
-    IoCopyCurrentIrpStackLocationToNext(Irp);
-
-    IoSetCompletionRoutine(Irp, UDFDevCtrlCompletionRoutine, NULL, TRUE, TRUE, TRUE);
-
-    if (IsOpticalWriteRModeActive)
+    // FastFAT skips its stack location on pure pass-through requests.
+    // Posted requests have already marked this location pending; preserve
+    // that state with the original copy/completion sequence in that case.
+    if (FlagOn(IrpSp->Control, SL_PENDING_RETURNED))
     {
-
-        UDFAcquireDeviceShared(IrpContext, Vcb, NULL);
-        DeviceAcquired = TRUE;
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+        IoSetCompletionRoutine(Irp, UDFDevCtrlCompletionRoutine, NULL, TRUE, TRUE, TRUE);
+    }
+    else
+    {
+        IoSkipCurrentIrpStackLocation(Irp);
     }
 
     Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
-
-    if (DeviceAcquired)
-        UDFReleaseDevice(IrpContext, Vcb, NULL);
-
     UDFCompleteRequest(IrpContext, NULL, STATUS_SUCCESS);
     return Status;
-}
-
-NTSTATUS
-NTAPI
-UDFDevCtrlCompletionRoutine(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp, IN PVOID Contxt)
-
-{
-    //  Add the hack-o-ramma to fix formats.
-
-    if (Irp->PendingReturned)
-    {
-
-        IoMarkIrpPending(Irp);
-    }
-
-    return STATUS_SUCCESS;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-    UNREFERENCED_PARAMETER(Contxt);
 }

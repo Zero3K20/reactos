@@ -253,30 +253,9 @@ UDFUserFsCtrlRequest(PIRP_CONTEXT IrpContext, PIRP Irp)
     switch (IrpSp->Parameters.FileSystemControl.FsControlCode)
     {
 
-        case FSCTL_REQUEST_OPLOCK_LEVEL_1:
-        case FSCTL_REQUEST_OPLOCK_LEVEL_2:
-        case FSCTL_REQUEST_BATCH_OPLOCK:
-        case FSCTL_OPLOCK_BREAK_ACKNOWLEDGE:
-        case FSCTL_OPBATCH_ACK_CLOSE_PENDING:
-        case FSCTL_OPLOCK_BREAK_NOTIFY:
-        case FSCTL_OPLOCK_BREAK_ACK_NO_2:
-        case FSCTL_REQUEST_FILTER_OPLOCK:
-
-            //RC = UDFOplockRequest( IrpContext, Irp );
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-            RC = STATUS_INVALID_DEVICE_REQUEST;
-            break;
-
         case FSCTL_INVALIDATE_VOLUMES:
 
             RC = UDFInvalidateVolumes(IrpContext, Irp);
-            break;
-
-        case FSCTL_MARK_VOLUME_DIRTY:
-
-            //RC = UDFMarkVolumeDirty(IrpContext, Irp);
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-            RC = STATUS_INVALID_DEVICE_REQUEST;
             break;
 
         case FSCTL_IS_VOLUME_DIRTY:
@@ -325,62 +304,6 @@ UDFUserFsCtrlRequest(PIRP_CONTEXT IrpContext, PIRP Irp)
             UDFPrint(("UDFUserFsCtrlRequest: FSCTL_GET_RETRIEVAL_POINTERS\n"));
             RC = UDFGetRetrievalPointers(IrpContext, Irp);
             break;
-
-        case FSCTL_MOVE_FILE:
-
-            //RC = UDFMoveFile(IrpContext, Irp);
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-            RC = STATUS_INVALID_DEVICE_REQUEST;
-            break;
-
-        case FSCTL_MARK_HANDLE:
-
-            //RC = UDFMarkHandle(IrpContext, Irp);
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-            RC = STATUS_INVALID_DEVICE_REQUEST;
-            break;
-
-            /*
-    // _WIN32_WINNT_WIN8
-    case FSCTL_SET_PURGE_FAILURE_MODE:
-
-        //RC = UDFSetPurgeFailureMode(IrpContext, Irp);
-        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-        RC = STATUS_INVALID_DEVICE_REQUEST;
-        break;
-
-    // _WIN32_WINNT_VISTA
-    case FSCTL_MAKE_MEDIA_COMPATIBLE:
-
-        //RC = UDFMakeCompatible(IrpContext, Irp);
-        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-        RC = STATUS_INVALID_DEVICE_REQUEST;
-        break;
-
-    // _WIN32_WINNT_VISTA
-    case FSCTL_QUERY_SPARING_INFO:
-
-        //RC = UDFQuerySparingInfo(IrpContext, Irp);
-        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-        RC = STATUS_INVALID_DEVICE_REQUEST;
-        break;
-
-    // _WIN32_WINNT_VISTA
-    case FSCTL_QUERY_ON_DISK_VOLUME_INFO:
-
-        //RC = UDFQueryOnDiskVolInfo(IrpContext, Irp);
-        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-        RC = STATUS_INVALID_DEVICE_REQUEST;
-        break;
-
-    // _WIN32_WINNT_VISTA
-    case FSCTL_SET_DEFECT_MANAGEMENT:
-
-        //RC = UDFSetDefectManagement(IrpContext, Irp);
-        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-        RC = STATUS_INVALID_DEVICE_REQUEST;
-        break;
-*/
 
         //  We don't support any of the known or unknown requests.
         default:
@@ -481,6 +404,9 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         return RC;
     }
 
+    if (Iosb.Information != sizeof(MediaChangeCount))
+        MediaChangeCount = 0;
+
     RC = UDFPerformDevIoCtrl((RealDevice->DeviceType == FILE_DEVICE_CD_ROM
                                   ? IOCTL_CDROM_GET_DRIVE_GEOMETRY
                                   : IOCTL_DISK_GET_DRIVE_GEOMETRY),
@@ -490,8 +416,10 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
                              &DiskGeometry,
                              sizeof(DISK_GEOMETRY),
                              TRUE,
-                             NULL);
+                             &Iosb);
 
+    if (NT_SUCCESS(RC) && Iosb.Information != sizeof(DiskGeometry))
+        RC = STATUS_IO_DEVICE_ERROR;
     if (!NT_SUCCESS(RC))
     {
 
@@ -506,9 +434,13 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
     _SEH2_TRY
     {
 
+        // Recheck after serializing with shutdown.
+        if (FlagOn(UdfData.Flags, UDF_DATA_FLAGS_SHUTDOWN))
+            try_return(RC = STATUS_SYSTEM_SHUTDOWN);
+
         UDFScanForDismountedVcb(IrpContext);
 
-        if (!IS_ALIGNED_POWER_OF_2(DiskGeometry.BytesPerSector))
+        if (!DiskGeometry.BytesPerSector || !IS_ALIGNED_POWER_OF_2(DiskGeometry.BytesPerSector))
         {
 
             try_return(RC = STATUS_DRIVER_INTERNAL_ERROR);
@@ -547,15 +479,16 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
 
         VolDo->DeviceObject.StackSize = (CCHAR)(DeviceObjectWeTalkTo->StackSize + 1);
 
-        ClearFlag(VolDo->DeviceObject.Flags, DO_DEVICE_INITIALIZING);
-
         // Initialize the overflow queue for the volume
 
         VolDo->OverflowQueueCount = 0;
         InitializeListHead(&VolDo->OverflowQueue);
 
         VolDo->PostedRequestCount = 0;
+        VolDo->DeferredWriteCount = 0;
+        VolDo->PostedAdmissionClosed = FALSE;
         KeInitializeSpinLock(&VolDo->OverflowQueueSpinLock);
+        UDFInitializeDirectRundown(VolDo);
 
         // device object field in the VPB to point to our new volume device
         // object.
@@ -570,6 +503,8 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
                          Vpb,
                          &DiskGeometry,
                          MediaChangeCount);
+
+        ClearFlag(VolDo->DeviceObject.Flags, DO_DEVICE_INITIALIZING);
 
         //  Show that we initialized the Vcb and can cleanup with the Vcb.
 
@@ -612,8 +547,15 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         Vcb->MountPhErrorCount = 0;
 
         UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
-        RC = UDFGetDiskInfoAndVerify(IrpContext, DeviceObjectWeTalkTo, Vcb);
-        UDFReleaseResource(&(Vcb->BitMapResource1));
+        _SEH2_TRY
+        {
+            RC = UDFGetDiskInfoAndVerify(IrpContext, DeviceObjectWeTalkTo, Vcb);
+        }
+        _SEH2_FINALLY
+        {
+            UDFReleaseResource(&(Vcb->BitMapResource1));
+        }
+        _SEH2_END;
 
         ASSERT(!Vcb->Modified);
 
@@ -628,20 +570,18 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
 
             // Complete mount operations: create root FCB
             UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
-            RC = UDFCompleteMount(IrpContext, Vcb);
-            UDFReleaseResource(&(Vcb->BitMapResource1));
+            _SEH2_TRY
+            {
+                RC = UDFCompleteMount(IrpContext, Vcb);
+            }
+            _SEH2_FINALLY
+            {
+                UDFReleaseResource(&(Vcb->BitMapResource1));
+            }
+            _SEH2_END;
             if (!NT_SUCCESS(RC))
             {
-                // We must have Vcb->VcbReference = 1 for UDFBlankMount()
-                // Thus, we should not decrement it here
-                // Also, if we shall not perform BlankMount,
-                // but simply cleanup and return error, Vcb->VcbReference
-                // will be decremented during cleanup. Thus anyway it must
-                // stay 1 unchanged here
-                //InterlockedDecrement((PLONG)&Vcb->VcbReference);
-                UDFCloseResidual(IrpContext, Vcb);
-                Vcb->VcbReference = 1;
-
+                // The common mount unwind drops only references actually charged.
                 try_return(RC);
             }
         }
@@ -672,14 +612,23 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         }
 
         Vcb->Vpb->SerialNumber = Vcb->PhSerialNumber;
+        // FastFAT bounds the VPB label to its fixed storage. Keep the full UDF label in VolIdent.
         Vcb->Vpb->VolumeLabelLength = Vcb->VolIdent.Length;
-        RtlCopyMemory(Vcb->Vpb->VolumeLabel, Vcb->VolIdent.Buffer, Vcb->VolIdent.Length);
+        if (Vcb->Vpb->VolumeLabelLength > sizeof(Vcb->Vpb->VolumeLabel))
+            Vcb->Vpb->VolumeLabelLength = (USHORT)sizeof(Vcb->Vpb->VolumeLabel);
+        if (Vcb->Vpb->VolumeLabelLength)
+            RtlCopyMemory(Vcb->Vpb->VolumeLabel, Vcb->VolIdent.Buffer,
+                          Vcb->Vpb->VolumeLabelLength);
 
         // The new mount is complete.  Remove the additional references on this
         // Vcb and the device we are mounted on top of.
 
-        Vcb->VcbReference -= Vcb->VcbResidualReference;
+        ASSERT(Vcb->MountInProgressReferenceHeld);
+        Vcb->MountInProgressReferenceHeld = FALSE;
+        InterlockedDecrement((PLONG)&Vcb->VcbReference);
         NT_ASSERT(Vcb->VcbReference == Vcb->VcbResidualReference);
+        NT_ASSERT(Vcb->VcbResidualReference == UDFS_BASE_RESIDUAL_REFERENCE);
+        NT_ASSERT(Vcb->VcbResidualUserReference == UDFS_BASE_RESIDUAL_USER_REFERENCE);
 
         Vcb->VcbCondition = VcbMounted;
 
@@ -703,48 +652,59 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
     _SEH2_FINALLY
     {
 
-        if (!NT_SUCCESS(RC))
+        BOOLEAN MountFailed = _SEH2_AbnormalTermination() || !NT_SUCCESS(RC);
+        BOOLEAN VcbPresent = TRUE;
+
+        _SEH2_TRY
         {
+            if (MountFailed)
+            {
 
-            // If we didn't complete the mount then cleanup any remaining structures.
-            if (Vpb)
-            {
-                Vpb->DeviceObject = NULL;
+                // If we didn't complete the mount then cleanup any remaining structures.
+                if (Vpb && VolDo && Vpb->DeviceObject == (PDEVICE_OBJECT)VolDo)
+                {
+                    Vpb->DeviceObject = NULL;
+                }
+
+                if (Vcb)
+                {
+                    // Restore the verify bit.
+                    if (RestoreDoVerify)
+                    {
+                        Vcb->Vpb->RealDevice->Flags |= DO_VERIFY_VOLUME;
+                    }
+                    // Make sure there is no Vcb since it could go away
+                    if (VcbAcquired && Vcb->MountInProgressReferenceHeld)
+                    {
+                        Vcb->MountInProgressReferenceHeld = FALSE;
+                        InterlockedDecrement((PLONG)&Vcb->VcbReference);
+                    }
+                    // A failed initial acquire cannot authorize teardown.
+                    if (VcbAcquired)
+                        UDFDismountVcb(IrpContext, Vcb, &VcbPresent);
+                }
+                else if (VolDo)
+                {
+                    IoDeleteDevice((PDEVICE_OBJECT)VolDo);
+                }
             }
 
-            if (Vcb)
+            //  If we are not mounting the device,  then set the verify bit again.
+
+            if (MountFailed && SetDoVerifyOnFail)
             {
-                // Restore the verify bit.
-                if (RestoreDoVerify)
-                {
-                    Vcb->Vpb->RealDevice->Flags |= DO_VERIFY_VOLUME;
-                }
-                // Make sure there is no Vcb since it could go away
-                if (Vcb->VcbReference)
-                    InterlockedDecrement((PLONG)&Vcb->VcbReference);
-                // This procedure will also delete the volume device object
-                if (UDFDismountVcb(IrpContext, Vcb, FALSE))
-                {
-                    UDFReleaseResource(&(Vcb->VcbResource));
-                }
+
+                UDFMarkRealDevForVerify(RealDevice);
             }
-            else if (VolDo)
-            {
-                IoDeleteDevice((PDEVICE_OBJECT)VolDo);
-            }
+
         }
-
-        //  If we are not mounting the device,  then set the verify bit again.
-
-        if ((_SEH2_AbnormalTermination() || !NT_SUCCESS(RC)) && SetDoVerifyOnFail)
+        _SEH2_FINALLY
         {
-
-            UDFMarkRealDevForVerify(RealDevice);
+            if (VcbPresent && VcbAcquired)
+                UDFReleaseVcb(IrpContext, Vcb);
+            UDFReleaseUdfData(IrpContext);
         }
-
-        // Release the global resource.
-
-        UDFReleaseUdfData(IrpContext);
+        _SEH2_END;
     }
     _SEH2_END;
 
@@ -768,121 +728,176 @@ UDFMountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
 
 } // end UDFMountVolume()
 
+// A residual stream close consumes the FI reference before it writes metadata.
+// Keep the owner published on failure; a retry must not close it twice.
+BOOLEAN
+UDFCloseResidualStream(PIRP_CONTEXT IrpContext, PVCB Vcb,
+                       PUDF_FILE_INFO *Slot, ULONG Bit)
+{
+    PUDF_FILE_INFO FileInfo = *Slot;
+    ULONG CleanupResult;
+    // An interrupted open can have consumed a reference before publishing
+    // its output pointer. A NULL slot does not override that uncertainty.
+    if (FlagOn(Vcb->ResidualStreamFailed, Bit))
+        return FALSE;
+    if (!FileInfo)
+        return TRUE;
+
+    if (!FlagOn(Vcb->ResidualStreamClosed, Bit))
+    {
+        // Also latch exceptions: the close may already have consumed
+        // the reference when it raises. Never guess at its ownership.
+        SetFlag(Vcb->ResidualStreamClosed, Bit);
+        SetFlag(Vcb->ResidualStreamFailed, Bit);
+        NTSTATUS Status = UDFCloseFile__(IrpContext, Vcb, FileInfo);
+        if (!NT_SUCCESS(Status) || Status == STATUS_PENDING)
+            return FALSE;
+        ClearFlag(Vcb->ResidualStreamFailed, Bit);
+    }
+    // A cleanup exception can occur after destructive changes. Only an
+    // explicit refusal is retryable, not an interrupted cleanup or free.
+    SetFlag(Vcb->ResidualStreamFailed, Bit);
+    CleanupResult = UDFCleanUpFile__(Vcb, FileInfo);
+    if (!(CleanupResult & UDF_FREE_FILEINFO))
+    {
+        ClearFlag(Vcb->ResidualStreamFailed, Bit);
+        return FALSE;
+    }
+    MyFreePool__(FileInfo);
+    *Slot = NULL;
+    ClearFlag(Vcb->ResidualStreamClosed, Bit);
+    ClearFlag(Vcb->ResidualStreamFailed, Bit);
+    return TRUE;
+}
+
 VOID
 UDFCloseResidual(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
 {
-    //  Deinitialize Non-alloc file
-    if (Vcb->VcbReference)
+    PFCB Fcb;
+    const ULONG RootCloseBit = 128;
+
+    // The root has a counted FCB hold as well as an engine FI reference.
+    // A failed close may have consumed only the latter. Never replay it.
+    if (FlagOn(Vcb->ResidualStreamFailed, RootCloseBit) || Vcb->FcbDetachFailed ||
+        Vcb->ByIdFileInfo ||
+        FlagOn(Vcb->ResidualStreamClosed | Vcb->ResidualStreamFailed, UDF_RESIDUAL_BY_ID))
+        return;
+
+    // FatDeleteVcb drops each internal owner's reference exactly once.
+    // Preserve UDF's stream order and keep the mount hold until all are gone.
+    if (!UDFCloseResidualStream(IrpContext, Vcb, &Vcb->NonAllocFileInfo, 1) ||
+        !UDFCloseResidualStream(IrpContext, Vcb, &Vcb->UniqueIDMapFileInfo, 2) ||
+        !UDFCloseResidualStream(IrpContext, Vcb, &Vcb->VatFileInfo, 4))
+        return;
+
+    if (!UDFReleaseMetadata(IrpContext, Vcb))
+        return;
+    if (!UDFCloseResidualStream(IrpContext, Vcb, &Vcb->SysSDirFileInfo, 64))
+        return;
+    if (Vcb->MetadataReferenceHeld)
+    {
+        Vcb->MetadataReferenceHeld = FALSE;
+        Vcb->VcbResidualReference--;
         InterlockedDecrement((PLONG)&Vcb->VcbReference);
-    UDFPrint(("UDFCloseResidual: NonAllocFileInfo %x\n", Vcb->NonAllocFileInfo));
-    if (Vcb->NonAllocFileInfo)
-    {
-        UDFCloseFile__(IrpContext, Vcb, Vcb->NonAllocFileInfo);
-        UDFCleanUpFile__(Vcb, Vcb->NonAllocFileInfo);
-        MyFreePool__(Vcb->NonAllocFileInfo);
-        Vcb->NonAllocFileInfo = NULL;
-    }
-    //  Deinitialize Unique ID Mapping
-    UDFPrint(("UDFCloseResidual: NonAllocFileInfo %x\n", Vcb->NonAllocFileInfo));
-    if (Vcb->UniqueIDMapFileInfo)
-    {
-        UDFCloseFile__(IrpContext, Vcb, Vcb->UniqueIDMapFileInfo);
-        UDFCleanUpFile__(Vcb, Vcb->UniqueIDMapFileInfo);
-        MyFreePool__(Vcb->UniqueIDMapFileInfo);
-        Vcb->UniqueIDMapFileInfo = NULL;
-    }
-    //  Deinitialize VAT file
-    UDFPrint(("UDFCloseResidual: VatFileInfo %x\n", Vcb->VatFileInfo));
-    if (Vcb->VatFileInfo)
-    {
-        UDFCloseFile__(IrpContext, Vcb, Vcb->VatFileInfo);
-        UDFCleanUpFile__(Vcb, Vcb->VatFileInfo);
-        MyFreePool__(Vcb->VatFileInfo);
-        Vcb->VatFileInfo = NULL;
-    }
-    UDFReleaseMetadata(IrpContext, Vcb);
-    //  System StreamDir
-    UDFPrint(("UDFCloseResidual: SysSDirFileInfo %x\n", Vcb->SysSDirFileInfo));
-    if (Vcb->SysSDirFileInfo)
-    {
-        UDFCloseFile__(IrpContext, Vcb, Vcb->SysSDirFileInfo);
-        UDFCleanUpFile__(Vcb, Vcb->SysSDirFileInfo);
-        MyFreePool__(Vcb->SysSDirFileInfo);
-        Vcb->SysSDirFileInfo = NULL;
-    }
-    /*    //  Deinitialize root dir fcb
-    if (Vcb->RootDirFCB) {
-        UDFCloseFile__(Vcb,Vcb->RootDirFCB->FileInfo);
-        UDFCleanUpFile__(Vcb, Vcb->RootDirFCB->FileInfo);
-        MyFreePool__(Vcb->RootDirFCB->FileInfo);
-        UDFCleanUpFCB(Vcb->RootDirFCB);
-        //  Remove root FCB reference in vcb
-        if (Vcb->VcbReference) Vcb->VcbReference--;
     }
 
-    // Deinitialize Non-alloc file
-    if (Vcb->VcbReference) Vcb->VcbReference--;
-    if (Vcb->NonAllocFileInfo) {
-        UDFCloseFile__(Vcb,Vcb->NonAllocFileInfo);
-        // We must release VCB here !!!!
-//        UDFCleanUpFcbChain(Vcb, Vcb->NonAllocFileInfo, 1);
-        Vcb->NonAllocFileInfo = NULL;
-    }
-    // Deinitialize VAT file
-    if (Vcb->VatFileInfo) {
-        UDFCloseFile__(Vcb,Vcb->VatFileInfo);
-        // We must release VCB here !!!!
-//        UDFCleanUpFcbChain(Vcb, Vcb->VatFileInfo, 1);
-        Vcb->VatFileInfo = NULL;
-    }*/
-
-    // Deinitialize root dir fcb
-    UDFPrint(("UDFCloseResidual: RootDirFCB %x\n", Vcb->RootIndexFcb));
-    if (Vcb->RootIndexFcb)
+    Fcb = Vcb->RootIndexFcb;
+    if (Fcb != NULL)
     {
-        UDFCloseFile__(IrpContext, Vcb, Vcb->RootIndexFcb->FileInfo);
-        if (Vcb->RootIndexFcb->FcbCleanup)
-            Vcb->RootIndexFcb->FcbCleanup--;
+        BOOLEAN RemovedFcb = FALSE;
+        BOOLEAN CloseSucceeded = TRUE;
+        if (!UDFAcquireFcbExclusive(IrpContext, Fcb, FALSE))
+            return;
+        _SEH2_TRY
         {
-            BOOLEAN RemovedFcb = FALSE;
-            UDFAcquireFcbExclusive(IrpContext, Vcb->RootIndexFcb, FALSE);
-            // LCB-based teardown: walks ParentLcbQueue to find and remove LCBs
-            UDFTeardownStructures(IrpContext, Vcb->RootIndexFcb, FALSE, &RemovedFcb);
-            if (!RemovedFcb)
+            if (Vcb->RootReferenceHeld)
             {
-                UDFReleaseFcb(IrpContext, Vcb->RootIndexFcb);
+                // Retain the counted root hold until the engine close has
+                // completed. Other FCB teardown paths must not remove it
+                // while close completion is uncertain.
+                SetFlag(Vcb->ResidualStreamFailed, RootCloseBit);
+                NTSTATUS Status = UDFCloseFile__(IrpContext, Vcb, Fcb->FileInfo);
+                CloseSucceeded = NT_SUCCESS(Status) && Status != STATUS_PENDING;
+                if (CloseSucceeded)
+                {
+                    UDFLockVcb(IrpContext, Vcb);
+                    Vcb->RootReferenceHeld = FALSE;
+                    Vcb->VcbResidualReference--;
+                    UDFDecrementReferenceCounts(IrpContext, Fcb, 1, 0);
+                    // This cleanup count is internal, not charged to the VCB.
+                    ASSERT(Fcb->FcbCleanup != 0);
+                    Fcb->FcbCleanup--;
+                    UDFUnlockVcb(IrpContext, Vcb);
+                    ClearFlag(Vcb->ResidualStreamFailed, RootCloseBit);
+                }
             }
+            if (CloseSucceeded)
+                UDFTeardownStructures(IrpContext, Fcb, FALSE, &RemovedFcb);
         }
-        // Remove root FCB reference in vcb
-        if (Vcb->VcbReference)
-            InterlockedDecrement((PLONG)&Vcb->VcbReference);
-        Vcb->RootIndexFcb = NULL;
+        _SEH2_FINALLY
+        {
+            if (!RemovedFcb)
+                UDFReleaseFcb(IrpContext, Fcb);
+        }
+        _SEH2_END;
+        // Do not drop the remaining residual holds until the root is
+        // actually retired. A clean refusal can retry without closing twice.
+        if (!CloseSucceeded || Vcb->FcbDetachFailed || Vcb->RootIndexFcb)
+            return;
     }
+
+    Fcb = Vcb->VolumeDasdFcb;
+    if (Fcb != NULL)
+    {
+        BOOLEAN DeleteFcb;
+        if (!UDFAcquireFcbExclusive(IrpContext, Fcb, FALSE))
+            return;
+        UDFLockVcb(IrpContext, Vcb);
+        if (Vcb->DasdReferenceHeld)
+        {
+            Vcb->DasdReferenceHeld = FALSE;
+            Vcb->VcbResidualReference--;
+            Vcb->VcbResidualUserReference--;
+            UDFDecrementReferenceCounts(IrpContext, Fcb, 1, 1);
+        }
+        DeleteFcb = (BOOLEAN)(Fcb->FcbReference == 0 && Fcb->FcbCleanup == 0 &&
+                              Fcb->FcbUserReference == 0);
+        UDFUnlockVcb(IrpContext, Vcb);
+        UDFReleaseFcb(IrpContext, Fcb);
+        if (DeleteFcb)
+            UDFDeleteFcb(IrpContext, Fcb);
+        else
+            return;
+    }
+
+    if (Vcb->MountReferenceHeld)
+    {
+        Vcb->MountReferenceHeld = FALSE;
+        Vcb->VcbResidualReference--;
+        InterlockedDecrement((PLONG)&Vcb->VcbReference);
+    }
+    ASSERT(Vcb->VcbResidualReference == 0);
+    ASSERT(Vcb->VcbResidualUserReference == 0);
 } // end UDFCloseResidual()
 
 VOID
 UDFCleanupVCB(IN PVCB Vcb)
 {
-    _SEH2_TRY
-    {
-        UDFReleaseFileIdCache(Vcb);
-        UDFReleaseDeletePrefreeRecords(Vcb);
-        UDFReleaseDlocList(Vcb);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        BrutePoint();
-    }
-    _SEH2_END;
+    // Teardown bitmap cache stream (per-page mode) or free NonPagedPool buffer (legacy)
+    UDFUnpinBitmapPage(Vcb);
+    UDFDeleteBitmapStream(Vcb);
+
+    // The final delete and verify-probe owners both contain exceptions.
+    // Do not swallow partial cleanup and then free live synchronization.
+    UDFAbandonCachedAllocations(Vcb);
+    UDFReleaseDeletePrefreeRecords(Vcb);
+    UDFReleaseDlocList(Vcb);
 
     MyFreeMemoryAndPointer(Vcb->Partitions);
     MyFreeMemoryAndPointer(Vcb->LVid);
     MyFreeMemoryAndPointer(Vcb->Vat);
     MyFreeMemoryAndPointer(Vcb->SparingTable);
 
-    // Teardown bitmap cache stream (per-page mode) or free NonPagedPool buffer (legacy)
-    UDFUnpinBitmapPage(Vcb);
-    UDFDeleteBitmapStream(Vcb);
     if (Vcb->FSBM_Bitmap)
     {
         DbgFreePool(Vcb->FSBM_Bitmap);
@@ -988,40 +1003,37 @@ UDFIsVolumeMounted(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
     PFCB Fcb;
     PCCB Ccb;
-    PVCB Vcb = IrpContext->Vcb;
+    PVCB Vcb;
+
+    PAGED_CODE();
 
     UDFPrint(("UDFIsVolumeMounted\n"));
 
     // Decode the file object.
 
-    UDFDecodeFileObject(IrpSp->FileObject, &Fcb, &Ccb);
+    if (UDFDecodeFileObject(IrpSp->FileObject, &Fcb, &Ccb) == UnopenedFileObject || !Fcb)
+    {
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
+    Vcb = Fcb->Vcb;
 
     ASSERT_CCB(Ccb);
     ASSERT_FCB(Fcb);
     ASSERT_VCB(Vcb);
 
-    if (Fcb)
+    // Disable PopUps, we want to return any error.
+    SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_DISABLE_POPUPS);
+    UDFAcquireVcbShared(IrpContext, Vcb, FALSE);
+    _SEH2_TRY
     {
-
-        // Disable PopUps, we want to return any error.
-        IrpContext->Flags |= IRP_CONTEXT_FLAG_DISABLE_POPUPS;
-
-        UDFAcquireVcbShared(IrpContext, Vcb, FALSE);
-
-        _SEH2_TRY
-        {
-
-            // Verify the Vcb.  This will raise in the error condition.
-
-            UDFVerifyVcb(IrpContext, Vcb);
-        }
-        _SEH2_FINALLY
-        {
-
-            UDFReleaseVcb(IrpContext, Vcb);
-        }
-        _SEH2_END;
+        UDFVerifyVcb(IrpContext, Vcb);
     }
+    _SEH2_FINALLY
+    {
+        UDFReleaseVcb(IrpContext, Vcb);
+    }
+    _SEH2_END;
 
     UDFCompleteRequest(IrpContext, Irp, STATUS_SUCCESS);
 
@@ -1115,8 +1127,6 @@ UDFLockVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         return STATUS_INVALID_PARAMETER;
     }
 
-    UDFDecodeFileObject(IrpSp->FileObject, &Fcb, &Ccb);
-
     Vcb = Fcb->Vcb;
 
     ASSERT_CCB(Ccb);
@@ -1166,63 +1176,81 @@ NTSTATUS
 UDFPurgeVolume(_In_ PIRP_CONTEXT IrpContext, _In_ PVCB Vcb)
 {
     NTSTATUS Status = STATUS_SUCCESS;
-    BOOLEAN RemovedFcb;
     PVOID RestartKey = NULL;
     PFCB NextFcb = NULL, ThisFcb = NULL;
 
     ASSERT_EXCLUSIVE_VCB(Vcb);
     UDFFspClose(Vcb);
 
-    while (1)
+    // FatPurgeReferencedFileObjects obtains the next node before purging
+    // the current one. UDF pins both nodes because its identity table can
+    // lose entries during recursive closes.
+    _SEH2_TRY
     {
-        UDFLockFcbTable(IrpContext, Vcb);
-        UDFLockVcb(IrpContext, Vcb);
-        NextFcb = UDFGetNextFcb(IrpContext, Vcb, &RestartKey);
-        if (NextFcb)
+        while (TRUE)
         {
-            NextFcb->FcbReference += 1;
-        }
-
-        if (!ThisFcb)
-        {
-            UDFUnlockVcb(IrpContext, Vcb);
-            UDFUnlockFcbTable(IrpContext, Vcb);
-        }
-        else
-        {
-            UDFUnlockVcb(IrpContext, Vcb);
-            UDFUnlockFcbTable(IrpContext, Vcb);
-
-            // Keep the enumeration reference until its FCB resource is held.
-            // A cached-section close can otherwise tear down the FCB between
-            // dropping the last reference and acquiring this resource.
-            UDF_CHECK_PAGING_IO_RESOURCE(ThisFcb);
-            UDFAcquireFcbExclusive(IrpContext, ThisFcb, FALSE);
+            UDFLockFcbTable(IrpContext, Vcb);
             UDFLockVcb(IrpContext, Vcb);
-            ThisFcb->FcbReference -= 1;
+            NextFcb = UDFGetNextFcb(IrpContext, Vcb, &RestartKey);
+            if (NextFcb)
+                NextFcb->FcbReference += 1;
             UDFUnlockVcb(IrpContext, Vcb);
-            UDFTeardownStructures(IrpContext, ThisFcb, FALSE, &RemovedFcb);
-            if (!RemovedFcb)
+            UDFUnlockFcbTable(IrpContext, Vcb);
+
+            if (ThisFcb)
             {
-                UDFReleaseFcb(IrpContext, ThisFcb);
+                BOOLEAN RemovedFcb = FALSE;
+                // The enumeration hold remains until main is acquired.
+                UDF_CHECK_PAGING_IO_RESOURCE(ThisFcb);
+                UDFAcquireFcbExclusive(IrpContext, ThisFcb, FALSE);
+                UDFLockVcb(IrpContext, Vcb);
+                ThisFcb->FcbReference -= 1;
+                UDFUnlockVcb(IrpContext, Vcb);
+                _SEH2_TRY
+                {
+                    UDFTeardownStructures(IrpContext, ThisFcb, FALSE, &RemovedFcb);
+                }
+                _SEH2_FINALLY
+                {
+                    if (!RemovedFcb)
+                        UDFReleaseFcb(IrpContext, ThisFcb);
+                    // The reference was consumed, even on a raised teardown.
+                    ThisFcb = NULL;
+                }
+                _SEH2_END;
             }
-        }
 
-        if (!NextFcb)
-            break;
-        ThisFcb = NextFcb;
+            if (!NextFcb)
+                break;
+            ThisFcb = NextFcb;
+            NextFcb = NULL;
 
-        if (ThisFcb->FcbNonpaged->SegmentObject.ImageSectionObject)
-        {
-            MmFlushImageSection(&ThisFcb->FcbNonpaged->SegmentObject, MmFlushForWrite);
-        }
+            // FastFAT flushes image sections before purging data sections.
+            // Keep the first failure but still visit all remaining streams.
+            if (ThisFcb->FcbNonpaged->SegmentObject.ImageSectionObject &&
+                !MmFlushImageSection(&ThisFcb->FcbNonpaged->SegmentObject, MmFlushForWrite))
+                Status = STATUS_UNABLE_TO_DELETE_SECTION;
 
-        if ((Status == STATUS_SUCCESS) && ThisFcb->FcbNonpaged->SegmentObject.DataSectionObject &&
-            !CcPurgeCacheSection(&ThisFcb->FcbNonpaged->SegmentObject, NULL, 0, FALSE))
-        {
-            Status = STATUS_UNABLE_TO_DELETE_SECTION;
+            if (ThisFcb->FcbNonpaged->SegmentObject.DataSectionObject &&
+                !CcPurgeCacheSection(&ThisFcb->FcbNonpaged->SegmentObject, NULL, 0, FALSE))
+                Status = STATUS_UNABLE_TO_DELETE_SECTION;
         }
     }
+    _SEH2_FINALLY
+    {
+        // FatForceCacheMiss-style unwind. These references were never
+        // consumed by teardown if a purge or resource acquisition raised.
+        if (ThisFcb || NextFcb)
+        {
+            UDFLockVcb(IrpContext, Vcb);
+            if (ThisFcb)
+                ThisFcb->FcbReference -= 1;
+            if (NextFcb)
+                NextFcb->FcbReference -= 1;
+            UDFUnlockVcb(IrpContext, Vcb);
+        }
+    }
+    _SEH2_END;
 
     return Status;
 }
@@ -1263,6 +1291,13 @@ Return Value:
 
     ASSERT_EXCLUSIVE_VCB(Vcb);
 
+    // FastFAT rejects outstanding handles before costly flush/purge.
+    SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
+    if (!Vcb->Vpb || Vcb->VcbCondition != VcbMounted ||
+        FlagOn(Vcb->VcbState, VCB_STATE_LOCKED) ||
+        Vcb->VcbCleanup != RemainingUserReferences)
+        return FinalStatus;
+
     //
     //  The cleanup count for the volume only reflects the fileobject that
     //  will lock the volume.  Otherwise, we must fail the request.
@@ -1300,22 +1335,28 @@ Return Value:
 
     UDFReleaseVcb(IrpContext, Vcb);
 
-    Status = CcWaitForCurrentLazyWriterActivity();
-
-    //
-    //  This is intentional. If we were able to get the Vcb before, just
-    //  wait for it and take advantage of knowing that it is OK to leave
-    //  the flag up.
-    //
-
-    SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
-    UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
+    _SEH2_TRY
+    {
+        Status = CcWaitForCurrentLazyWriterActivity();
+    }
+    _SEH2_FINALLY
+    {
+        // Keep the caller's VCB ownership contract on abnormal unwind too.
+        SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
+        UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
+    }
+    _SEH2_END;
 
     if (!NT_SUCCESS(Status))
     {
 
         return Status;
     }
+
+    if (!Vcb->Vpb || Vcb->VcbCondition != VcbMounted ||
+        FlagOn(Vcb->VcbState, VCB_STATE_LOCKED) ||
+        Vcb->VcbCleanup != RemainingUserReferences)
+        return FinalStatus;
 
     UDFFspClose(Vcb);
 
@@ -1338,7 +1379,9 @@ Return Value:
 
     IoAcquireVpbSpinLock(&SavedIrql);
 
-    if (Vcb->Vpb && !FlagOn(Vcb->Vpb->Flags, VPB_LOCKED) &&
+    if (Vcb->Vpb && Vcb->VcbCondition == VcbMounted &&
+        !FlagOn(Vcb->VcbState, VCB_STATE_LOCKED) &&
+        !FlagOn(Vcb->Vpb->Flags, VPB_LOCKED) &&
         (Vcb->VcbCleanup == RemainingUserReferences) &&
         (Vcb->VcbUserReference == Vcb->VcbResidualUserReference + RemainingUserReferences))
     {
@@ -1392,18 +1435,22 @@ UDFUnlockVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
     // Acquire the volume resource exclusive
     UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
 
-    // We won't check for a valid Vcb for this request.  An unlock will always
-    // succeed on a locked volume.
-    Status = UDFUnlockVolumeInternal(Vcb, IrpSp->FileObject);
+    _SEH2_TRY
+    {
+        // Unlock does not require a valid mounted VCB.
+        Status = UDFUnlockVolumeInternal(Vcb, IrpSp->FileObject);
 
-    /* The lock's volume flush turned copy-on-write off; the volume is in
-     * normal use again. */
-    if (NT_SUCCESS(Status) && !Vcb->Cow && Vcb->VcbCondition == VcbMounted &&
-        !FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD))
-        (VOID) UDFCowStart(IrpContext, Vcb);
-
-    // Release all of our resources
-    UDFReleaseVcb(IrpContext, Vcb);
+        /* The lock's volume flush turned copy-on-write off; the volume is in
+         * normal use again. */
+        if (NT_SUCCESS(Status) && !Vcb->Cow && Vcb->VcbCondition == VcbMounted &&
+            !FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD))
+            (VOID) UDFCowStart(IrpContext, Vcb);
+    }
+    _SEH2_FINALLY
+    {
+        UDFReleaseVcb(IrpContext, Vcb);
+    }
+    _SEH2_END;
 
     // Send notification that the volume is avaliable.
     if (NT_SUCCESS(Status))
@@ -1433,7 +1480,8 @@ Return Value:
 NTSTATUS
 UDFDismountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
 {
-    NTSTATUS Status;
+    NTSTATUS Status = STATUS_UNSUCCESSFUL;
+    BOOLEAN VcbHeld = FALSE;
     KIRQL SavedIrql;
 
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
@@ -1457,6 +1505,14 @@ UDFDismountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
     ASSERT_FCB(Fcb);
     ASSERT_VCB(Vcb);
 
+    // FatDismountVolume avoids a spurious dismount notification for an
+    // already invalid volume; repeat the check under synchronization.
+    if (Vcb->VcbCondition != VcbMounted)
+    {
+        UDFCompleteRequest(IrpContext, Irp, STATUS_VOLUME_DISMOUNTED);
+        return STATUS_VOLUME_DISMOUNTED;
+    }
+
     // Send dismount notification.
 
     FsRtlNotifyVolumeEvent(IrpSp->FileObject, FSRTL_VOLUME_DISMOUNT);
@@ -1469,64 +1525,50 @@ UDFDismountVolume(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
     // sync. against mounts,  verifies etc.
 
     UDFAcquireUdfData(IrpContext);
-    UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
-
-    //  Mark the volume as needs to be verified, but only do it if
-    //  the vcb is locked by this handle and the volume is currently mounted.
-
-    if (Vcb->VcbCondition != VcbMounted)
+    _SEH2_TRY
     {
+        UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
+        VcbHeld = TRUE;
 
-        Status = STATUS_VOLUME_DISMOUNTED;
-    }
-    else
-    {
+        if (Vcb->VcbCondition != VcbMounted || !Vcb->Vpb)
+            try_return(Status = STATUS_VOLUME_DISMOUNTED);
 
         Status = UDFFlushVolume(IrpContext, Vcb, 0);
         if (!NT_SUCCESS(Status))
-            goto dismount_done;
-
-        // Invalidate the volume right now.
-        //
-        // The intent here is to make every subsequent operation
-        // on the volume fail and grease the rails toward dismount.
-        // By definition there is no going back from a SURPRISE.
+            try_return(Status);
 
         UDFLockVcb(IrpContext, Vcb);
-
-        if (Vcb->VcbCondition != VcbDismountInProgress)
-        {
-
-            UDFUpdateVcbCondition(Vcb, VcbInvalid);
-        }
-
+        UDFUpdateVcbCondition(Vcb, VcbInvalid);
+        SetFlag(Vcb->VcbState, VCB_STATE_DISMOUNT_IN_PROGRESS);
         UDFUnlockVcb(IrpContext, Vcb);
 
-        // Set flag to tell the close path that we want to force dismount
-        // the volume when this handle is closed.
-
+        // As in FatDismountVolume, defer physical teardown until close.
         SetFlag(Ccb->Flags, CCB_FLAG_DISMOUNT_ON_CLOSE);
-
-        // Set a flag in the VPB to let others know that direct volume access is allowed.
 
         IoAcquireVpbSpinLock(&SavedIrql);
         SetFlag(Vcb->Vpb->Flags, VPB_DIRECT_WRITES_ALLOWED);
         IoReleaseVpbSpinLock(SavedIrql);
-
         Status = STATUS_SUCCESS;
+
+    try_exit:
+        NOTHING;
     }
-
-dismount_done:
-    // Release all of our resources
-
-    UDFReleaseVcb(IrpContext, Vcb);
-    UDFReleaseUdfData(IrpContext);
-
+    _SEH2_FINALLY
+    {
+        BOOLEAN Failed = _SEH2_AbnormalTermination() ||
+                         (!NT_SUCCESS(Status) && Status != STATUS_VOLUME_DISMOUNTED);
 #if (NTDDI_VERSION >= NTDDI_WIN8)
-
-    FsRtlDismountComplete(Vcb->TargetDeviceObject, Status);
-
+        FsRtlDismountComplete(Vcb->TargetDeviceObject,
+                             Failed && NT_SUCCESS(Status) ? STATUS_UNSUCCESSFUL : Status);
 #endif
+        if (VcbHeld)
+            UDFReleaseVcb(IrpContext, Vcb);
+        UDFReleaseUdfData(IrpContext);
+
+        if (Failed)
+            FsRtlNotifyVolumeEvent(IrpSp->FileObject, FSRTL_VOLUME_DISMOUNT_FAILED);
+    }
+    _SEH2_END;
 
     UDFCompleteRequest(IrpContext, Irp, Status);
     return Status;
@@ -1553,160 +1595,165 @@ Return Value:
     NTSTATUS - The return status for the operation.
 
  */
+/* FatGetVolumeBitmap returns the requested portion relative to an
+ * aligned starting LCN. UDF's free-space bits have opposite polarity to
+ * VOLUME_BITMAP_BUFFER (one means allocated in the FSCTL result). Use byte
+ * stores: the caller's output length need not be a multiple of ULONG. */
+static VOID
+UDFCopyVolumeBitmap(PVCB Vcb, ULONG StartingCluster, ULONG BitCount, PUCHAR Buffer)
+{
+    // FastFAT copies bitmap windows by byte. UDF stores one for free,
+    // so invert each byte and clear unused bits in the last byte.
+    while (BitCount)
+    {
+        PUCHAR Source;
+        ULONG RunBits = BitCount;
+        ULONG Bytes, i;
+
+        if (Vcb->BitmapFcb)
+        {
+            ULONG Offset;
+            UDFPinBitmapPage(Vcb, StartingCluster);
+            if (!Vcb->BitmapRtl.Buffer || StartingCluster < Vcb->BitmapPageStartLbn)
+                ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
+            Offset = StartingCluster - Vcb->BitmapPageStartLbn;
+            if (Offset >= Vcb->BitmapPageBitCount || (Offset & 7))
+                ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
+            RunBits = min(RunBits, Vcb->BitmapPageBitCount - Offset);
+            Source = (PUCHAR)Vcb->BitmapRtl.Buffer + Offset / 8;
+        }
+        else
+        {
+            Source = (PUCHAR)Vcb->FSBM_Bitmap + StartingCluster / 8;
+        }
+
+        // Only the last run may end with a partial byte.
+        if (RunBits < BitCount && (RunBits & 7))
+            ExRaiseStatus(STATUS_FILE_CORRUPT_ERROR);
+        Bytes = RunBits / 8 + (RunBits % 8 != 0);
+        for (i = 0; i < Bytes; i++)
+            Buffer[i] = (UCHAR)~Source[i];
+        if (RunBits & 7)
+            Buffer[Bytes - 1] &= (UCHAR)((1u << (RunBits & 7)) - 1);
+
+        StartingCluster += RunBits;
+        Buffer += Bytes;
+        BitCount -= RunBits;
+    }
+}
+
+/* FastFAT snapshots the METHOD_NEITHER input before using the output.
+ * UDF verification can post either query: keep that snapshot in the IRP
+ * context so a worker never probes the original process's address. Both
+ * STARTING_LCN_INPUT_BUFFER and STARTING_VCN_INPUT_BUFFER contain one
+ * LARGE_INTEGER at offset zero. */
+NTSTATUS
+UDFCaptureFsctlStart(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
+{
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    PVOID Input = IrpSp->Parameters.FileSystemControl.Type3InputBuffer;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (IrpContext->FsctlStartCaptured)
+        return STATUS_SUCCESS;
+    if (IrpSp->Parameters.FileSystemControl.InputBufferLength < sizeof(LARGE_INTEGER))
+        return STATUS_BUFFER_TOO_SMALL;
+    if (!Input || FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_IN_FSP))
+        return STATUS_INVALID_USER_BUFFER;
+
+    _SEH2_TRY
+    {
+        if (Irp->RequestorMode != KernelMode)
+            ProbeForRead(Input, sizeof(LARGE_INTEGER), sizeof(UCHAR));
+        RtlCopyMemory(&IrpContext->FsctlStartingCluster, Input, sizeof(LARGE_INTEGER));
+        IrpContext->FsctlStartCaptured = TRUE;
+    }
+    _SEH2_EXCEPT(Irp->RequestorMode != KernelMode ? EXCEPTION_EXECUTE_HANDLER
+                                                  : EXCEPTION_CONTINUE_SEARCH)
+    {
+        Status = _SEH2_GetExceptionCode();
+        Status = FsRtlIsNtstatusExpected(Status) ? Status : STATUS_INVALID_USER_BUFFER;
+    }
+    _SEH2_END;
+    return Status;
+}
+
 NTSTATUS
 UDFGetVolumeBitmap(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
 {
     NTSTATUS Status = STATUS_SUCCESS;
-
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
-
     PFCB Fcb;
     PCCB Ccb;
-    PVCB Vcb = IrpContext->Vcb;
-    ULONG BytesToCopy;
-    ULONG TotalClusters;
-    ULONG StartingCluster;
-    ULONG DesiredClusters;
-    ULONG InputBufferLength;
-    ULONG OutputBufferLength;
+    PVCB Vcb;
+    ULONG InputBufferLength, OutputBufferLength;
+    ULONG TotalClusters, StartingCluster, DesiredClusters, BytesToCopy, BitCount;
     LARGE_INTEGER StartingLcn;
     PVOLUME_BITMAP_BUFFER OutputBuffer;
-    ULONG i, lim;
-    PULONG FSBM;
-    BOOLEAN VcbAcquired = FALSE;
+    BOOLEAN VcbAcquired = FALSE, BitmapAcquired = FALSE;
 
-    ASSERT_VCB(Vcb);
-
-    // Make this a synchronous IRP because we need access to the input buffer and
-    // this Irp is marked METHOD_NEITHER.
-
+    // FastFAT processes these METHOD_NEITHER requests synchronously.
     SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
+    Irp->IoStatus.Information = 0;
 
+    if (UDFDecodeFileObject(IrpSp->FileObject, &Fcb, &Ccb) != UserVolumeOpen || !Ccb)
+    {
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
+    Vcb = Fcb->Vcb;
     InputBufferLength = IrpSp->Parameters.FileSystemControl.InputBufferLength;
     OutputBufferLength = IrpSp->Parameters.FileSystemControl.OutputBufferLength;
 
-    TotalClusters = Vcb->FSBM_BitCount;
-
     _SEH2_TRY
     {
-
-        // Decode the file object, the only type of opens we accept are
-        // user volume opens.
-
-        if (UDFDecodeFileObject(IrpSp->FileObject, &Fcb, &Ccb) != UserVolumeOpen)
-        {
-
-            try_return(Status = STATUS_INVALID_USER_BUFFER);
-        }
-
-        ASSERT_CCB(Ccb);
-        ASSERT_FCB(Fcb);
-
-        // Check for a minimum length on the input and output buffers.
-
-        if ((InputBufferLength < sizeof(STARTING_LCN_INPUT_BUFFER)) ||
-            (OutputBufferLength < sizeof(VOLUME_BITMAP_BUFFER)))
-        {
-
+        if (InputBufferLength < sizeof(STARTING_LCN_INPUT_BUFFER) ||
+            OutputBufferLength < sizeof(VOLUME_BITMAP_BUFFER))
             try_return(Status = STATUS_BUFFER_TOO_SMALL);
-        }
 
+        Status = UDFCaptureFsctlStart(IrpContext, Irp);
+        if (!NT_SUCCESS(Status))
+            try_return(Status);
+        StartingLcn = IrpContext->FsctlStartingCluster;
+
+        Status = UDFLockUserBuffer(IrpContext, OutputBufferLength, IoWriteAccess);
+        if (!NT_SUCCESS(Status))
+            try_return(Status);
         OutputBuffer = (PVOLUME_BITMAP_BUFFER)UDFMapUserBuffer(Irp);
-
-        _SEH2_TRY
-        {
-
-            if (Irp->RequestorMode != KernelMode)
-            {
-
-                ProbeForRead(IrpSp->Parameters.FileSystemControl.Type3InputBuffer,
-                             InputBufferLength,
-                             sizeof(UCHAR));
-
-                ProbeForWrite(OutputBuffer, OutputBufferLength, sizeof(UCHAR));
-            }
-
-            StartingLcn =
-                ((PSTARTING_LCN_INPUT_BUFFER)IrpSp->Parameters.FileSystemControl.Type3InputBuffer)
-                    ->StartingLcn;
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-
+        if (!OutputBuffer)
             try_return(Status = STATUS_INVALID_USER_BUFFER);
-        }
-        _SEH2_END
 
+        // FatGetVolumeBitmap stabilizes the volume. UDF's cached bitmap
+        // has shared mutable pin state, so also take its allocation resource.
+        UDFAcquireVcbShared(IrpContext, Vcb, FALSE);
+        VcbAcquired = TRUE;
+        UDFVerifyFcbOperation(IrpContext, Fcb, Ccb);
+        UDFAcquireResourceExclusive(&Vcb->BitMapResource1, TRUE);
+        BitmapAcquired = TRUE;
+
+        TotalClusters = Vcb->FSBM_BitCount;
         if (StartingLcn.HighPart || StartingLcn.LowPart >= TotalClusters)
-        {
-
             try_return(Status = STATUS_INVALID_PARAMETER);
-        }
+        if (!Vcb->BitmapFcb && !Vcb->FSBM_Bitmap)
+            try_return(Status = STATUS_FILE_CORRUPT_ERROR);
 
-        // Align starting block to 8-bit boundary
-
-        StartingCluster = StartingLcn.LowPart & ~7;
-
+        StartingCluster = StartingLcn.LowPart & ~7u;
         DesiredClusters = TotalClusters - StartingCluster;
-
-        // Fill in the fixed part of the output buffer
-
-        _SEH2_TRY
-        {
-
-            // StartingLcn in output = aligned starting block
-
-            OutputBuffer->StartingLcn.QuadPart = StartingCluster;
-
-            // BitmapSize = remaining blocks from starting position
-
-            OutputBuffer->BitmapSize.QuadPart = DesiredClusters;
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-
-            try_return(Status = STATUS_INVALID_USER_BUFFER);
-        }
-        _SEH2_END;
-
         OutputBufferLength -= FIELD_OFFSET(VOLUME_BITMAP_BUFFER, Buffer);
 
-        if (OutputBufferLength < (DesiredClusters + 7) / 8)
+        // Avoid overflow in the round-up and in the final partial byte.
+        BytesToCopy = DesiredClusters / 8 + (DesiredClusters % 8 != 0);
+        Status = STATUS_SUCCESS;
+        if (OutputBufferLength < BytesToCopy)
         {
-
             BytesToCopy = OutputBufferLength;
             Status = STATUS_BUFFER_OVERFLOW;
         }
-        else
-        {
+        BitCount = (ULONG)min((ULONGLONG)DesiredClusters, (ULONGLONG)BytesToCopy * 8);
 
-            BytesToCopy = (DesiredClusters + 7) / 8;
-            Status = STATUS_SUCCESS;
-        }
-
-        UDFAcquireVcbShared(IrpContext, Vcb, FALSE);
-        VcbAcquired = TRUE;
-
-        RtlZeroMemory(&OutputBuffer->Buffer[0], BytesToCopy);
-        lim = BytesToCopy * 8;
-        FSBM = (PULONG)(&OutputBuffer->Buffer[0]);
-
-        for (i = StartingCluster & ~7; i < lim; i++)
-        {
-            BOOLEAN isFree;
-            if (Vcb->BitmapFcb)
-            {
-                isFree = UDFIsBitmapBitFree(Vcb, i);
-            }
-            else
-            {
-                isFree = UDFGetFreeBit((PULONG)(Vcb->FSBM_Bitmap), i);
-            }
-            if (isFree)
-                UDFSetFreeBit(FSBM, i);
-        }
-        UDFUnpinBitmapPage(Vcb);
-
+        OutputBuffer->StartingLcn.QuadPart = StartingCluster;
+        OutputBuffer->BitmapSize.QuadPart = DesiredClusters;
+        UDFCopyVolumeBitmap(Vcb, StartingCluster, BitCount, OutputBuffer->Buffer);
         Irp->IoStatus.Information = FIELD_OFFSET(VOLUME_BITMAP_BUFFER, Buffer) + BytesToCopy;
 
     try_exit:
@@ -1714,21 +1761,18 @@ UDFGetVolumeBitmap(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
     }
     _SEH2_FINALLY
     {
-
-        if (VcbAcquired)
+        if (BitmapAcquired)
         {
-
-            UDFReleaseVcb(IrpContext, Vcb);
+            UDFUnpinBitmapPage(Vcb);
+            UDFReleaseResource(&Vcb->BitMapResource1);
         }
+        if (VcbAcquired)
+            UDFReleaseVcb(IrpContext, Vcb);
     }
     _SEH2_END;
 
-    // Complete the request
-
     UDFCompleteRequest(IrpContext, Irp, Status);
-
     return Status;
-
 } // end UDFGetVolumeBitmap()
 
 NTSTATUS
@@ -1743,19 +1787,20 @@ UDFGetRetrievalPointers(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
     ULONG OutputBufferLength;
 
     PRETRIEVAL_POINTERS_BUFFER OutputBuffer;
-    PSTARTING_VCN_INPUT_BUFFER InputBuffer;
 
     LARGE_INTEGER StartingVcn;
-    int64 AllocationSize;
+    int64 AllocationSize, Offset, Remaining;
+    BOOLEAN FcbAcquired = FALSE, PagingAcquired = FALSE;
 
     PCCB Ccb;
     PFCB Fcb;
     PVCB Vcb;
     TYPE_OF_OPEN TypeOfOpen;
 
-    PEXTENT_MAP SubMapping = NULL;
-    ULONG SubExtInfoSz;
-    ULONG i;
+    PEXTENT_INFO ExtInfo;
+    PEXTENT_MAP Mapping;
+    ULONG MaxExtents, i, Lba, SectorOffset, Flags, Index;
+    SIZE_T AvailLength;
     ULONG LBS;
     ULONG LBSh;
 
@@ -1794,14 +1839,6 @@ UDFGetRetrievalPointers(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
     InputBufferLength = IrpSp->Parameters.FileSystemControl.InputBufferLength;
     OutputBufferLength = IrpSp->Parameters.FileSystemControl.OutputBufferLength;
 
-    OutputBuffer = (PRETRIEVAL_POINTERS_BUFFER)UDFMapUserBuffer(Irp);
-
-    InputBuffer = (PSTARTING_VCN_INPUT_BUFFER)IrpSp->Parameters.FileSystemControl.Type3InputBuffer;
-    if (!InputBuffer)
-    {
-        InputBuffer = (PSTARTING_VCN_INPUT_BUFFER)OutputBuffer;
-    }
-
     _SEH2_TRY
     {
 
@@ -1814,31 +1851,29 @@ UDFGetRetrievalPointers(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
             try_return(RC = STATUS_BUFFER_TOO_SMALL);
         }
 
-        _SEH2_TRY
-        {
-
-            if (Irp->RequestorMode != KernelMode)
-            {
-                ProbeForRead(IrpSp->Parameters.FileSystemControl.Type3InputBuffer,
-                             InputBufferLength,
-                             sizeof(UCHAR));
-                ProbeForWrite(OutputBuffer, OutputBufferLength, sizeof(UCHAR));
-            }
-            StartingVcn = InputBuffer->StartingVcn;
-        }
-        _SEH2_EXCEPT(Irp->RequestorMode != KernelMode ? EXCEPTION_EXECUTE_HANDLER
-                                                      : EXCEPTION_CONTINUE_SEARCH)
-        {
-
-            RC = _SEH2_GetExceptionCode();
-            RC = FsRtlIsNtstatusExpected(RC) ? RC : STATUS_INVALID_USER_BUFFER;
+        RC = UDFCaptureFsctlStart(IrpContext, Irp);
+        if (!NT_SUCCESS(RC))
             try_return(RC);
-        }
-        _SEH2_END;
+        StartingVcn = IrpContext->FsctlStartingCluster;
+
+        RC = UDFLockUserBuffer(IrpContext, OutputBufferLength, IoWriteAccess);
+        if (!NT_SUCCESS(RC))
+            try_return(RC);
+        OutputBuffer = (PRETRIEVAL_POINTERS_BUFFER)UDFMapUserBuffer(Irp);
+        if (!OutputBuffer)
+            try_return(RC = STATUS_INVALID_USER_BUFFER);
+
+        // FatGetRetrievalPointers verifies the FCB under resource ownership.
+        // UDF's extent mapping can also be replaced by paging writes.
+        UDFAcquireFcbShared(IrpContext, Fcb, FALSE);
+        FcbAcquired = TRUE;
+        UDFVerifyFcbOperation(IrpContext, Fcb, Ccb);
+        UDFAcquireResourceShared(Fcb->Header.PagingIoResource, TRUE);
+        PagingAcquired = TRUE;
 
         FileInfo = Fcb->FileInfo;
 
-        if (!FileInfo)
+        if (!FileInfo || !FileInfo->Dloc)
         {
             try_return(RC = STATUS_OBJECT_NAME_NOT_FOUND);
         }
@@ -1848,56 +1883,91 @@ UDFGetRetrievalPointers(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         LBS = Vcb->SectorSize;
         LBSh = Vcb->SectorShift;
 
-        if (StartingVcn.HighPart || StartingVcn.LowPart >= (ULONG)(AllocationSize >> LBSh))
+        if (LBSh >= 32 || !LBS || LBS != (1UL << LBSh))
+            try_return(RC = STATUS_FILE_CORRUPT_ERROR);
+        if (StartingVcn.QuadPart < 0 || AllocationSize < 0 ||
+            StartingVcn.QuadPart >= (AllocationSize >> LBSh))
         {
 
             try_return(RC = STATUS_END_OF_FILE);
         }
 
-        SubExtInfoSz = (OutputBufferLength - FIELD_OFFSET(RETRIEVAL_POINTERS_BUFFER, Extents[0])) /
-                       (sizeof(LARGE_INTEGER) * 2);
-        // re-use AllocationSize as NextVcn
-        RC = UDFReadFileLocation__(Vcb,
-                                   FileInfo,
-                                   StartingVcn.QuadPart << LBSh,
-                                   &SubMapping,
-                                   &SubExtInfoSz,
-                                   &AllocationSize);
-        if (!NT_SUCCESS(RC))
-            try_return(RC);
+        // Like FatGetRetrievalPointers, fill the bounded output array
+        // directly from the existing mapping. Do not allocate a temporary
+        // extent array sized by the caller's output buffer.
+        ExtInfo = &FileInfo->Dloc->DataLoc;
+        Mapping = ExtInfo->Mapping;
+        Offset = StartingVcn.QuadPart << LBSh;
+        if (!Mapping)
+            try_return(RC = STATUS_INVALID_PARAMETER);
+        if (Offset >= ExtInfo->Length)
+            try_return(RC = STATUS_END_OF_FILE);
+        if (!(Mapping->extLength & UDF_EXTENT_LENGTH_MASK) ||
+            Offset > MAXLONGLONG - ExtInfo->Offset)
+            try_return(RC = STATUS_FILE_CORRUPT_ERROR);
+        Remaining = ExtInfo->Length - Offset;
+        Offset += ExtInfo->Offset;
+        if ((ULONGLONG)(Offset >> LBSh) > MAXULONG)
+            try_return(RC = STATUS_FILE_CORRUPT_ERROR);
 
-        OutputBuffer->ExtentCount = SubExtInfoSz;
+        MaxExtents = (OutputBufferLength - FIELD_OFFSET(RETRIEVAL_POINTERS_BUFFER, Extents[0])) /
+                     (sizeof(LARGE_INTEGER) * 2);
+        Lba = UDFExtentOffsetToLba(Vcb, Mapping, Offset, &SectorOffset,
+                                   &AvailLength, &Flags, &Index);
+        if (Lba == LBA_OUT_OF_EXTENT)
+            try_return(RC = STATUS_END_OF_FILE);
+        Mapping += Index;
+
         OutputBuffer->StartingVcn = StartingVcn;
-        for (i = 0; i < SubExtInfoSz; i++)
+        for (i = 0; i < MaxExtents; i++)
         {
-            // assume, that
-            // for not-allocated extents we have start Lba = -1
-            // For not-recorded extents, Lba.LowPart contains the real Lba;
-            // Lba.HighPart is 0x80000000.
-            // for recorded extents Lba.LowPart contains real Lba, Lba.HighPart = 0
-            if (SubMapping[i].extLocation == LBA_NOT_ALLOCATED)
+            LONGLONG Bytes, Clusters;
+
+            if (!AvailLength || AvailLength > (Mapping->extLength & UDF_EXTENT_LENGTH_MASK))
+                try_return(RC = STATUS_FILE_CORRUPT_ERROR);
+            Bytes = min((LONGLONG)AvailLength, Remaining);
+            Clusters = (Bytes + LBS - 1) >> LBSh;
+            if (StartingVcn.QuadPart > MAXLONGLONG - Clusters)
+                try_return(RC = STATUS_FILE_CORRUPT_ERROR);
+
+            // Preserve UDFS's existing unrecorded-allocation indicator in
+            // the high 32 bits. Use the actual extent flag, rather than
+            // interpreting the high bit of a valid 32-bit physical LBA.
+            if (Flags == EXTENT_NOT_RECORDED_NOT_ALLOCATED)
+                OutputBuffer->Extents[i].Lcn.QuadPart = -1;
+            else if (Flags == EXTENT_NOT_RECORDED_ALLOCATED)
             {
-                OutputBuffer->Extents[i].Lcn.QuadPart = (int64)(-1);
-            }
-            else if (SubMapping[i].extLocation & 0x80000000)
-            {
-                /* extLocation is already a sector LBA, not a byte offset. */
-                OutputBuffer->Extents[i].Lcn.LowPart = SubMapping[i].extLocation & 0x7fffffff;
+                OutputBuffer->Extents[i].Lcn.LowPart = Lba;
                 OutputBuffer->Extents[i].Lcn.HighPart = 0x80000000;
             }
+            else if (Flags == EXTENT_RECORDED_ALLOCATED)
+                OutputBuffer->Extents[i].Lcn.QuadPart = Lba;
             else
-            {
-                OutputBuffer->Extents[i].Lcn.LowPart = SubMapping[i].extLocation;
-                OutputBuffer->Extents[i].Lcn.HighPart = 0;
-            }
-            // alignment for last sector
-            SubMapping[i].extLength += LBS - 1;
-            StartingVcn.QuadPart += SubMapping[i].extLength >> LBSh;
+                try_return(RC = STATUS_FILE_CORRUPT_ERROR);
+
+            StartingVcn.QuadPart += Clusters;
             OutputBuffer->Extents[i].NextVcn = StartingVcn;
+            Remaining -= Bytes;
+            if (!Remaining || i + 1 == MaxExtents)
+            {
+                ++i;
+                break;
+            }
+
+            // The UDF extent walker already provides sequential traversal.
+            // Check the terminator before asking for the next fragment.
+            ++Mapping;
+            if (!(Mapping->extLength & UDF_EXTENT_LENGTH_MASK))
+                try_return(RC = STATUS_FILE_CORRUPT_ERROR);
+            Lba = UDFNextExtentToLba(Vcb, Mapping, &AvailLength, &Flags, &Index);
+            if (Lba == LBA_OUT_OF_EXTENT)
+                try_return(RC = STATUS_FILE_CORRUPT_ERROR);
         }
 
+        OutputBuffer->ExtentCount = i;
         Irp->IoStatus.Information =
             FIELD_OFFSET(RETRIEVAL_POINTERS_BUFFER, Extents[0]) + i * sizeof(LARGE_INTEGER) * 2;
+        RC = Remaining ? STATUS_BUFFER_OVERFLOW : STATUS_SUCCESS;
 
     try_exit:
         NOTHING;
@@ -1905,8 +1975,10 @@ UDFGetRetrievalPointers(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
     _SEH2_FINALLY
     {
 
-        if (SubMapping)
-            MyFreePool__(SubMapping);
+        if (PagingAcquired)
+            UDFReleasePagingIo(IrpContext, Fcb);
+        if (FcbAcquired)
+            UDFReleaseFcb(IrpContext, Fcb);
     }
     _SEH2_END;
 
@@ -1924,12 +1996,29 @@ UDFIsVolumeDirty(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
     PFCB Fcb;
     PVCB Vcb;
 
+    PAGED_CODE();
+    Irp->IoStatus.Information = 0;
+
     // Get a pointer to the output buffer.
 
     if (Irp->AssociatedIrp.SystemBuffer != NULL)
     {
 
         VolumeState = (PULONG)Irp->AssociatedIrp.SystemBuffer;
+    }
+    else if (Irp->MdlAddress != NULL)
+    {
+        VolumeState = (PULONG)MmGetSystemAddressForMdlSafe(Irp->MdlAddress, LowPagePriority);
+        if (VolumeState == NULL)
+        {
+            UDFCompleteRequest(IrpContext, Irp, STATUS_INSUFFICIENT_RESOURCES);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        if (MmGetMdlByteCount(Irp->MdlAddress) < sizeof(ULONG))
+        {
+            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
+            return STATUS_INVALID_PARAMETER;
+        }
     }
     else
     {
@@ -1964,23 +2053,30 @@ UDFIsVolumeDirty(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
     ASSERT_FCB(Fcb);
     ASSERT_VCB(Vcb);
 
-    if (Vcb->VcbCondition != VcbMounted)
+    SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_DISABLE_POPUPS);
+    UDFAcquireVcbShared(IrpContext, Vcb, FALSE);
+    NTSTATUS Status = STATUS_SUCCESS;
+    _SEH2_TRY
     {
-
-        UDFCompleteRequest(IrpContext, Irp, STATUS_VOLUME_DISMOUNTED);
-        return STATUS_VOLUME_DISMOUNTED;
+        if (Vcb->VcbCondition != VcbMounted || !Vcb->Vpb)
+            Status = STATUS_VOLUME_DISMOUNTED;
+        else
+        {
+            UDFVerifyVcb(IrpContext, Vcb);
+            // Keep UDF LVID semantics instead of FAT's dirty bits.
+            if (Vcb->origIntegrityType == INTEGRITY_TYPE_OPEN)
+                SetFlag(*VolumeState, VOLUME_IS_DIRTY);
+            Irp->IoStatus.Information = sizeof(ULONG);
+        }
     }
-
-    if (Vcb->origIntegrityType == INTEGRITY_TYPE_OPEN)
+    _SEH2_FINALLY
     {
-
-        SetFlag(*VolumeState, VOLUME_IS_DIRTY);
+        UDFReleaseVcb(IrpContext, Vcb);
     }
+    _SEH2_END;
 
-    Irp->IoStatus.Information = sizeof(ULONG);
-
-    UDFCompleteRequest(IrpContext, Irp, STATUS_SUCCESS);
-    return STATUS_SUCCESS;
+    UDFCompleteRequest(IrpContext, Irp, Status);
+    return Status;
 
 } // end UDFIsVolumeDirty()
 
@@ -2006,182 +2102,159 @@ UDFAllowExtendedDasdIo(_In_ PIRP_CONTEXT IrpContext, _In_ PIRP Irp)
     return STATUS_SUCCESS;
 }
 
+/* FatInvalidateVolumes detaches the current VPB while holding the
+ * exclusive VCB and the VPB spinlock. Keep UDF's state mutex and its
+ * existing invalid-volume close/eject processing. */
+static NTSTATUS
+UDFInvalidateVcb(PIRP_CONTEXT IrpContext, PVCB Vcb, PDEVICE_OBJECT DeviceToMarkBad)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    KIRQL SavedIrql;
+
+    ASSERT_EXCLUSIVE_VCB(Vcb);
+    UDFLockVcb(IrpContext, Vcb);
+    IoAcquireVpbSpinLock(&SavedIrql);
+    if (DeviceToMarkBad->Vpb == Vcb->Vpb)
+    {
+        PVPB NewVpb = Vcb->SwapVpb;
+        if (NewVpb && FlagOn(Vcb->Vpb->Flags, VPB_MOUNTED))
+        {
+            RtlZeroMemory(NewVpb, sizeof(VPB));
+            NewVpb->Type = IO_TYPE_VPB;
+            NewVpb->Size = sizeof(VPB);
+            NewVpb->RealDevice = DeviceToMarkBad;
+            NewVpb->Flags = FlagOn(Vcb->Vpb->Flags, VPB_REMOVE_PENDING);
+            DeviceToMarkBad->Vpb = NewVpb;
+            Vcb->SwapVpb = NULL;
+        }
+        else
+        {
+            Status = STATUS_INVALID_DEVICE_STATE;
+        }
+    }
+    if (NT_SUCCESS(Status))
+    {
+        SetFlag(Vcb->VcbState, VCB_STATE_VPB_NOT_ON_DEVICE);
+        if (Vcb->VcbCondition != VcbDismountInProgress)
+            UDFUpdateVcbCondition(Vcb, VcbInvalid);
+    }
+    IoReleaseVpbSpinLock(SavedIrql);
+    UDFUnlockVcb(IrpContext, Vcb);
+    return Status;
+}
+
 NTSTATUS
 UDFInvalidateVolumes(_In_ PIRP_CONTEXT IrpContext, _In_ PIRP Irp)
 {
     NTSTATUS Status;
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
-
-    UDFPrint(("UDFInvalidateVolumes\n"));
-
-    KIRQL SavedIrql;
     LUID TcbPrivilege = {SE_TCB_PRIVILEGE, 0};
     HANDLE Handle;
     PVCB Vcb;
     PLIST_ENTRY Links;
     PFILE_OBJECT FileToMarkBad;
     PDEVICE_OBJECT DeviceToMarkBad;
+    BOOLEAN GlobalHeld = FALSE;
 
+    PAGED_CODE();
     Irp->IoStatus.Information = 0;
 
-    //  Check for the correct security access.
-    //  The caller must have the SeTcbPrivilege.
-    if (IrpSp->MajorFunction == IRP_MJ_FILE_SYSTEM_CONTROL &&
-        IrpSp->MinorFunction == IRP_MN_USER_FS_REQUEST &&
-        IrpSp->Parameters.FileSystemControl.FsControlCode == FSCTL_INVALIDATE_VOLUMES &&
-        !SeSinglePrivilegeCheck(TcbPrivilege, Irp->RequestorMode))
+    if (!SeSinglePrivilegeCheck(TcbPrivilege, Irp->RequestorMode))
     {
-
         UDFCompleteRequest(IrpContext, Irp, STATUS_PRIVILEGE_NOT_HELD);
         return STATUS_PRIVILEGE_NOT_HELD;
     }
 
-    //  Try to get a pointer to the device object from the handle passed in.
+    // The input is METHOD_BUFFERED; validate the native/WOW64 size.
+    if (!Irp->AssociatedIrp.SystemBuffer)
+    {
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
 #ifdef _WIN64
     if (IoIs32bitProcess(Irp))
     {
         if (IrpSp->Parameters.FileSystemControl.InputBufferLength != sizeof(UINT32))
         {
-
-            UDFPrintErr(("UDFInvalidateVolumes: STATUS_INVALID_PARAMETER\n"));
             UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
             return STATUS_INVALID_PARAMETER;
         }
-
-        Handle = (HANDLE)LongToHandle((*(UINT32 *)Irp->AssociatedIrp.SystemBuffer));
+        Handle = LongToHandle(*(UINT32 *)Irp->AssociatedIrp.SystemBuffer);
     }
     else
-    {
 #endif
+    {
         if (IrpSp->Parameters.FileSystemControl.InputBufferLength != sizeof(HANDLE))
         {
-
-            UDFPrintErr(("UDFInvalidateVolumes: STATUS_INVALID_PARAMETER\n"));
             UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
             return STATUS_INVALID_PARAMETER;
         }
-
         Handle = *(HANDLE *)Irp->AssociatedIrp.SystemBuffer;
-#ifdef _WIN64
     }
-#endif
 
-    Status = ObReferenceObjectByHandle(Handle,
-                                       0,
-                                       *IoFileObjectType,
-                                       KernelMode,
-                                       (PVOID *)&FileToMarkBad,
-                                       NULL);
-
+    // Unlike the older donor, do not interpret a user handle as a kernel handle.
+    Status = ObReferenceObjectByHandle(Handle, 0, *IoFileObjectType,
+                                       Irp->RequestorMode, (PVOID *)&FileToMarkBad, NULL);
     if (!NT_SUCCESS(Status))
     {
-
         UDFCompleteRequest(IrpContext, Irp, Status);
         return Status;
     }
 
-    // Grab the DeviceObject from the FileObject.
-
+    // Keep the referenced file object (and hence its device) alive until
+    // the walk is finished. Release it outside filesystem resources.
     DeviceToMarkBad = FileToMarkBad->DeviceObject;
-
-    // We only needed the pointer, not a reference.
-
-    ObDereferenceObject(FileToMarkBad);
-
-    // Make sure this request can wait.
-
     SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
     ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_FORCE_POST);
 
-    // Synchronise with pnp/mount/verify paths.
-
-    UDFAcquireUdfData(IrpContext);
-
-    //  Nothing can go wrong now.
-
-    // Now walk through all the mounted Vcb's looking for candidates to
-    // mark invalid.
-    //
-    // On volumes we mark invalid, check for dismount possibility (which is
-    // why we have to get the next link so early).
-
-    Links = UdfData.VcbQueue.Flink;
-
-    while (Links != &UdfData.VcbQueue)
+    _SEH2_TRY
     {
-
-        // Get 'next' Vcb
-        Vcb = CONTAINING_RECORD(Links, struct VCB, VcbLinks);
-
-        // Move to the next link now since the current Vcb may be deleted.
-        Links = Links->Flink;
-
-        // If we get a match, mark the volume Bad, and also check to
-        // see if the volume should go away.
-
-        UDFLockVcb(IrpContext, Vcb);
-
-        if (Vcb->Vpb->RealDevice == DeviceToMarkBad)
+        UDFAcquireUdfData(IrpContext);
+        GlobalHeld = TRUE;
+        Links = UdfData.VcbQueue.Flink;
+        while (Links != &UdfData.VcbQueue)
         {
+            NTSTATUS VolumeStatus;
+            Vcb = CONTAINING_RECORD(Links, struct VCB, VcbLinks);
+            Links = Links->Flink;
+            if (!Vcb->Vpb || Vcb->Vpb->RealDevice != DeviceToMarkBad)
+                continue;
 
-            // Take the VPB spinlock,  and look to see if this volume is the
-            // one currently mounted on the actual device.  If it is,  pull it
-            // off immediately.
-            IoAcquireVpbSpinLock(&SavedIrql);
-
-#pragma prefast(push)
-#pragma prefast(disable : 28175, "this is a filesystem driver, touching the vpb is allowed")
-            if (DeviceToMarkBad->Vpb == Vcb->Vpb)
-            {
-
-                PVPB NewVpb = Vcb->SwapVpb;
-
-                ASSERT(FlagOn(Vcb->Vpb->Flags, VPB_MOUNTED));
-                ASSERT(NewVpb);
-
-                RtlZeroMemory(NewVpb, sizeof(VPB));
-
-                NewVpb->Type = IO_TYPE_VPB;
-                NewVpb->Size = sizeof(VPB);
-                NewVpb->RealDevice = DeviceToMarkBad;
-                NewVpb->Flags = FlagOn(DeviceToMarkBad->Vpb->Flags, VPB_REMOVE_PENDING);
-                DeviceToMarkBad->Vpb = NewVpb;
-
-                Vcb->SwapVpb = NULL;
-            }
-
-#pragma prefast(pop)
-
-            IoReleaseVpbSpinLock(SavedIrql);
-
-            if (Vcb->VcbCondition != VcbDismountInProgress)
-            {
-
-                UDFUpdateVcbCondition(Vcb, VcbInvalid);
-            }
-
-            UDFUnlockVcb(IrpContext, Vcb);
-
+            // FastFAT acquires the VCB before modifying its VPB or condition.
             UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
-
-            UDFFlushVolume(IrpContext, Vcb, 0);
-
-            UDFToggleMediaEjectDisable(Vcb, FALSE);
-
-            UDFReleaseVcb(IrpContext, Vcb);
+            _SEH2_TRY
+            {
+                VolumeStatus = UDFInvalidateVcb(IrpContext, Vcb, DeviceToMarkBad);
+                if (NT_SUCCESS(VolumeStatus))
+                {
+                    // UDF's flush skips disk writes on invalid volumes, but
+                    // drains delayed closes. Retain the existing UDF policy.
+                    VolumeStatus = UDFFlushVolume(IrpContext, Vcb, 0);
+                    {
+                        NTSTATUS EjectStatus = UDFToggleMediaEjectDisable(Vcb, FALSE);
+                        if (NT_SUCCESS(VolumeStatus))
+                            VolumeStatus = EjectStatus;
+                    }
+                }
+                if (NT_SUCCESS(Status) && !NT_SUCCESS(VolumeStatus))
+                    Status = VolumeStatus;
+            }
+            _SEH2_FINALLY
+            {
+                UDFReleaseVcb(IrpContext, Vcb);
+            }
+            _SEH2_END;
         }
-        else
-        {
-
-            UDFUnlockVcb(IrpContext, Vcb);
-        }
+        UDFScanForDismountedVcb(IrpContext);
     }
+    _SEH2_FINALLY
+    {
+        if (GlobalHeld)
+            UDFReleaseUdfData(IrpContext);
+        ObDereferenceObject(FileToMarkBad);
+    }
+    _SEH2_END;
 
-    UDFScanForDismountedVcb(IrpContext);
-
-    UDFReleaseUdfData(IrpContext);
-
-    UDFCompleteRequest(IrpContext, Irp, STATUS_SUCCESS);
-    return STATUS_SUCCESS;
-
+    UDFCompleteRequest(IrpContext, Irp, Status);
+    return Status;
 } // end UDFInvalidateVolumes()

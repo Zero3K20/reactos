@@ -385,6 +385,8 @@ typedef UDF_DATALOC_INFO *PUDF_DATALOC_INFO;
 #define UDF_FE_FLAG_NEW_UNPUBLISHED (0x100)
 /* Cached new-file payload must drain before live FE/FID publication. */
 #define UDF_FE_FLAG_CACHED_DATA_PENDING (0x200)
+/* Last FI retirement owns the cache identity; do not attach new FIs. */
+#define UDF_FE_FLAG_RETIRING (0x400)
 
 #define UDF_FILE_INFO_MT PagedPool
 
@@ -496,6 +498,7 @@ typedef struct _UDF_DIR_SCAN_CONTEXT
     uint_di j;
     uint32 d;
     uint_di i;
+    BOOLEAN Started;
 } UDF_DIR_SCAN_CONTEXT, *PUDF_DIR_SCAN_CONTEXT;
 
 /**

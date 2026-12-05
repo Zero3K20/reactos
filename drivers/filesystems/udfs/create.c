@@ -230,6 +230,8 @@ UDFOpenExistingFcb(IN PIRP_CONTEXT IrpContext,
 
     PAGED_CODE();
     ASSERT(*PtrNewFcb);
+    if (FlagOn((*PtrNewFcb)->FcbState, UDF_FCB_TEARDOWN_DELETE_PENDING | FCB_STATE_DETACHING))
+        return STATUS_DELETE_PENDING;
 
     // Check share access BEFORE creating CCB/incrementing counts.
     Status =
@@ -304,215 +306,208 @@ UDFOpenExistingFcb(IN PIRP_CONTEXT IrpContext,
     if (!NT_SUCCESS(Status))
         return Status;
 
-    (*PtrNewFcb)->Header.IsFastIoPossible = UDFIsFastIoPossible(*PtrNewFcb);
-
-    if (!UDFIsADirectory(NewFileInfo))
+    _SEH2_TRY
     {
-        //  If the user wants 'write access' access to the file make sure there
-        //  is not a process mapping this file as an image.  Any attempt to
-        //  delete the file will be stopped in fileinfo.cpp
-        //
-        //  If the user wants to delete on close, we must check at this
-        //  point though.
-        if ((DesiredAccess & FILE_WRITE_DATA) || DeleteOnClose)
+        (*PtrNewFcb)->Header.IsFastIoPossible = UDFIsFastIoPossible(*PtrNewFcb);
+
+        if (!UDFIsADirectory(NewFileInfo))
         {
-
-            MmPrint(("    MmFlushImageSection();\n"));
-
-            if (!MmFlushImageSection(&(*PtrNewFcb)->FcbNonpaged->SegmentObject, MmFlushForWrite))
+            if (FlagOn(Options, FILE_NO_INTERMEDIATE_BUFFERING) &&
+                !FlagOn((*PtrNewFcb)->FcbState, UDF_FCB_PAGING_FILE) &&
+                !((*PtrNewFcb)->CachedOpenHandleCount) &&
+                (!ExIsResourceAcquiredSharedLite((*PtrNewFcb)->Header.PagingIoResource) ||
+                 ExIsResourceAcquiredExclusiveLite((*PtrNewFcb)->Header.PagingIoResource)) &&
+                ((*PtrNewFcb)->FcbNonpaged->SegmentObject.DataSectionObject))
             {
-
-                Status = DeleteOnClose ? STATUS_CANNOT_DELETE : STATUS_SHARING_VIOLATION;
-                UDFPrint(("UDF share: %wZ is mapped as an image, status %lx\n",
-                          &IrpSp->FileObject->FileName,
-                          Status));
-                goto UndoOpen;
+                //  If this is a non-cached open, and there are no open cached
+                //  handles, but there is still a data section, attempt a flush
+                //  and purge operation to avoid cache coherency overhead later.
+                //  We ignore any I/O errors from the flush.
+                MmPrint(("    CcFlushCache()\n"));
+                CcFlushCache(&(*PtrNewFcb)->FcbNonpaged->SegmentObject, NULL, 0, NULL);
+                MmPrint(("    CcPurgeCacheSection()\n"));
+                // FatOpenExistingFcb serializes outstanding paging writes before purge.
+                UDFAcquirePagingIoExclusive(IrpContext, *PtrNewFcb);
+                UDFReleasePagingIo(IrpContext, *PtrNewFcb);
+                CcPurgeCacheSection(&(*PtrNewFcb)->FcbNonpaged->SegmentObject, NULL, 0, FALSE);
             }
         }
 
-        if (FlagOn(Options, FILE_NO_INTERMEDIATE_BUFFERING) &&
-            !((*PtrNewFcb)->CachedOpenHandleCount) &&
-            ((*PtrNewFcb)->FcbNonpaged->SegmentObject.DataSectionObject))
+        if (DeleteOnClose && UDFIsADirectory(NewFileInfo) && !UDFIsDirEmpty__(NewFileInfo))
         {
-            //  If this is a non-cached open, and there are no open cached
-            //  handles, but there is still a data section, attempt a flush
-            //  and purge operation to avoid cache coherency overhead later.
-            //  We ignore any I/O errors from the flush.
-            MmPrint(("    CcFlushCache()\n"));
-            CcFlushCache(&(*PtrNewFcb)->FcbNonpaged->SegmentObject, NULL, 0, NULL);
-            MmPrint(("    CcPurgeCacheSection()\n"));
-            CcPurgeCacheSection(&(*PtrNewFcb)->FcbNonpaged->SegmentObject, NULL, 0, FALSE);
+            AdPrint(("    Directory in not empry\n"));
+            Status = STATUS_DIRECTORY_NOT_EMPTY;
+            try_return(Status);
         }
-    }
 
-    if (DeleteOnClose && UDFIsADirectory(NewFileInfo) && !UDFIsDirEmpty__(NewFileInfo))
-    {
-        AdPrint(("    Directory in not empry\n"));
-        Status = STATUS_DIRECTORY_NOT_EMPTY;
-        goto UndoOpen;
-    }
+        // Get attributes from FCB cache.
+        TmpFileAttributes = (USHORT)(*PtrNewFcb)->FileAttributes;
 
-    // Get attributes from FCB cache.
-    TmpFileAttributes = (USHORT)(*PtrNewFcb)->FileAttributes;
-
-    // Reject DeleteOnClose on readonly files
-    if (DeleteOnClose && (TmpFileAttributes & FILE_ATTRIBUTE_READONLY))
-    {
-        AdPrint(("    Read-only file with DeleteOnClose not allowed\n"));
-        Status = STATUS_CANNOT_DELETE;
-        goto UndoOpen;
-    }
-
-    // If a supersede or overwrite was requested, do so now ...
-    if ((CreateDisposition == FILE_SUPERSEDE) || (CreateDisposition == FILE_OVERWRITE) ||
-        (CreateDisposition == FILE_OVERWRITE_IF))
-    {
-
-        ASSERT(!UDFIsADirectory(NewFileInfo));
-
-        if (CreateDisposition == FILE_SUPERSEDE)
+        // Reject DeleteOnClose on readonly files
+        if (DeleteOnClose && (TmpFileAttributes & FILE_ATTRIBUTE_READONLY))
         {
-            BOOLEAN RestoreRO = FALSE;
+            AdPrint(("    Read-only file with DeleteOnClose not allowed\n"));
+            Status = STATUS_CANNOT_DELETE;
+            try_return(Status);
+        }
 
-            // NT wants us to allow Supersede on RO files
-            if ((*PtrNewFcb)->FcbState & UDF_FCB_READ_ONLY)
+        // If a supersede or overwrite was requested, do so now ...
+        if ((CreateDisposition == FILE_SUPERSEDE) || (CreateDisposition == FILE_OVERWRITE) ||
+            (CreateDisposition == FILE_OVERWRITE_IF))
+        {
+
+            ASSERT(!UDFIsADirectory(NewFileInfo));
+
+            if (CreateDisposition == FILE_SUPERSEDE)
             {
-                RestoreRO = TRUE;
-                (*PtrNewFcb)->FcbState &= ~UDF_FCB_READ_ONLY;
+                BOOLEAN RestoreRO = FALSE;
+
+                // NT wants us to allow Supersede on RO files
+                if ((*PtrNewFcb)->FcbState & UDF_FCB_READ_ONLY)
+                {
+                    RestoreRO = TRUE;
+                    (*PtrNewFcb)->FcbState &= ~UDF_FCB_READ_ONLY;
+                }
+                Status = UDFCheckAccessRights(NULL, NULL, *PtrNewFcb, NULL, DELETE, 0);
+                if (RestoreRO)
+                {
+                    (*PtrNewFcb)->FcbState |= UDF_FCB_READ_ONLY;
+                }
+                if (!NT_SUCCESS(Status))
+                {
+                    AdPrint(("    Can't supersede. DELETE permission required\n"));
+                    try_return(Status);
+                }
             }
-            Status = UDFCheckAccessRights(NULL, NULL, *PtrNewFcb, NULL, DELETE, 0);
-            if (RestoreRO)
+            else
             {
+                Status = UDFCheckAccessRights(NULL,
+                                              NULL,
+                                              *PtrNewFcb,
+                                              NULL,
+                                              FILE_WRITE_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES,
+                                              0);
+                if (!NT_SUCCESS(Status))
+                {
+                    AdPrint(("    Can't overwrite. Permission denied\n"));
+                    try_return(Status);
+                }
+            }
+            // Existing & requested System and Hidden bits must match
+            if ((TmpFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) &
+                (FileAttributes ^ (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+            {
+                AdPrint(("    The Hidden and/or System bits do not match\n"));
+                Status = STATUS_ACCESS_DENIED;
+                try_return(Status);
+            }
+
+            // Truncate file and set attributes
+            Status = UDFSupersedeOrOverwriteFile(IrpContext,
+                                                 FileObject,
+                                                 Vcb,
+                                                 *PtrNewFcb,
+                                                 NewFileInfo,
+                                                 AllocationSize,
+                                                 FileAttributes,
+                                                 (BOOLEAN)(CreateDisposition == FILE_SUPERSEDE));
+            if (!NT_SUCCESS(Status))
+            {
+                try_return(Status);
+            }
+
+            // notify changes
+            UDFNotifyReportChange(IrpContext,
+                                  Vcb,
+                                  NewFileInfo->Fcb,
+                                  FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_ATTRIBUTES |
+                                      FILE_NOTIFY_CHANGE_SIZE,
+                                  FILE_ACTION_MODIFIED,
+                                  NULL,
+                                  FileObject);
+
+            // Update parent object
+            if ((Vcb->CompatFlags & UDF_VCB_IC_UPDATE_DIR_WRITE) && RelatedFcb && RelatedFileObject &&
+                (RelatedFcb->FileInfo == NewFileInfo->ParentFile))
+            {
+                RelatedFileObject->Flags |= (FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
+            }
+        }
+
+        // Newly created file — set attributes, sizes, and send notification
+        if (CreateDisposition == FILE_CREATE)
+        {
+
+            // NT requires ARCHIVE on files
+            if (!UDFIsADirectory(NewFileInfo))
+                FileAttributes |= FILE_ATTRIBUTE_ARCHIVE;
+
+            UDFAttributesToUDF(UDFDirIndex(UDFGetDirIndexByFileInfo(NewFileInfo), NewFileInfo->Index),
+                               NewFileInfo->Dloc->FileEntry,
+                               FileAttributes);
+            (*PtrNewFcb)->FileAttributes = FileAttributes;
+            if (FileAttributes & FILE_ATTRIBUTE_READONLY)
                 (*PtrNewFcb)->FcbState |= UDF_FCB_READ_ONLY;
-            }
-            if (!NT_SUCCESS(Status))
-            {
-                AdPrint(("    Can't supersede. DELETE permission required\n"));
-                goto UndoOpen;
-            }
-        }
-        else
-        {
-            Status = UDFCheckAccessRights(NULL,
-                                          NULL,
-                                          *PtrNewFcb,
-                                          NULL,
-                                          FILE_WRITE_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES,
-                                          0);
-            if (!NT_SUCCESS(Status))
-            {
-                AdPrint(("    Can't overwrite. Permission denied\n"));
-                goto UndoOpen;
-            }
-        }
-        // Existing & requested System and Hidden bits must match
-        if ((TmpFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) &
-            (FileAttributes ^ (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
-        {
-            AdPrint(("    The Hidden and/or System bits do not match\n"));
-            Status = STATUS_ACCESS_DENIED;
-            goto UndoOpen;
-        }
 
-        // Truncate file and set attributes
-        Status = UDFSupersedeOrOverwriteFile(IrpContext,
-                                             FileObject,
-                                             Vcb,
-                                             *PtrNewFcb,
-                                             NewFileInfo,
-                                             AllocationSize,
-                                             FileAttributes,
-                                             (BOOLEAN)(CreateDisposition == FILE_SUPERSEDE));
-        if (!NT_SUCCESS(Status))
-        {
-            goto UndoOpen;
-        }
+            (*PtrNewFcb)->Header.FileSize.QuadPart = (*PtrNewFcb)->Header.ValidDataLength.QuadPart = 0;
+            if (AllocationSize)
+            {
+                (*PtrNewFcb)->Header.AllocationSize.QuadPart = AllocationSize;
+                MmPrint(("    CcIsFileCached()\n"));
+                if (CcIsFileCached(FileObject))
+                {
+                    MmPrint(("    CcSetFileSizes()\n"));
+                    BrutePoint();
+                    CcSetFileSizes(FileObject, (PCC_FILE_SIZES) & (*PtrNewFcb)->Header.AllocationSize);
+                    (*PtrNewFcb)->NtReqFCBFlags |= UDF_NTREQ_FCB_MODIFIED;
+                }
+            }
 
-        // notify changes
-        UDFNotifyReportChange(IrpContext,
-                              Vcb,
-                              NewFileInfo->Fcb,
-                              FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_ATTRIBUTES |
-                                  FILE_NOTIFY_CHANGE_SIZE,
-                              FILE_ACTION_MODIFIED,
-                              NULL,
-                              FileObject);
+            if (UDFIsAStream(NewFileInfo))
+            {
+                UDFNotifyReportChange(IrpContext,
+                                      Vcb,
+                                      *PtrNewFcb,
+                                      FILE_NOTIFY_CHANGE_STREAM_NAME,
+                                      FILE_ACTION_ADDED_STREAM,
+                                      NULL,
+                                      FileObject);
+            }
+            else
+            {
+                UDFNotifyReportChange(IrpContext,
+                                      Vcb,
+                                      *PtrNewFcb,
+                                      UDFIsADirectory(NewFileInfo) ? FILE_NOTIFY_CHANGE_DIR_NAME
+                                                                   : FILE_NOTIFY_CHANGE_FILE_NAME,
+                                      FILE_ACTION_ADDED,
+                                      NULL,
+                                      FileObject);
+            }
+        }
 
         // Update parent object
-        if ((Vcb->CompatFlags & UDF_VCB_IC_UPDATE_DIR_WRITE) && RelatedFcb && RelatedFileObject &&
+        if ((Vcb->CompatFlags & UDF_VCB_IC_UPDATE_DIR_READ) && RelatedFcb && RelatedFileObject &&
             (RelatedFcb->FileInfo == NewFileInfo->ParentFile))
         {
-            RelatedFileObject->Flags |= (FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
+            RelatedFileObject->Flags |= FO_FILE_FAST_IO_READ;
         }
-    }
 
-    // Newly created file — set attributes, sizes, and send notification
-    if (CreateDisposition == FILE_CREATE)
+    try_exit:
+        NOTHING;
+    }
+    _SEH2_FINALLY
     {
-
-        // NT requires ARCHIVE on files
-        if (!UDFIsADirectory(NewFileInfo))
-            FileAttributes |= FILE_ATTRIBUTE_ARCHIVE;
-
-        UDFAttributesToUDF(UDFDirIndex(UDFGetDirIndexByFileInfo(NewFileInfo), NewFileInfo->Index),
-                           NewFileInfo->Dloc->FileEntry,
-                           FileAttributes);
-        (*PtrNewFcb)->FileAttributes = FileAttributes;
-        if (FileAttributes & FILE_ATTRIBUTE_READONLY)
-            (*PtrNewFcb)->FcbState |= UDF_FCB_READ_ONLY;
-
-        (*PtrNewFcb)->Header.FileSize.QuadPart = (*PtrNewFcb)->Header.ValidDataLength.QuadPart = 0;
-        if (AllocationSize)
+        // A failed create receives no cleanup/close. Undo the completed
+        // handle even if a cache or metadata operation raised an exception.
+        if (_SEH2_AbnormalTermination() || !NT_SUCCESS(Status))
         {
-            (*PtrNewFcb)->Header.AllocationSize.QuadPart = AllocationSize;
-            MmPrint(("    CcIsFileCached()\n"));
-            if (CcIsFileCached(FileObject))
-            {
-                MmPrint(("    CcSetFileSizes()\n"));
-                BrutePoint();
-                CcSetFileSizes(FileObject, (PCC_FILE_SIZES) & (*PtrNewFcb)->Header.AllocationSize);
-                (*PtrNewFcb)->NtReqFCBFlags |= UDF_NTREQ_FCB_MODIFIED;
-            }
-        }
-
-        if (UDFIsAStream(NewFileInfo))
-        {
-            UDFNotifyReportChange(IrpContext,
-                                  Vcb,
-                                  *PtrNewFcb,
-                                  FILE_NOTIFY_CHANGE_STREAM_NAME,
-                                  FILE_ACTION_ADDED_STREAM,
-                                  NULL,
-                                  FileObject);
-        }
-        else
-        {
-            UDFNotifyReportChange(IrpContext,
-                                  Vcb,
-                                  *PtrNewFcb,
-                                  UDFIsADirectory(NewFileInfo) ? FILE_NOTIFY_CHANGE_DIR_NAME
-                                                               : FILE_NOTIFY_CHANGE_FILE_NAME,
-                                  FILE_ACTION_ADDED,
-                                  NULL,
-                                  FileObject);
+            UDFUndoFcbOpen(IrpContext, Vcb, *PtrNewFcb, FileObject);
+            IrpContext->Irp->IoStatus.Information = 0;
         }
     }
+    _SEH2_END;
 
-    // Update parent object
-    if ((Vcb->CompatFlags & UDF_VCB_IC_UPDATE_DIR_READ) && RelatedFcb && RelatedFileObject &&
-        (RelatedFcb->FileInfo == NewFileInfo->ParentFile))
-    {
-        RelatedFileObject->Flags |= FO_FILE_FAST_IO_READ;
-    }
-
-    return STATUS_SUCCESS;
-
-UndoOpen:
-    /* The open was already completed above. A failed create gets no
-     * cleanup or close, so take it back here; otherwise the share access
-     * and the handle count stay behind and every later open of the file
-     * fails with a sharing violation. */
-    UDFUndoFcbOpen(IrpContext, Vcb, *PtrNewFcb, FileObject);
     return Status;
 
 } // end UDFOpenExistingFcb()
@@ -634,7 +629,7 @@ UDFOpenObjectFromDirContext(IN PIRP_CONTEXT IrpContext,
         Status = UDFFirstOpenFile(IrpContext, Vcb, &PtrNewFcb, RelatedFileInfo, NewFileInfo);
         if (!NT_SUCCESS(Status))
         {
-            BrutePoint();
+            ASSERT(PtrNewFcb == NULL);
             AdPrint(("    Can't perform FirstOpen\n"));
             if (ExistingFileInfo)
             {
@@ -646,16 +641,7 @@ UDFOpenObjectFromDirContext(IN PIRP_CONTEXT IrpContext,
             else
             {
                 UDFCloseFile__(IrpContext, Vcb, NewFileInfo);
-                if (PtrNewFcb)
-                {
-                    if (NewFileInfo->Dloc && NewFileInfo->Dloc->CommonFcb == PtrNewFcb)
-                    {
-                        NewFileInfo->Dloc->CommonFcb = NULL;
-                    }
-                    UDFDeleteFcb(IrpContext, PtrNewFcb);
-                }
-                NewFileInfo->Fcb = NULL;
-                if (UDFCleanUpFile__(Vcb, NewFileInfo))
+                if (UDFCleanUpFile__(Vcb, NewFileInfo) & UDF_FREE_FILEINFO)
                 {
                     MyFreePool__(NewFileInfo);
                     NewFileInfo = NULL;
@@ -689,31 +675,7 @@ UDFOpenObjectFromDirContext(IN PIRP_CONTEXT IrpContext,
         }
     }
 
-    // Step 2b: For user open — complete the open (access check + CCB)
-    if (PerformUserOpen)
-    {
-        Status = UDFOpenExistingFcb(IrpContext,
-                                    IrpSp,
-                                    Vcb,
-                                    IrpSp->FileObject,
-                                    NewFileInfo,
-                                    &PtrNewFcb,
-                                    CreateDisposition,
-                                    IgnoreCase,
-                                    RelatedFileObject,
-                                    RelatedFcb);
-        if (!NT_SUCCESS(Status))
-        {
-            *OutFileInfo = NewFileInfo;
-            *OutFcb = PtrNewFcb;
-            return Status;
-        }
-    }
-
-    // Step 3: Keep ParentFcb in sync with current traversal path
-    PtrNewFcb->ParentFcb = RelatedFileInfo->Fcb;
-
-    // Step 4: Acquire FCB lock
+    // Acquire target FCB resource before modifying its open state or parent link.
     {
         PFCB NewFcb = NewFileInfo->Fcb;
         if (NewFcb != *CurrentFcb)
@@ -757,6 +719,33 @@ UDFOpenObjectFromDirContext(IN PIRP_CONTEXT IrpContext,
         }
     }
 
+    // Keep the parent link in sync while the target FCB is held.
+    PtrNewFcb->ParentFcb = RelatedFileInfo->Fcb;
+
+    // FastFAT checks and updates sharing under the target FCB resource.
+    // The existing child/parent lock acquisition above supplies that ownership.
+    *OutFileInfo = NewFileInfo;
+    *OutFcb = PtrNewFcb;
+    // For user open — complete the open (access check + CCB).
+    ASSERT_EXCLUSIVE_FCB(PtrNewFcb);
+    if (PerformUserOpen)
+    {
+        Status = UDFOpenExistingFcb(IrpContext,
+                                    IrpSp,
+                                    Vcb,
+                                    IrpSp->FileObject,
+                                    NewFileInfo,
+                                    &PtrNewFcb,
+                                    CreateDisposition,
+                                    IgnoreCase,
+                                    RelatedFileObject,
+                                    RelatedFcb);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+    }
+
     // Step 5: For intermediate directories — create LCB linking parent→child.
     // Parent lock is held (PreviousFcb == parent) in both normal and
     // try-lock failure paths — splay tree insert will succeed.
@@ -778,8 +767,6 @@ UDFOpenObjectFromDirContext(IN PIRP_CONTEXT IrpContext,
         }
     }
 
-    *OutFileInfo = NewFileInfo;
-    *OutFcb = PtrNewFcb;
     return Status;
 
 } // end UDFOpenObjectFromDirContext()
@@ -803,6 +790,92 @@ UDFOpenObjectFromDirContext(IN PIRP_CONTEXT IrpContext,
 * Return Value: STATUS_SUCCESS/Error
 *
 *************************************************************************/
+/* Preserve the existing mount-local file-ID format, including the legacy
+ * directory bit. Never turn a foreign ID or wrapping offset into disk I/O. */
+static BOOLEAN
+UDFFileIdMatchesVolume(PVCB Vcb, FILE_ID FileId)
+{
+    return (((ULONG)FileId.HighPart ^ (ULONG)(ULONG_PTR)Vcb) & ~FID_DIR_MASK) == 0;
+}
+
+/* The root has a legacy table key (partition-relative lb_addr), while
+ * directory enumeration can supply the normal physical file ID. */
+static BOOLEAN
+UDFFileIdIsRoot(PVCB Vcb, FILE_ID FileId)
+{
+    PFCB Root = Vcb->RootIndexFcb;
+    if (!Root || !Root->FileInfo || !Root->FileInfo->Dloc ||
+        !Root->FileInfo->Dloc->FELoc.Mapping)
+        return FALSE;
+    if (FileId.QuadPart == Root->FileId.QuadPart)
+        return TRUE;
+    return UDFFileIdMatchesVolume(Vcb, FileId) &&
+           FileId.LowPart == UDFGetNTFileId(Vcb, Root->FileInfo).LowPart;
+}
+
+static BOOLEAN
+UDFFileIdToLba(FILE_ID FileId, uint32 PartitionRoot, uint32 *PhysLba)
+{
+    if ((uint32)FileId.LowPart >= (uint32)-1 - PartitionRoot)
+        return FALSE;
+    *PhysLba = PartitionRoot + (uint32)FileId.LowPart;
+    return *PhysLba != 0;
+}
+
+/* The exclusive VCB resource serializes temporary by-ID ownership. A
+ * failed or interrupted attachment is not a confirmed closeable reference. */
+static NTSTATUS
+UDFOpenByIdFileInfo(PIRP_CONTEXT IrpContext, PVCB Vcb, lb_addr *Location)
+{
+    NTSTATUS Status;
+    PUDF_FILE_INFO FileInfo;
+    uint32 PhysLba;
+    LONG Existing;
+
+    if (Vcb->ByIdFileInfo ||
+        FlagOn(Vcb->ResidualStreamClosed | Vcb->ResidualStreamFailed, UDF_RESIDUAL_BY_ID))
+        return STATUS_FILE_CORRUPT_ERROR;
+    // A cold by-ID open has no parent link. Do not attach a second root-like
+    // FileInfo to an existing Dloc with an independent namespace owner.
+    PhysLba = UDFPartLbaToPhys(Vcb, Location);
+    if (!PhysLba || PhysLba == LBA_OUT_OF_EXTENT)
+        return STATUS_FILE_CORRUPT_ERROR;
+    if (!UDFAcquireResourceShared(&Vcb->DlocResource, TRUE))
+        return STATUS_CANT_WAIT;
+    Existing = UDFFindDloc(Vcb, PhysLba);
+    UDFReleaseResource(&Vcb->DlocResource);
+    if (Existing != -1)
+        return STATUS_SHARING_VIOLATION;
+
+    FileInfo = (PUDF_FILE_INFO)MyAllocatePoolTag__(UDF_FILE_INFO_MT, sizeof(UDF_FILE_INFO),
+                                                  MEM_FINF_TAG);
+    if (!FileInfo)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(FileInfo, sizeof(UDF_FILE_INFO));
+    Vcb->ByIdFileInfo = FileInfo;
+    SetFlag(Vcb->ResidualStreamClosed, UDF_RESIDUAL_BY_ID);
+    SetFlag(Vcb->ResidualStreamFailed, UDF_RESIDUAL_BY_ID);
+    Status = UDFOpenRootFile__(IrpContext, Vcb, Location, FileInfo);
+    if (Status == STATUS_PENDING)
+        return STATUS_IO_DEVICE_ERROR;
+    if (!NT_SUCCESS(Status))
+    {
+        if (FileInfo->Dloc || FileInfo->RefCount || FileInfo->OpenCount)
+            return Status;
+        MyFreePool__(FileInfo);
+        Vcb->ByIdFileInfo = NULL;
+    }
+    else if (!FileInfo->Dloc || !FileInfo->Dloc->FileEntry || !FileInfo->RefCount ||
+             FileInfo->Dloc->LinkedFileInfo != FileInfo || FileInfo->Dloc->CommonFcb)
+    {
+        // Unexpected ownership after a successful call is not replayable.
+        return STATUS_FILE_CORRUPT_ERROR;
+    }
+    ClearFlag(Vcb->ResidualStreamClosed, UDF_RESIDUAL_BY_ID);
+    ClearFlag(Vcb->ResidualStreamFailed, UDF_RESIDUAL_BY_ID);
+    return Status;
+}
+
 NTSTATUS
 UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
                       _In_ PIO_STACK_LOCATION IrpSp,
@@ -812,6 +885,7 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
     NTSTATUS Status = STATUS_ACCESS_DENIED;
 
     BOOLEAN UnlockFcbTable = FALSE;
+    BOOLEAN UnlockVcb = FALSE;
     BOOLEAN FcbExisted = FALSE;
     PUDF_FILE_INFO OpenFileInfoReference = NULL;
 
@@ -842,7 +916,15 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
     // without that bit, so the FCB lookup below accepts either form.
     //
 
+    if (IrpSp->FileObject->FileName.Length != sizeof(FILE_ID) ||
+        !IrpSp->FileObject->FileName.Buffer)
+        return STATUS_INVALID_PARAMETER;
     RtlCopyMemory(&FileId, IrpSp->FileObject->FileName.Buffer, sizeof(FILE_ID));
+    if (!UDFFileIdMatchesVolume(Vcb, FileId) && !UDFFileIdIsRoot(Vcb, FileId))
+        return STATUS_INVALID_PARAMETER;
+    if (Vcb->ByIdFileInfo ||
+        FlagOn(Vcb->ResidualStreamClosed | Vcb->ResidualStreamFailed, UDF_RESIDUAL_BY_ID))
+        return STATUS_FILE_CORRUPT_ERROR;
 
     //
     // Use a try-finally to facilitate cleanup.
@@ -862,7 +944,8 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
         UDFLockFcbTable(IrpContext, Vcb);
         UnlockFcbTable = TRUE;
 
-        NextFcb = UDFLookupFcbTable(IrpContext, Vcb, FileId);
+        NextFcb = UDFFileIdIsRoot(Vcb, FileId) ? Vcb->RootIndexFcb :
+                  UDFLookupFcbTable(IrpContext, Vcb, FileId);
 
         if (!NextFcb)
         {
@@ -886,6 +969,11 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
             //
 
             FcbExisted = TRUE;
+            // The table can retain a retiring FCB while FI cleanup runs.
+            // Refuse it before taking a temporary reference or waiting on
+            // its main resource; the retiring thread may destroy it.
+            if (FlagOn(NextFcb->FcbState, UDF_FCB_TEARDOWN_DELETE_PENDING | FCB_STATE_DETACHING))
+                try_return(Status = STATUS_DELETE_PENDING);
         }
         else
         {
@@ -905,14 +993,16 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
             // Convert FileId back to physical LBA.
             // UDFGetNTFileId stores: LowPart = physLBA - PartitionRoot
             //
-            uint32 PhysLba = (uint32)FileId.LowPart + UDFPartStart(Vcb, -2);
+            uint32 PhysLba;
+            if (!UDFFileIdToLba(FileId, UDFPartStart(Vcb, -2), &PhysLba))
+                try_return(Status = STATUS_INVALID_PARAMETER);
 
             //
             // Find which partition contains this LBA and convert to
             // partition-relative logical block number.
             //
             uint32 PartRef = UDFGetRefPartNumByPhysLba(Vcb, PhysLba);
-            if (PartRef == (uint32)-1)
+            if (PartRef > 0xffffu)
             {
                 try_return(Status = STATUS_INVALID_PARAMETER);
             }
@@ -929,24 +1019,11 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
             //
             // Allocate and open the UDF_FILE_INFO directly from disk.
             //
-            PUDF_FILE_INFO FileInfo = (PUDF_FILE_INFO)MyAllocatePoolTag__(UDF_FILE_INFO_MT,
-                                                                          sizeof(UDF_FILE_INFO),
-                                                                          MEM_FINF_TAG);
-
-            if (!FileInfo)
-            {
-                try_return(Status = STATUS_INSUFFICIENT_RESOURCES);
-            }
-
-            Status = UDFOpenRootFile__(IrpContext, Vcb, &FileLoc, FileInfo);
-
+            PUDF_FILE_INFO FileInfo;
+            Status = UDFOpenByIdFileInfo(IrpContext, Vcb, &FileLoc);
             if (!NT_SUCCESS(Status))
-            {
-
-                UDFCleanUpFile__(Vcb, FileInfo);
-                MyFreePool__(FileInfo);
-                try_return(Status = STATUS_INVALID_PARAMETER);
-            }
+                try_return(Status);
+            FileInfo = Vcb->ByIdFileInfo;
 
             //
             // Now we know the file type from the on-disk data.
@@ -955,6 +1032,8 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
             //
             BOOLEAN IsDirectory = UDFIsADirectory(FileInfo);
             FILE_ID StoredFileId = FileId;
+            // Canonicalize a legacy toggled directory bit on a regular file.
+            StoredFileId.HighPart = (LONG)(ULONG_PTR)Vcb;
 
             if (IsDirectory)
             {
@@ -964,9 +1043,7 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
             else
             {
                 NodeTypeCode = UDF_NODE_TYPE_DATA;
-                // Don't modify HighPart for files — bit 31 may be part of the
-                // Vcb pointer (kernel address), not a flag we control.
-                // UDFFirstOpenFile leaves HighPart unmodified for files.
+                // The canonical regular-file key preserves the VCB pointer bit.
             }
 
             //
@@ -977,9 +1054,6 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
             if (!NextFcb)
             {
 
-                UDFCloseFile__(IrpContext, Vcb, FileInfo);
-                UDFCleanUpFile__(Vcb, FileInfo);
-                MyFreePool__(FileInfo);
                 try_return(Status = STATUS_INSUFFICIENT_RESOURCES);
             }
 
@@ -987,14 +1061,9 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
             {
 
                 //
-                // Another thread created this FCB between our lookup and
-                // UDFCreateFcb. Close the FileInfo we opened — the existing
-                // FCB already has its own.
-                //
-
-                UDFCloseFile__(IrpContext, Vcb, FileInfo);
-                UDFCleanUpFile__(Vcb, FileInfo);
-                MyFreePool__(FileInfo);
+                // A colliding table entry must not inherit this temporary FI.
+                // Retire the temporary owner in the common unwind.
+                try_return(Status = STATUS_SHARING_VIOLATION);
             }
             else
             {
@@ -1004,16 +1073,10 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
                 //
 
                 NextFcb->FileInfo = FileInfo;
-                FileInfo->Fcb = NextFcb;
 
                 if (Vcb->RootIndexFcb)
                 {
                     NextFcb->ParentFcb = Vcb->RootIndexFcb;
-                }
-
-                if (FileInfo->Dloc)
-                {
-                    FileInfo->Dloc->CommonFcb = NextFcb;
                 }
 
                 //
@@ -1022,17 +1085,12 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
                 //
 
                 UDFLockVcb(IrpContext, Vcb);
+                UnlockVcb = TRUE;
 
                 Status = UDFInitializeFCB(NextFcb, Vcb, IsDirectory ? UDF_FCB_DIRECTORY : 0);
 
                 if (!NT_SUCCESS(Status))
                 {
-                    UDFUnlockVcb(IrpContext, Vcb);
-                    NextFcb->FileInfo = NULL;
-                    FileInfo->Fcb = NULL;
-                    UDFCloseFile__(IrpContext, Vcb, FileInfo);
-                    UDFCleanUpFile__(Vcb, FileInfo);
-                    MyFreePool__(FileInfo);
                     try_return(Status);
                 }
 
@@ -1079,48 +1137,20 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
 
                 /* The fresh open owns this FI reference until a CCB accepts
                  * it. A cached valid FCB is not an owner of a failed open. */
-                OpenFileInfoReference = FileInfo;
-
                 // Insert into table and mark valid
-                UDFInsertFcbIntoTable(IrpContext, NextFcb);
+                Status = UDFInsertFcbIntoTable(IrpContext, NextFcb);
+                if (!NT_SUCCESS(Status))
+                    try_return(Status);
                 NextFcb->NtReqFCBFlags |= UDF_NTREQ_FCB_VALID;
                 NextFcb->FcbState |= UDF_FCB_VALID;
+                FileInfo->Dloc->CommonFcb = NextFcb;
+                FileInfo->Fcb = NextFcb;
+                OpenFileInfoReference = FileInfo;
+                Vcb->ByIdFileInfo = NULL;
 
                 UDFUnlockVcb(IrpContext, Vcb);
+                UnlockVcb = FALSE;
             }
-        }
-
-        //
-        // Determine TypeOfOpen from the actual FCB type.
-        //
-
-        if (NextFcb->NodeIdentifier.NodeTypeCode == UDF_NODE_TYPE_INDEX)
-        {
-            TypeOfOpen = UserDirectoryOpen;
-        }
-        else
-        {
-            TypeOfOpen = UserFileOpen;
-        }
-
-        //
-        // Check that the type of the file is compatible with the
-        // desired type of file to open.
-        //
-
-        if (FlagOn(NextFcb->FileAttributes, FILE_ATTRIBUTE_DIRECTORY))
-        {
-
-            if (FlagOn(IrpSp->Parameters.Create.Options, FILE_NON_DIRECTORY_FILE))
-            {
-
-                try_return(Status = STATUS_FILE_IS_A_DIRECTORY);
-            }
-        }
-        else if (FlagOn(IrpSp->Parameters.Create.Options, FILE_DIRECTORY_FILE))
-        {
-
-            try_return(Status = STATUS_NOT_A_DIRECTORY);
         }
 
         //
@@ -1140,11 +1170,17 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
             UDFUnlockFcbTable(IrpContext, Vcb);
             UnlockFcbTable = FALSE;
 
-            UDFAcquireFcbExclusive(IrpContext, NextFcb, FALSE);
-
-            UDFLockVcb(IrpContext, Vcb);
-            NextFcb->FcbReference -= 1;
-            UDFUnlockVcb(IrpContext, Vcb);
+            _SEH2_TRY
+            {
+                UDFAcquireFcbExclusive(IrpContext, NextFcb, FALSE);
+            }
+            _SEH2_FINALLY
+            {
+                UDFLockVcb(IrpContext, Vcb);
+                NextFcb->FcbReference -= 1;
+                UDFUnlockVcb(IrpContext, Vcb);
+            }
+            _SEH2_END;
         }
         else
         {
@@ -1158,44 +1194,80 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
         //
 
         *CurrentFcb = NextFcb;
+        if (FlagOn(NextFcb->FcbState, UDF_FCB_TEARDOWN_DELETE_PENDING | FCB_STATE_DETACHING))
+            try_return(Status = STATUS_DELETE_PENDING);
+
+        if ((!FlagOn(NextFcb->FcbState, UDF_FCB_VALID) && NextFcb != Vcb->RootIndexFcb) ||
+            FlagOn(NextFcb->FcbState, UDF_FCB_NOT_FOUND_ON_MEDIA | UDF_FCB_DELETED |
+                                      UDF_FCB_NEEDS_VERIFICATION) ||
+            !NextFcb->FileInfo || !NextFcb->FileInfo->Dloc)
+            try_return(Status = STATUS_FILE_INVALID);
+
+        //
+        // Determine TypeOfOpen from the actual FCB type.
+        //
+
+        if (NextFcb->NodeIdentifier.NodeTypeCode == UDF_NODE_TYPE_INDEX)
+        {
+            TypeOfOpen = UserDirectoryOpen;
+        }
+        else
+        {
+            TypeOfOpen = UserFileOpen;
+        }
+
+        //
+        // Check that the type of the file is compatible with the
+        // desired type of file to open.
+        //
+
+        if (TypeOfOpen == UserDirectoryOpen)
+        {
+
+            if (FlagOn(IrpSp->Parameters.Create.Options, FILE_NON_DIRECTORY_FILE))
+            {
+
+                try_return(Status = STATUS_FILE_IS_A_DIRECTORY);
+            }
+        }
+        else if (FlagOn(IrpSp->Parameters.Create.Options, FILE_DIRECTORY_FILE))
+        {
+
+            try_return(Status = STATUS_NOT_A_DIRECTORY);
+        }
 
         //
         // Check the requested access on this FCB.
         //
 
-        if (!UDFIllegalFcbAccess(Vcb, IrpSp->Parameters.Create.SecurityContext->DesiredAccess))
+        if (UDFIllegalFcbAccess(Vcb, IrpSp->Parameters.Create.SecurityContext->DesiredAccess))
+            try_return(Status = STATUS_ACCESS_DENIED);
+
+        //
+        // UDFOpenRootFile__ acquired the reference for a newly built
+        // FCB. An FCB found in the table still needs one FileInfo
+        // reference for this handle: cleanup closes it once per open.
+        //
+
+        if (FcbExisted)
         {
+            UDFReferenceFile__(NextFcb->FileInfo);
+            OpenFileInfoReference = NextFcb->FileInfo;
+        }
 
-            //
-            // UDFOpenRootFile__ acquired the reference for a newly built
-            // FCB. An FCB found in the table still needs one FileInfo
-            // reference for this handle: cleanup closes it once per open.
-            //
-
-            if (FcbExisted)
-            {
-                if (!NextFcb->FileInfo)
-                {
-                    try_return(Status = STATUS_FILE_CORRUPT_ERROR);
-                }
-                UDFReferenceFile__(NextFcb->FileInfo);
-                OpenFileInfoReference = NextFcb->FileInfo;
-            }
-
-            Status = UDFCompleteFcbOpen(IrpContext,
-                                        IrpSp,
-                                        Vcb,
-                                        CurrentFcb,
-                                        TypeOfOpen,
-                                        CCB_FLAG_OPEN_BY_ID,
-                                        FILE_OPEN,
-                                        FALSE, // VcbLocked
-                                        FILE_OPENED);
-            if (NT_SUCCESS(Status))
-            {
-                // The successful CCB transfers this reference to cleanup.
-                OpenFileInfoReference = NULL;
-            }
+        Status = UDFCompleteFcbOpen(IrpContext,
+                                    IrpSp,
+                                    Vcb,
+                                    CurrentFcb,
+                                    TypeOfOpen,
+                                    CCB_FLAG_OPEN_BY_ID,
+                                    FILE_OPEN,
+                                    FALSE, // VcbLocked
+                                    FILE_OPENED);
+        if (NT_SUCCESS(Status))
+        {
+            // The successful CCB transfers this reference to cleanup.
+            OpenFileInfoReference = NULL;
         }
 
     try_exit:
@@ -1204,10 +1276,8 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
     _SEH2_FINALLY
     {
 
-        if (OpenFileInfoReference)
-        {
-            UDFCloseFile__(IrpContext, Vcb, OpenFileInfoReference);
-        }
+        if (UnlockVcb)
+            UDFUnlockVcb(IrpContext, Vcb);
 
         if (UnlockFcbTable)
         {
@@ -1217,15 +1287,25 @@ UDFOpenObjectByFileId(_In_ PIRP_CONTEXT IrpContext,
 
         //
         // Destroy the new FCB if it was not fully initialized.
-        // Check UDF_FCB_VALID — if it's not set, the FCB was never inserted
-        // into the table and never fully initialized.
+        // The table ownership bit, not a validity hint, determines whether
+        // the construction unwind may destroy the new FCB.
         //
 
-        if (NextFcb && !FcbExisted && !FlagOn(NextFcb->FcbState, UDF_FCB_VALID))
+        if (NextFcb && !FcbExisted && !FlagOn(NextFcb->FcbState, FCB_STATE_IN_FCB_TABLE))
         {
 
             UDFDeleteFcb(IrpContext, NextFcb);
         }
+
+        if (OpenFileInfoReference)
+        {
+            UDFCloseFile__(IrpContext, Vcb, OpenFileInfoReference);
+        }
+
+        // Only unpublished temporary FIs can be retired here. A failed
+        // attachment or interrupted close remains owned by the VCB.
+        if (Vcb->ByIdFileInfo)
+            UDFCloseResidualStream(IrpContext, Vcb, &Vcb->ByIdFileInfo, UDF_RESIDUAL_BY_ID);
     }
     _SEH2_END;
 
@@ -1370,6 +1450,14 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
         return STATUS_SUCCESS;
     }
 
+    Irp->IoStatus.Information = 0;
+
+    if (!IrpSp->FileObject || !IrpSp->Parameters.Create.SecurityContext)
+    {
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
+
     Options = IrpSp->Parameters.Create.Options;
     OpenTargetDirectory = BooleanFlagOn(IrpSp->Flags, SL_OPEN_TARGET_DIRECTORY);
     DirectoryFile = BooleanFlagOn(Options, FILE_DIRECTORY_FILE);
@@ -1389,7 +1477,14 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 
     ASSERT_VCB(Vcb);
 
-    Irp->IoStatus.Information = 0;
+    // FatCommonCreate rejects conflicting storage types and invalid allocation
+    // sizes before volume acquisition. UDF supports nonnegative 64-bit sizes.
+    if (AllocationSize < 0 || (DirectoryFile && NonDirectoryFile) ||
+        CreateDisposition > FILE_OVERWRITE_IF)
+    {
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
 
     // Check if the volume is read - only or write - protected and if the operation
     // requires write access
@@ -1482,16 +1577,16 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 
         RelatedTypeOfOpen = UDFDecodeFileObject(RelatedFileObject, &NextFcb, &RelatedCcb);
 
-        ASSERT_CCB(RelatedCcb);
-        ASSERT_FCB(NextFcb);
-
-        // Fail the request if this is not a user file object.
-
-        if (RelatedTypeOfOpen < UserVolumeOpen)
+        // Reject invalid contexts before dereferencing or asserting them.
+        if (!RelatedCcb || !NextFcb || RelatedTypeOfOpen < UserVolumeOpen ||
+            RelatedTypeOfOpen >= BeyondValidType || NextFcb->Vcb != Vcb)
         {
             UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
             return STATUS_INVALID_PARAMETER;
         }
+
+        ASSERT_CCB(RelatedCcb);
+        ASSERT_FCB(NextFcb);
 
         // Remember the name in the related file object.
 
@@ -1535,10 +1630,11 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
         VolumeOpen = TRUE;
         UDFAcquireVcbExclusive(IrpContext, Vcb, FALSE);
     }
-    else if (CreateDisposition == FILE_SUPERSEDE || CreateDisposition == FILE_OVERWRITE ||
-             CreateDisposition == FILE_OVERWRITE_IF)
+    else if (OpenByFileId || CreateDisposition == FILE_SUPERSEDE ||
+             CreateDisposition == FILE_OVERWRITE || CreateDisposition == FILE_OVERWRITE_IF)
     {
 
+        // By-ID opens serialize temporary FileInfo ownership with dismount.
         // Overwriting/superseding an existing file may drop its stream directory,
         // which removes prefix LCBs and adjusts VCB-global reference counts that
         // are not individually locked — take the Vcb exclusively. These
@@ -1566,6 +1662,11 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                                     ? STATUS_VOLUME_DISMOUNTED
                                     : STATUS_FILE_INVALID);
         }
+
+        // A failed identity retirement can leave an unindexed FCB or an
+        // uncertain FI graph. Do not publish new opens against that graph.
+        if (Vcb->FcbDetachFailed)
+            try_return(Status = STATUS_FILE_CORRUPT_ERROR);
 
         // Verify that the Vcb is not in an unusable condition.  This routine
         // will raise if not usable.
@@ -1977,6 +2078,9 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                     }
                 }
             }
+
+            if (FlagOn(CurrentFcb->FcbState, UDF_FCB_TEARDOWN_DELETE_PENDING | FCB_STATE_DETACHING))
+                try_return(Status = STATUS_DELETE_PENDING);
 
             // Check if the starting directory FCB is in a valid state.
             //   NEEDS_VERIFICATION: FID/ICB mismatch after verify → STATUS_REPARSE
@@ -3076,6 +3180,14 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                          ? IrpSp->Parameters.Create.SecurityContext->DesiredAccess
                          : 0));
 
+            // A named open now owns its target FCB before the sharing check.
+            // On failure, tear down that target rather than the traversal parent.
+            if (CurrentFcb && CurrentFcb == PtrNewFcb && NewFileInfo &&
+                NewFileInfo->Fcb == CurrentFcb)
+            {
+                LastGoodFileInfo = NewFileInfo;
+            }
+
             // Balance UDFReferenceFile__ from prefix match / path traversal.
 
             if (NewFileInfo)
@@ -3197,9 +3309,12 @@ UDFFirstOpenFile(IN PIRP_CONTEXT IrpContext,
     PDIR_INDEX_ITEM DirIndex;
     FILE_ID FileId;
     NODE_TYPE_CODE NodeTypeCode;
-    BOOLEAN FcbExisted;
+    BOOLEAN FcbExisted = TRUE;
+    BOOLEAN VcbLocked = FALSE;
+    BOOLEAN TableLocked = FALSE;
 
     ASSERT(RelatedFileInfo);
+    *PtrNewFcb = NULL;
 
     AdPrint(("UDFFirstOpenFile\n"));
 
@@ -3221,137 +3336,151 @@ UDFFirstOpenFile(IN PIRP_CONTEXT IrpContext,
     // This prevents another thread from finding a half-initialized FCB
     // in FcbTable (or via DirNdx->FileInfo->Fcb / Dloc->CommonFcb).
     // Lock ordering: FcbTableMutex (outer) before VcbMutex (inner).
-    UDFLockFcbTable(IrpContext, Vcb);
-
-    if (!((*PtrNewFcb) = UDFCreateFcb(IrpContext, FileId, NodeTypeCode, &FcbExisted)))
+    _SEH2_TRY
     {
+        UDFLockFcbTable(IrpContext, Vcb);
+        TableLocked = TRUE;
 
-        AdPrint(("Can't allocate FCB\n"));
-        UDFUnlockFcbTable(IrpContext, Vcb);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
+        if (!((*PtrNewFcb) = UDFCreateFcb(IrpContext, FileId, NodeTypeCode, &FcbExisted)))
+        {
 
-    if (FcbExisted)
-    {
+            AdPrint(("Can't allocate FCB\n"));
+            try_return(RC = STATUS_INSUFFICIENT_RESOURCES);
+        }
+
+        if (FcbExisted)
+        {
+            // FastFAT keeps the allocation type of each FCB/DCB immutable.
+            // A reused UDF file ID must not change the lookaside allocator
+            // of a still-published record. Let the old record close first.
+            if ((*PtrNewFcb)->Header.NodeTypeCode != NodeTypeCode)
+            {
+                *PtrNewFcb = NULL;
+                try_return(RC = STATUS_SHARING_VIOLATION);
+            }
+
+            if (FlagOn((*PtrNewFcb)->FcbState, UDF_FCB_TEARDOWN_DELETE_PENDING | FCB_STATE_DETACHING))
+            {
+                *PtrNewFcb = NULL;
+                try_return(RC = STATUS_DELETE_PENDING);
+            }
+
+            // Make link between Fcb and FileInfo
+            (*PtrNewFcb)->FileInfo = NewFileInfo;
+            NewFileInfo->Fcb = (*PtrNewFcb);
+            (*PtrNewFcb)->ParentFcb = RelatedFileInfo->Fcb;
+
+            // Clear stale flags from previous incarnation
+            (*PtrNewFcb)->FcbState &= ~(UDF_FCB_DELETED | UDF_FCB_NOT_FOUND_ON_MEDIA);
+            // Update Dloc linkage for the new file
+            NewFileInfo->Dloc->CommonFcb = (*PtrNewFcb);
+
+            try_return(RC = STATUS_SUCCESS);
+        }
 
         // Make link between Fcb and FileInfo
         (*PtrNewFcb)->FileInfo = NewFileInfo;
-        NewFileInfo->Fcb = (*PtrNewFcb);
         (*PtrNewFcb)->ParentFcb = RelatedFileInfo->Fcb;
 
-        // On 32-bit, FID_DIR_MASK is a no-op (bit 31 already set in
-        // kernel addresses), so a file and a directory at the same LBA
-        // share the same FileId.  When an LBA is reused (e.g., deleted
-        // file's block allocated for a new stream directory), the stale
-        // FCB in FcbTable may have wrong type flags.  Update them.
-        if (UDFIsADirectory(NewFileInfo))
+        PFCB NewFcb = *PtrNewFcb;
+        // Initialize times and sizes from on-disk FileEntry
+        UDFGetFileXTime((*PtrNewFcb)->FileInfo,
+                        &(NewFcb->CreationTime.QuadPart),
+                        &(NewFcb->LastAccessTime.QuadPart),
+                        &(NewFcb->ChangeTime.QuadPart),
+                        &(NewFcb->LastWriteTime.QuadPart));
+
+        // Set the allocation size for the object
+        NewFcb->Header.AllocationSize.QuadPart =
+            UDFSysGetAllocSize(Vcb, NewFileInfo->Dloc->DataLoc.Length);
+        NewFcb->Header.FileSize.QuadPart = NewFcb->Header.ValidDataLength.QuadPart =
+            NewFileInfo->Dloc->DataLoc.Length;
+
+        // VcbMutex (inner lock) for refcount operations in UDFInitializeFCB
+        UDFLockVcb(IrpContext, Vcb);
+        VcbLocked = TRUE;
+
+        // FileObject=NULL: CCB is created later by UDFOpenExistingFcb
+        RC = UDFInitializeFCB(*PtrNewFcb, Vcb, UDFIsADirectory(NewFileInfo) ? UDF_FCB_DIRECTORY : 0);
+
+        if (!NT_SUCCESS(RC))
         {
-            (*PtrNewFcb)->FcbState |= UDF_FCB_DIRECTORY;
-            (*PtrNewFcb)->Header.NodeTypeCode = UDF_NODE_TYPE_INDEX;
+
+            try_return(NOTHING);
         }
-        else
+        // Set embedded data flag if file data is stored in ICB
+        if (!UDFIsADirectory(NewFileInfo) &&
+            (((PFILE_ENTRY)(NewFileInfo->Dloc->FileEntry))->icbTag.flags & ICB_FLAG_ALLOC_MASK) ==
+                ICB_FLAG_AD_IN_ICB)
         {
-            (*PtrNewFcb)->FcbState &= ~UDF_FCB_DIRECTORY;
-            (*PtrNewFcb)->Header.NodeTypeCode = UDF_NODE_TYPE_DATA;
+            (*PtrNewFcb)->FcbState |= UDF_FCB_EMBEDDED_DATA;
         }
-        // Clear stale flags from previous incarnation
-        (*PtrNewFcb)->FcbState &= ~(UDF_FCB_DELETED | UDF_FCB_NOT_FOUND_ON_MEDIA);
-        // Update Dloc linkage for the new file
-        NewFileInfo->Dloc->CommonFcb = (*PtrNewFcb);
-
-        UDFUnlockFcbTable(IrpContext, Vcb);
-        return STATUS_SUCCESS;
-    }
-
-    // Make link between Fcb and FileInfo
-    (*PtrNewFcb)->FileInfo = NewFileInfo;
-    NewFileInfo->Fcb = (*PtrNewFcb);
-    (*PtrNewFcb)->ParentFcb = RelatedFileInfo->Fcb;
-
-    // FcbTable is the single source of truth for FCB lookup.
-    // If UDFCreateFcb didn't find an existing FCB (FcbExisted=FALSE),
-    // this is a new FCB regardless of what CommonFcb says.
-    // CommonFcb may contain a stale pointer from a previously failed open.
-    NewFileInfo->Dloc->CommonFcb = (*PtrNewFcb);
-
-    PFCB NewFcb = *PtrNewFcb;
-    // Initialize times and sizes from on-disk FileEntry
-    UDFGetFileXTime((*PtrNewFcb)->FileInfo,
-                    &(NewFcb->CreationTime.QuadPart),
-                    &(NewFcb->LastAccessTime.QuadPart),
-                    &(NewFcb->ChangeTime.QuadPart),
-                    &(NewFcb->LastWriteTime.QuadPart));
-
-    // Set the allocation size for the object
-    NewFcb->Header.AllocationSize.QuadPart =
-        UDFSysGetAllocSize(Vcb, NewFileInfo->Dloc->DataLoc.Length);
-    NewFcb->Header.FileSize.QuadPart = NewFcb->Header.ValidDataLength.QuadPart =
-        NewFileInfo->Dloc->DataLoc.Length;
-
-    // VcbMutex (inner lock) for refcount operations in UDFInitializeFCB
-    UDFLockVcb(IrpContext, Vcb);
-
-    // FileObject=NULL: CCB is created later by UDFOpenExistingFcb
-    RC = UDFInitializeFCB(*PtrNewFcb, Vcb, UDFIsADirectory(NewFileInfo) ? UDF_FCB_DIRECTORY : 0);
-
-    if (!NT_SUCCESS(RC))
-    {
-
-        UDFUnlockVcb(IrpContext, Vcb);
-        UDFUnlockFcbTable(IrpContext, Vcb);
-        return RC;
-    }
-    // Set embedded data flag if file data is stored in ICB
-    if (!UDFIsADirectory(NewFileInfo) &&
-        (((PFILE_ENTRY)(NewFileInfo->Dloc->FileEntry))->icbTag.flags & ICB_FLAG_ALLOC_MASK) ==
-            ICB_FLAG_AD_IN_ICB)
-    {
-        (*PtrNewFcb)->FcbState |= UDF_FCB_EMBEDDED_DATA;
-    }
-    // set Read-only attribute
-    if (!UDFIsAStreamDir(NewFileInfo))
-    {
-        hDirIndex = UDFGetDirIndexByFileInfo(NewFileInfo);
+        // set Read-only attribute
+        if (!UDFIsAStreamDir(NewFileInfo))
+        {
+            hDirIndex = UDFGetDirIndexByFileInfo(NewFileInfo);
 #ifdef UDF_DBG
-        if (!hDirIndex)
-        {
-            BrutePoint();
-        }
-        else
-        {
+            if (!hDirIndex)
+            {
+                BrutePoint();
+            }
+            else
+            {
 #endif // UDF_DBG
+                (*PtrNewFcb)->FileAttributes =
+                    UDFAttributesToNT(DirIndex = UDFDirIndex(hDirIndex, NewFileInfo->Index), NULL);
+                if ((*PtrNewFcb)->FileAttributes & FILE_ATTRIBUTE_READONLY)
+                {
+                    (*PtrNewFcb)->FcbState |= UDF_FCB_READ_ONLY;
+                }
+                // Names are now stored in LCB, not appended to FCBName
+#ifdef UDF_DBG
+            }
+#endif // UDF_DBG
+        }
+        else if (RelatedFileInfo->ParentFile)
+        {
+            hDirIndex = UDFGetDirIndexByFileInfo(RelatedFileInfo);
             (*PtrNewFcb)->FileAttributes =
-                UDFAttributesToNT(DirIndex = UDFDirIndex(hDirIndex, NewFileInfo->Index), NULL);
+                UDFAttributesToNT(DirIndex = UDFDirIndex(hDirIndex, RelatedFileInfo->Index), NULL);
             if ((*PtrNewFcb)->FileAttributes & FILE_ATTRIBUTE_READONLY)
             {
                 (*PtrNewFcb)->FcbState |= UDF_FCB_READ_ONLY;
             }
             // Names are now stored in LCB, not appended to FCBName
-#ifdef UDF_DBG
+            //    } else {
+            //        BrutePoint();
         }
-#endif // UDF_DBG
+
+        // Insert FCB into table and mark valid.
+        RC = UDFInsertFcbIntoTable(IrpContext, *PtrNewFcb);
+        if (!NT_SUCCESS(RC))
+            try_return(NOTHING);
+        (*PtrNewFcb)->NtReqFCBFlags |= UDF_NTREQ_FCB_VALID;
+        (*PtrNewFcb)->FcbState |= UDF_FCB_VALID;
+        NewFileInfo->Dloc->CommonFcb = *PtrNewFcb;
+        NewFileInfo->Fcb = *PtrNewFcb;
+
+    try_exit:
+        NOTHING;
     }
-    else if (RelatedFileInfo->ParentFile)
+    _SEH2_FINALLY
     {
-        hDirIndex = UDFGetDirIndexByFileInfo(RelatedFileInfo);
-        (*PtrNewFcb)->FileAttributes =
-            UDFAttributesToNT(DirIndex = UDFDirIndex(hDirIndex, RelatedFileInfo->Index), NULL);
-        if ((*PtrNewFcb)->FileAttributes & FILE_ATTRIBUTE_READONLY)
+        if (VcbLocked)
+            UDFUnlockVcb(IrpContext, Vcb);
+        if (TableLocked)
+            UDFUnlockFcbTable(IrpContext, Vcb);
+
+        // No caller may own a partly built FCB. The FileInfo is still
+        // owned by the caller and can be used to undo a disk create.
+        if (!FcbExisted && *PtrNewFcb &&
+            !FlagOn((*PtrNewFcb)->FcbState, FCB_STATE_IN_FCB_TABLE))
         {
-            (*PtrNewFcb)->FcbState |= UDF_FCB_READ_ONLY;
+            UDFDeleteFcb(IrpContext, *PtrNewFcb);
+            *PtrNewFcb = NULL;
         }
-        // Names are now stored in LCB, not appended to FCBName
-        //    } else {
-        //        BrutePoint();
     }
-
-    // Insert FCB into table and mark valid.
-    UDFInsertFcbIntoTable(IrpContext, *PtrNewFcb);
-    (*PtrNewFcb)->NtReqFCBFlags |= UDF_NTREQ_FCB_VALID;
-    (*PtrNewFcb)->FcbState |= UDF_FCB_VALID;
-
-    UDFUnlockVcb(IrpContext, Vcb);
-    UDFUnlockFcbTable(IrpContext, Vcb);
+    _SEH2_END;
 
     return RC;
 } // end UDFFirstOpenFile()
@@ -3382,9 +3511,9 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
                        _In_ ULONG DesiredInformation)
 {
     NTSTATUS Status = STATUS_SUCCESS;
-    BOOLEAN LockVolume = FALSE;
     BOOLEAN VcbAcquired = FALSE;
     BOOLEAN DeleteCcbOnUnwind = FALSE;
+    BOOLEAN UnwindShareAccess = FALSE;
     PFCB Fcb = *CurrentFcb;
     PCCB Ccb = NULL;
     ULONG Information = DesiredInformation;
@@ -3425,7 +3554,6 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
 
         SetFlag(AddedAccess, ~(DesiredAccess)&DELETE);
         SetFlag(DesiredAccess, DELETE);
-        SecurityContext->DesiredAccess = DesiredAccess;
     }
     else if ((CreateDisposition == FILE_OVERWRITE) || (CreateDisposition == FILE_OVERWRITE_IF))
     {
@@ -3433,11 +3561,10 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
         SetFlag(AddedAccess,
                 ~DesiredAccess & (FILE_WRITE_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES));
         SetFlag(DesiredAccess, FILE_WRITE_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES);
-        SecurityContext->DesiredAccess = DesiredAccess;
     }
 
-    // If this a volume open and the user wants to lock the volume then
-    // purge and lock the volume.
+    // Prepare an exclusive volume open. Explicit FSCTL locking remains
+    // a separate operation; do not claim that the volume was locked.
 
     if ((TypeOfOpen == UserVolumeOpen) &&
         !FlagOn(IrpSp->Parameters.Create.ShareAccess, FILE_SHARE_READ))
@@ -3458,8 +3585,6 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
 
             UDFRaiseStatus(IrpContext, STATUS_CANT_WAIT);
         }
-
-        LockVolume = TRUE;
 
         // Flush the volume and make sure all of the user references
         // are gone.
@@ -3511,6 +3636,19 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
         }
     }
 
+    // FatCheckShareAccess: a writable user section may outlive every handle.
+    // Keep the donor's Vista+ build guard; NT5 builds use the old share checks.
+#if defined(NTDDI_VERSION) && defined(NTDDI_VISTA) && (NTDDI_VERSION >= NTDDI_VISTA)
+    if (TypeOfOpen == UserFileOpen &&
+        !FlagOn(IrpSp->Parameters.Create.ShareAccess, FILE_SHARE_WRITE) &&
+        FlagOn(DesiredAccess, FILE_EXECUTE | FILE_READ_DATA | FILE_WRITE_DATA |
+                              FILE_APPEND_DATA | DELETE | MAXIMUM_ALLOWED) &&
+        MmDoesFileHaveUserWritableReferences(&Fcb->FcbNonpaged->SegmentObject))
+    {
+        return STATUS_SHARING_VIOLATION;
+    }
+#endif
+
     if (!(Ccb = UDFCreateCcb()))
     {
 
@@ -3521,13 +3659,6 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
 
     _SEH2_TRY
     {
-
-        if (AddedAccess)
-        {
-
-            ClearFlag(DesiredAccess, AddedAccess);
-            SecurityContext->DesiredAccess = DesiredAccess;
-        }
 
         // If write access or delete-on-close requested, verify that the file image
         // can be flushed. Pre-increment reference counts so the FCB/VCB stay alive
@@ -3591,21 +3722,34 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
             }
         }
 
-        // Update the share access.
+        // FatOpenExistingFcb checks implied access above, but records only
+        // the access actually requested by the caller. Recalculate the file
+        // object access flags when the implied access was greater.
+        ClearFlag(DesiredAccess, AddedAccess);
 
         if (Fcb->FcbCleanup == 0)
         {
-
             IoSetShareAccess(DesiredAccess,
                              IrpSp->Parameters.Create.ShareAccess,
                              IrpSp->FileObject,
                              &Fcb->ShareAccess);
         }
+        else if (AddedAccess)
+        {
+            Status = IoCheckShareAccess(DesiredAccess,
+                                        IrpSp->Parameters.Create.ShareAccess,
+                                        IrpSp->FileObject,
+                                        &Fcb->ShareAccess,
+                                        TRUE);
+            ASSERT(NT_SUCCESS(Status));
+            if (!NT_SUCCESS(Status))
+                try_return(Status);
+        }
         else
         {
-
             IoUpdateShareAccess(IrpSp->FileObject, &Fcb->ShareAccess);
         }
+        UnwindShareAccess = TRUE;
 
         // initialize the CCB
         Ccb->Fcb = Fcb;
@@ -3650,64 +3794,62 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
                 RtlZeroMemory(&CaseFileName, sizeof(UNICODE_STRING));
                 RtlZeroMemory(&ShortName, sizeof(UNICODE_STRING));
 
-                NameStatus = UDFGetFileNameFromFileInfo(Fcb->FileInfo, &FileName);
-
-                if (NT_SUCCESS(NameStatus) && FileName.Buffer != NULL)
+                _SEH2_TRY
                 {
-                    // Create uppercase version for case-insensitive comparisons
-                    UDFUpcaseString(&CaseFileName, &FileName);
+                    NameStatus = UDFGetFileNameFromFileInfo(Fcb->FileInfo, &FileName);
 
-                    // 8.3 alias for DOS-style lookups through the prefix cache
-                    PDIR_INDEX_ITEM NameNdx = NULL;
-                    if (Fcb->FileInfo->ParentFile)
-                        NameNdx = UDFDirIndex(UDFGetDirIndexByFileInfo(Fcb->FileInfo),
-                                              Fcb->FileInfo->Index);
-                    if (NameNdx ? !(NameNdx->FI_Flags & UDF_FI_FLAG_DOS)
-                                : !UDFCanNameBeA8dot3(&FileName))
+                    if (NT_SUCCESS(NameStatus) && FileName.Buffer != NULL)
                     {
-                        UDFGenerateShortName(Fcb->Vcb, &FileName, NameNdx, &ShortName);
+                        // Create uppercase version for case-insensitive comparisons
+                        UDFUpcaseString(&CaseFileName, &FileName);
+
+                        // 8.3 alias for DOS-style lookups through the prefix cache
+                        PDIR_INDEX_ITEM NameNdx = NULL;
+                        if (Fcb->FileInfo->ParentFile)
+                            NameNdx = UDFDirIndex(UDFGetDirIndexByFileInfo(Fcb->FileInfo),
+                                                  Fcb->FileInfo->Index);
+                        if (NameNdx ? !(NameNdx->FI_Flags & UDF_FI_FLAG_DOS)
+                                    : !UDFCanNameBeA8dot3(&FileName))
+                        {
+                            UDFGenerateShortName(Fcb->Vcb, &FileName, NameNdx, &ShortName);
+                        }
+
+                        Ccb->Lcb = UDFAcquirePrefix(IrpContext,
+                                                    Fcb->ParentFcb,
+                                                    Fcb,
+                                                    &FileName,
+                                                    &CaseFileName,
+                                                    ShortName.Buffer ? &ShortName : NULL,
+                                                    Fcb->FileInfo->Index);
+
                     }
-
-                    Ccb->Lcb = UDFAcquirePrefix(IrpContext,
-                                                Fcb->ParentFcb,
-                                                Fcb,
-                                                &FileName,
-                                                &CaseFileName,
-                                                ShortName.Buffer ? &ShortName : NULL,
-                                                Fcb->FileInfo->Index);
-
+                    else
+                    {
+                        Ccb->Lcb = UDFAcquirePrefix(IrpContext,
+                                                    Fcb->ParentFcb,
+                                                    Fcb,
+                                                    NULL,
+                                                    NULL,
+                                                    NULL,
+                                                    Fcb->FileInfo->Index);
+                    }
+                }
+                _SEH2_FINALLY
+                {
                     if (FileName.Buffer)
-                    {
                         MyFreePool__(FileName.Buffer);
-                    }
                     if (CaseFileName.Buffer)
-                    {
                         ExFreePoolWithTag(CaseFileName.Buffer, 0);
-                    }
                     if (ShortName.Buffer)
-                    {
                         ExFreePoolWithTag(ShortName.Buffer, 0);
-                    }
                 }
-                else
-                {
-                    Ccb->Lcb = UDFAcquirePrefix(IrpContext,
-                                                Fcb->ParentFcb,
-                                                Fcb,
-                                                NULL,
-                                                NULL,
-                                                NULL,
-                                                Fcb->FileInfo->Index);
-                }
+                _SEH2_END;
             }
             else
             {
                 Ccb->Lcb = UDFAcquirePrefix(IrpContext, Fcb->ParentFcb, Fcb, NULL, NULL, NULL, 0);
             }
         }
-
-        // Set the file object type.
-        UDFSetFileObject(IrpSp->FileObject, TypeOfOpen, Fcb, Ccb);
 
         if (TypeOfOpen == UserFileOpen && FlagOn(IrpSp->Flags, SL_OPEN_PAGING_FILE))
             Fcb->FcbState |= UDF_FCB_PAGING_FILE;
@@ -3774,20 +3916,10 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
         }
 
         // Cleanup counts:
-        Fcb->FcbCleanup++;
-        Fcb->Vcb->VcbCleanup++;
+        UDFIncrementCleanupCounts(IrpContext, Fcb);
 
-        // Reference counts: skip FcbReference/VcbReference if already
-        // pre-incremented for MmFlushImageSection check above.
-        if (!VcbAcquired)
-        {
-            Fcb->FcbReference++;
-            Fcb->Vcb->VcbReference++;
-        }
-
-        // User reference counts: always increment.
-        Fcb->FcbUserReference++;
-        Fcb->Vcb->VcbUserReference++;
+        // A temporary reference may already be held across MmFlushImageSection.
+        UDFIncrementReferenceCounts(IrpContext, Fcb, VcbAcquired ? 0 : 1, 1);
 
         // Increment LCB reference count.
         // This reference will be decremented in cleanup.cpp.
@@ -3800,8 +3932,12 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
         // finally block does not undo the pre-incremented counts.
         VcbAcquired = FALSE;
 
+        // Publish the file object only when its CCB and reference counts are ready.
+        UDFSetFileObject(IrpSp->FileObject, TypeOfOpen, Fcb, Ccb);
+
         // CCB is now owned by the file object — don't delete on unwind.
         DeleteCcbOnUnwind = FALSE;
+        UnwindShareAccess = FALSE;
 
         if (!VcbLocked)
         {
@@ -3879,14 +4015,17 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
                 UDFLockVcb(IrpContext, Fcb->Vcb);
             }
 
-            Fcb->FcbReference--;
-            Fcb->Vcb->VcbReference--;
+            UDFDecrementReferenceCounts(IrpContext, Fcb, 1, 0);
 
             if (!VcbLocked)
             {
                 UDFUnlockVcb(IrpContext, Fcb->Vcb);
             }
         }
+
+        // FatOpenExistingFcb unwinds recorded sharing on a failed open.
+        if (UnwindShareAccess)
+            IoRemoveShareAccess(IrpSp->FileObject, &Fcb->ShareAccess);
 
         if (DeleteCcbOnUnwind)
         {
@@ -3963,6 +4102,12 @@ Return Value:
     UNICODE_STRING NewFileName;
 
     PAGED_CODE();
+
+    // Validate counted strings before indexing them as WCHAR arrays.
+    if (FileName->Length > FileName->MaximumLength ||
+        (FileName->Length && !FileName->Buffer) ||
+        (!OpenByFileId && (FileName->Length & (sizeof(WCHAR) - 1))))
+        return STATUS_INVALID_PARAMETER;
 
     // If this is the first pass then we need to build the full name and
     // check for name compatibility.

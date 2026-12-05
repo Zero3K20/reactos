@@ -20,9 +20,6 @@
 // define the file specific bug-check id
 #define UDF_BUG_CHECK_ID UDF_FILE_CLOSE
 
-typedef BOOLEAN (*PCHECK_TREE_ITEM)(IN PUDF_FILE_INFO FileInfo);
-#define TREE_ITEM_LIST_GRAN 32
-
 _Requires_lock_held_(_Global_critical_region_) BOOLEAN
     UDFCommonClosePrivate(_In_ PIRP_CONTEXT IrpContext,
                           _In_ PVCB Vcb,
@@ -65,15 +62,12 @@ UDFQueueClose(_In_ PIRP_CONTEXT IrpContext,
 _Requires_lock_held_(_Global_critical_region_) NTSTATUS
     UDFCommonClose(PIRP_CONTEXT IrpContext, PIRP Irp)
 {
-    NTSTATUS RC = STATUS_SUCCESS;
     PFILE_OBJECT FileObject = IoGetCurrentIrpStackLocation(Irp)->FileObject;
     PFCB Fcb = NULL;
     PCCB Ccb = NULL;
     PVCB Vcb = NULL;
     TYPE_OF_OPEN TypeOfOpen;
     ULONG UserReference = 0;
-    BOOLEAN PotentialVcbTeardown = FALSE;
-
     PAGED_CODE();
 
     ASSERT_IRP_CONTEXT(IrpContext);
@@ -95,7 +89,8 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
 
     // No work to do for unopened file objects.
 
-    if (TypeOfOpen == UnopenedFileObject)
+    if (TypeOfOpen == UnopenedFileObject ||
+        (TypeOfOpen == StreamFileOpen && Fcb->FcbNonpaged == &Fcb->Vcb->BitmapNonpaged))
     {
 
         UDFCompleteRequest(IrpContext, Irp, STATUS_SUCCESS);
@@ -114,132 +109,53 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
     {
 
         UserReference = 1;
-        // we can release CCB in any case
-        UDFDeleteCcb(Ccb);
+        // Normally cleanup has already retired all watches. If it failed
+        // before notification cleanup, do not free the watch-name storage
+        // (or CCB context) while FsRtl can still reference it.
+        if (TypeOfOpen == UserDirectoryOpen &&
+            !FlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE))
+            FsRtlNotifyCleanup(Vcb->NotifySync, &Vcb->NextNotifyIRP, Ccb);
+
         FileObject->FsContext2 = NULL;
+        UDFDeleteCcb(Ccb);
     }
 
-    _SEH2_TRY
+    // check if this is the last Close (no more Handles)
+    // and try to Delay it....
+    // FatFsdClose does not admit new delayed closes after shutdown begins.
+    if ((Fcb->FcbState & UDF_FCB_DELAY_CLOSE) &&
+        !FlagOn(UdfData.Flags, UDF_DATA_FLAGS_SHUTDOWN) &&
+        (Vcb->VcbCondition == VcbMounted) &&
+        (Fcb->FcbState & UDF_FCB_DELETED) == 0 &&
+        (Fcb->FcbReference == 1) &&
+        ((TypeOfOpen == UserFileOpen) || (TypeOfOpen == UserDirectoryOpen)))
     {
 
-        // check if this is the last Close (no more Handles)
-        // and try to Delay it....
-        if ((Fcb->FcbState & UDF_FCB_DELAY_CLOSE) && (Vcb->VcbCondition == VcbMounted) &&
-            (Fcb->FcbState & UDF_FCB_DELETED) == 0 &&
-            //(Fcb->FcbCondition == FcbGood) &&
-            (Fcb->FcbReference == 1) &&
-            ((TypeOfOpen == UserFileOpen) || (TypeOfOpen == UserDirectoryOpen)))
+        UDFQueueClose(IrpContext, Fcb, UserReference, TRUE);
+
+        IrpContext = NULL;
+
+        // Otherwise try to process this close.  Post to the async close queue
+        // if we can't acquire all of the resources.
+    }
+    else
+    {
+        // FatFsdClose: avoid blocking a nested close behind another
+        // filesystem operation. The queued close retains its reference.
+        // Use the same VCB/FCB order as the existing FSP close worker.
+        if (!FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_TOP_LEVEL) ||
+            !FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT) ||
+            Vcb->VcbCondition != VcbMounted ||
+            !UDFCommonClosePrivate(IrpContext, Vcb, Fcb, UserReference, TRUE))
         {
-
-            UDFQueueClose(IrpContext, Fcb, UserReference, TRUE);
-
+            UDFQueueClose(IrpContext, Fcb, UserReference, FALSE);
             IrpContext = NULL;
-
-            // Otherwise try to process this close.  Post to the async close queue
-            // if we can't acquire all of the resources.
         }
-        else
-        {
-
-            // Decrement reference counts
-            // These were incremented in UDFCompleteFcbOpen.
-
-            // Keep this close's reference until the FCB resource is held.
-            // Another close or volume purge can otherwise see the last
-            // reference disappear and free the FCB before teardown starts.
-            if (Fcb != Vcb->VolumeDasdFcb)
-            {
-                UDFAcquireFcbExclusive(IrpContext, Fcb, FALSE);
-            }
-
-            UDFLockVcb(IrpContext, Vcb);
-
-            Fcb->FcbReference--;
-            Fcb->FcbUserReference--;
-            Vcb->VcbReference--;
-            Vcb->VcbUserReference--;
-
-            if (Fcb == Vcb->VolumeDasdFcb)
-            {
-
-                AdPrint(("UDF: Closing volume\n"));
-                AdPrint(("UDF: ReferenceCount:  %x\n", Fcb->FcbReference));
-
-                ASSERT(Fcb == Fcb->Vcb->VolumeDasdFcb);
-                UDFUnlockVcb(IrpContext, Vcb);
-
-                if (Vcb->VcbCleanup > 0)
-                {
-                    try_return(RC = STATUS_SUCCESS);
-                }
-
-                if ((Vcb->VcbCleanup == 0) && (Vcb->VcbCondition != VcbMounted))
-                {
-
-                    // Possible dismount.  Acquire CdData to synchronise with the remount path
-                    // before looking at the vcb condition again.
-
-                    UDFAcquireUdfData(IrpContext);
-
-                    if ((Vcb->VcbCleanup == 0) && (Vcb->VcbCondition != VcbMounted) &&
-                        (Vcb->VcbCondition != VcbMountInProgress) &&
-                        FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_TOP_LEVEL_UDFS))
-                    {
-
-                        PotentialVcbTeardown = TRUE;
-                    }
-                    else
-                    {
-
-                        // We can't dismount this volume now,  there are other references or
-                        // it's just been remounted.
-                    }
-
-                    //  Drop the global lock if we don't need it anymore.
-
-                    if (!PotentialVcbTeardown)
-                    {
-
-                        UDFReleaseUdfData(IrpContext);
-                    }
-                }
-
-                try_return(RC = STATUS_SUCCESS);
-            }
-
-            // Release VcbMutex BEFORE TeardownStructures
-            UDFUnlockVcb(IrpContext, Vcb);
-
-            // try to clean up as long chain as it is possible
-            // TODO: refactor to use UDFCommonClosePrivate
-            {
-                BOOLEAN RemovedFcb = FALSE;
-                // LCB-based teardown: walks ParentLcbQueue to find and remove LCBs
-                UDFTeardownStructures(IrpContext, Fcb, FALSE, &RemovedFcb);
-                if (!RemovedFcb)
-                {
-                    UDFReleaseFcb(IrpContext, Fcb);
-                }
-            }
-        }
-
-    try_exit:
-        NOTHING;
     }
-    _SEH2_FINALLY
-    {
-    }
-    _SEH2_END; // end of "__finally" processing
 
     // Always complete this request with STATUS_SUCCESS.
 
     UDFCompleteRequest(IrpContext, Irp, STATUS_SUCCESS);
-
-    if (PotentialVcbTeardown)
-    {
-
-        UDFReleaseUdfData(IrpContext);
-    }
 
     // Always return STATUS_SUCCESS for closes.
 
@@ -320,8 +236,9 @@ Return Value:
     //  a Vcb or the delayed close operation is active.
 
     if ((IrpContext == NULL) &&
-        (ARGUMENT_PRESENT(Vcb) || (UdfData.ReduceDelayedClose &&
-                                   (UdfData.DelayedCloseCount > UdfData.MinDelayedCloseCount))))
+        (ARGUMENT_PRESENT(Vcb) || FlagOn(UdfData.Flags, UDF_DATA_FLAGS_SHUTDOWN) ||
+         (UdfData.ReduceDelayedClose &&
+          (UdfData.DelayedCloseCount > UdfData.MinDelayedCloseCount))))
     {
 
         Entry = UdfData.DelayedCloseQueue.Flink;
@@ -475,66 +392,61 @@ Return Value:
 --*/
 
 {
-    BOOLEAN RemovedFcb;
+    BOOLEAN RemovedFcb = FALSE;
+    BOOLEAN AcquiredFcb = FALSE;
 
     PAGED_CODE();
 
     ASSERT_IRP_CONTEXT(IrpContext);
     ASSERT_FCB(Fcb);
 
-    //  Try to acquire the Vcb and Fcb.  If we can't acquire them then return
-    // and let our caller know he should post the request to the async
-    // queue.
-
-    if (UDFAcquireVcbShared(IrpContext, Vcb, FromFsd))
+    if (!UDFAcquireVcbShared(IrpContext, Vcb, FromFsd))
     {
-
-        if (!UDFAcquireFcbExclusive(IrpContext, Fcb, FromFsd))
-        {
-
-            // We couldn't get the Fcb.  Release the Vcb and let our caller
-            // know to post this request.
-
-            UDFReleaseVcb(IrpContext, Vcb);
-            return FALSE;
-        }
-
-        // We didn't get the Vcb.  Let our caller know to post this request.
-    }
-    else
-    {
-
         return FALSE;
     }
 
-    // Lock the Vcb and decrement the reference counts.
-
-    UDFLockVcb(IrpContext, Vcb);
-    UDFDecrementReferenceCounts(IrpContext, Fcb, 1, UserReference);
-    UDFUnlockVcb(IrpContext, Vcb);
-
-    //  Call our teardown routine to see if this object can go away.
-    //  If we don't remove the Fcb then release it.
-    // LCB-based teardown: walks ParentLcbQueue to find and remove LCBs
-
-    UDFTeardownStructures(IrpContext, Fcb, FALSE, &RemovedFcb);
-
-    if (!RemovedFcb)
+    _SEH2_TRY
     {
+        // If the volume changed while we were acquiring it, the worker
+        // must perform the final close under the global/VCB lock order.
+        if (!FromFsd || Vcb->VcbCondition == VcbMounted)
+            AcquiredFcb = UDFAcquireFcbExclusive(IrpContext, Fcb, FromFsd);
+        if (AcquiredFcb)
+        {
+            UDFLockVcb(IrpContext, Vcb);
+            UDFDecrementReferenceCounts(IrpContext, Fcb, 1, UserReference);
+            UDFUnlockVcb(IrpContext, Vcb);
 
-        UDFReleaseFcb(IrpContext, Fcb);
+            if (Fcb == Vcb->VolumeDasdFcb)
+            {
+                // Raw-volume FCBs have no FileInfo or namespace links.
+                // The internal DASD reference is removed at dismount.
+                if (!Vcb->DasdReferenceHeld && Fcb->FcbReference == 0 &&
+                    Fcb->FcbCleanup == 0 && Fcb->FcbUserReference == 0)
+                {
+                    UDFReleaseFcb(IrpContext, Fcb);
+                    RemovedFcb = TRUE;
+                    UDFDeleteFcb(IrpContext, Fcb);
+                }
+            }
+            else
+            {
+                UDFTeardownStructures(IrpContext, Fcb, FALSE, &RemovedFcb);
+            }
+        }
     }
-    else
+    _SEH2_FINALLY
     {
-        _Analysis_assume_lock_not_held_(Fcb->FcbNonpaged->FcbResource);
+        // FatCommonClose releases resources even if metadata processing raises.
+        if (AcquiredFcb && !RemovedFcb)
+        {
+            UDFReleaseFcb(IrpContext, Fcb);
+        }
+        UDFReleaseVcb(IrpContext, Vcb);
     }
+    _SEH2_END;
 
-    //  Release the Vcb and return to our caller.  Let him know we completed
-    //  this request.
-
-    UDFReleaseVcb(IrpContext, Vcb);
-
-    return TRUE;
+    return AcquiredFcb;
 }
 
 static VOID
@@ -646,10 +558,8 @@ Return Value:
         //
         //  In either case acquire the current Vcb.
         //
-        //  We use the MinDelayedCloseCount from the CdData since it is
-        //  a convenient value based on the system size.  Only thing we are trying
-        //  to do here is prevent this routine starving other threads which
-        //  may need this Vcb exclusively.
+        //  FastFAT checks for resource waiters after 20 background closes.
+        //  Explicit volume drains retain the original UDF batching bound.
         //
         //  Note that the check for potential teardown below is unsafe.  We'll
         //  repeat later within the cddata lock.
@@ -658,8 +568,11 @@ Return Value:
                                (Fcb->Vcb->VcbCondition != VcbMountInProgress) &&
                                (Fcb->Vcb->VcbCleanup == 0);
 
-        if (PotentialVcbTeardown || (VcbHoldCount > UdfData.MinDelayedCloseCount) ||
-            (Fcb->Vcb != CurrentVcb))
+        if (PotentialVcbTeardown || (Fcb->Vcb != CurrentVcb) ||
+            (Vcb != NULL && VcbHoldCount > UdfData.MinDelayedCloseCount) ||
+            (Vcb == NULL && CurrentVcb && VcbHoldCount >= 20 &&
+             (ExGetSharedWaiterCount(&CurrentVcb->VcbResource) ||
+              ExGetExclusiveWaiterCount(&CurrentVcb->VcbResource))))
         {
 
             if (CurrentVcb != NULL)
@@ -701,14 +614,59 @@ Return Value:
         else
         {
 
-            VcbHoldCount += 1;
+            if (Vcb != NULL || VcbHoldCount < 20)
+                VcbHoldCount += 1;
+        }
+
+        // FatCommonClose rechecks under the correct global -> VCB order.
+        // The queued close still owns its reference while we change locks.
+        if (!Vcb && !PotentialVcbTeardown &&
+            CurrentVcb->VcbCondition != VcbMounted &&
+            CurrentVcb->VcbCondition != VcbMountInProgress &&
+            CurrentVcb->VcbCleanup == 0)
+        {
+            UDFReleaseVcb(IrpContext, CurrentVcb);
+            UDFAcquireUdfData(IrpContext);
+            if (AllowBatch)
+                UDFAcquireVcbExclusive(IrpContext, CurrentVcb, FALSE);
+            else
+                UDFAcquireVcbShared(IrpContext, CurrentVcb, FALSE);
+            PotentialVcbTeardown = TRUE;
         }
 
         // Call our worker routine to perform the close operation.
 
+        // FatFspClose guards each common close so an expected I/O error
+        // does not abandon the rest of the queue. A UDF metadata batch is
+        // separate from the counted close: its failure must not skip it.
         if (AllowBatch)
-            UDFWritebackNewFileBatch(IrpContext, CurrentVcb, Fcb);
-        UDFCommonClosePrivate(IrpContext, CurrentVcb, Fcb, UserReference, FALSE);
+        {
+            _SEH2_TRY
+            {
+                UDFWritebackNewFileBatch(IrpContext, CurrentVcb, Fcb);
+            }
+            _SEH2_EXCEPT(UDFExceptionFilter(IrpContext, _SEH2_GetExceptionInformation()))
+            {
+                UDFRememberMetadataWritebackError(IrpContext, CurrentVcb, NULL,
+                                                  IrpContext->ExceptionStatus);
+                IrpContext->ExceptionStatus = STATUS_SUCCESS;
+            }
+            _SEH2_END;
+        }
+
+        _SEH2_TRY
+        {
+            UDFCommonClosePrivate(IrpContext, CurrentVcb, Fcb, UserReference, FALSE);
+        }
+        _SEH2_EXCEPT(UDFExceptionFilter(IrpContext, _SEH2_GetExceptionInformation()))
+        {
+            // CommonClosePrivate may already have dropped the reference.
+            // Do not retry the close or dereference Fcb in this handler.
+            UDFRememberMetadataWritebackError(IrpContext, CurrentVcb, NULL,
+                                              IrpContext->ExceptionStatus);
+            IrpContext->ExceptionStatus = STATUS_SUCCESS;
+        }
+        _SEH2_END;
 
         //  If the reference count on this Vcb is below our residual reference
         //  then check if we should dismount the volume.
@@ -716,12 +674,18 @@ Return Value:
         if (PotentialVcbTeardown)
         {
 
+            PVCB DismountVcb = CurrentVcb;
             UDFReleaseVcb(IrpContext, CurrentVcb);
-            UDFCheckForDismount(IrpContext, CurrentVcb, FALSE);
-
             CurrentVcb = NULL;
-
-            UDFReleaseUdfData(IrpContext);
+            _SEH2_TRY
+            {
+                UDFCheckForDismount(IrpContext, DismountVcb, FALSE);
+            }
+            _SEH2_FINALLY
+            {
+                UDFReleaseUdfData(IrpContext);
+            }
+            _SEH2_END;
             PotentialVcbTeardown = FALSE;
         }
 
@@ -735,7 +699,7 @@ Return Value:
     if (CurrentVcb != NULL)
     {
 
-        UDFReleaseVcb(IrpContext, CurrentVcb);
+        UDFReleaseVcb(NULL, CurrentVcb);
     }
 
 #pragma prefast(suppress : 26165, "Esp:1153")
@@ -800,6 +764,14 @@ UDFQueueClose(_In_ PIRP_CONTEXT IrpContext,
 
     UDFLockUdfData();
 
+    // FatQueueClose already provides a non-delayed fallback. If a reopen
+    // raced a queued last close, do not publish a second delayed marker.
+    if (IrpContextLite && Fcb->MetadataCloseQueued)
+    {
+        UDFFreeIrpContextLite(IrpContextLite);
+        IrpContextLite = NULL;
+    }
+
     // If we have an IrpContext then put the request on the delayed close queue.
 
     if (IrpContextLite != NULL)
@@ -826,7 +798,10 @@ UDFQueueClose(_In_ PIRP_CONTEXT IrpContext,
         // If we are above our threshold then start the delayed
         // close operation.
 
-        if (UdfData.DelayedCloseCount > UdfData.MaxDelayedCloseCount)
+        // FatRemoveClose drains every delayed close at shutdown.  This also
+        // handles a close that passed the earlier shutdown test before it began.
+        if (UdfData.DelayedCloseCount > UdfData.MaxDelayedCloseCount ||
+            FlagOn(UdfData.Flags, UDF_DATA_FLAGS_SHUTDOWN))
         {
 
             UdfData.ReduceDelayedClose = TRUE;

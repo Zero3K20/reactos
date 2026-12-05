@@ -26,8 +26,15 @@ UDFCommitFileEntryBatch(PUDF_FE_BATCH_WRITE Entries,
 
     for (i = 0; i < Count; i++)
     {
-        if (!Entries[i].Bytes)
+        if (!Entries[i].Bytes || !Entries[i].Lba || Entries[i].Lba >= LBA_NOT_ALLOCATED)
             return STATUS_INVALID_PARAMETER;
+        /* Lba is already physical. Partition aliases must not allow two
+         * independent file entries to overwrite the same disk sector. */
+        for (j = 0; j < i; j++)
+        {
+            if (Entries[j].Lba == Entries[i].Lba)
+                return STATUS_INVALID_PARAMETER;
+        }
         index = i;
         j = i;
         while (j && (Entries[Order[j - 1]].Partition > Entries[index].Partition ||
@@ -39,20 +46,13 @@ UDFCommitFileEntryBatch(PUDF_FE_BATCH_WRITE Entries,
         }
         Order[j] = index;
     }
-    for (i = 1; i < Count; i++)
-    {
-        if (Entries[Order[i - 1]].Partition == Entries[Order[i]].Partition &&
-            Entries[Order[i - 1]].Lba == Entries[Order[i]].Lba)
-            return STATUS_INVALID_PARAMETER;
-    }
-
     for (first = 0; first < Count; first += sectors)
     {
         index = Order[first];
         sectors = 1;
         while (first + sectors < Count &&
                Entries[Order[first + sectors]].Partition == Entries[index].Partition &&
-               Entries[index].Lba <= ((uint32)-1) - sectors &&
+               Entries[index].Lba < LBA_NOT_ALLOCATED - sectors &&
                Entries[Order[first + sectors]].Lba == Entries[index].Lba + sectors)
             sectors++;
         for (i = 0; i < sectors; i++)
@@ -67,6 +67,8 @@ UDFCommitFileEntryBatch(PUDF_FE_BATCH_WRITE Entries,
                        sectors,
                        TransferBuffer,
                        &written);
+        if (status == STATUS_PENDING)
+            return STATUS_IO_DEVICE_ERROR;
         if (!NT_SUCCESS(status))
             return status;
         if (written != requested)

@@ -1,9 +1,10 @@
+/* Adapted from the supplied FastFAT source (Microsoft Corporation, 1989-2000). */
 #include "udffs.h"
 
 //  The Bug check file id for this module
-#define BugCheckFileId (CDFS_BUG_CHECK_FILOBSUP)
+#define BugCheckFileId (UDFS_BUG_CHECK_FILOBSUP)
 
-#define TYPE_OF_OPEN_MASK (0x00000007)
+#define TYPE_OF_OPEN_MASK ((ULONG_PTR)0x7)
 
 _When_(TypeOfOpen == UnopenedFileObject, _At_(Fcb, _In_opt_))
     _When_(TypeOfOpen != UnopenedFileObject, _At_(Fcb, _In_)) VOID
@@ -72,6 +73,12 @@ Return Value:
 
     FileObject->Vpb = Fcb->Vcb->Vpb;
 
+    // FatSetFileObject propagates the FCB temporary state to each open.
+    if (FlagOn(Fcb->FcbState, FCB_STATE_TEMPORARY))
+    {
+        SetFlag(FileObject->Flags, FO_TEMPORARY_FILE);
+    }
+
     return;
 }
 
@@ -104,17 +111,24 @@ Return Value:
 
 {
     TYPE_OF_OPEN TypeOfOpen;
+    PVOID FsContext;
+    ULONG_PTR FsContext2;
 
     PAGED_CODE();
+
+    // FatDecodeFileObject snapshots both context fields before decoding.
+    FsContext = FileObject->FsContext;
+    FsContext2 = (ULONG_PTR)FileObject->FsContext2;
 
     //  If this is an unopened file object then return NULL for the
     //  Fcb/Ccb.  Don't trust any other values in the file object.
 
-    TypeOfOpen = (TYPE_OF_OPEN)FlagOn((ULONG_PTR)FileObject->FsContext2, TYPE_OF_OPEN_MASK);
+    TypeOfOpen = (TYPE_OF_OPEN)FlagOn(FsContext2, TYPE_OF_OPEN_MASK);
 
-    if (TypeOfOpen == UnopenedFileObject)
+    if (FsContext == NULL || TypeOfOpen == UnopenedFileObject ||
+        TypeOfOpen >= BeyondValidType)
     {
-
+        TypeOfOpen = UnopenedFileObject;
         *Fcb = NULL;
         *Ccb = NULL;
     }
@@ -127,48 +141,11 @@ Return Value:
         //  bits are the file object type.
         //
 
-        *Fcb = (PFCB)FileObject->FsContext;
-        *Ccb = (PCCB)((ULONG_PTR)FileObject->FsContext2 & ~TYPE_OF_OPEN_MASK);
+        *Fcb = (PFCB)FsContext;
+        *Ccb = (PCCB)(FsContext2 & ~TYPE_OF_OPEN_MASK);
     }
 
     //  Now return the type of open.
 
     return TypeOfOpen;
-}
-
-TYPE_OF_OPEN
-UDFFastDecodeFileObject(_In_ PFILE_OBJECT FileObject, _Out_ PFCB *Fcb)
-
-/*++
-
-Routine Description:
-
-    This procedure takes a pointer to a file object, that has already been
-    opened by Cdfs and does a quick decode operation.  It will only return
-    a non null value if the file object is a user file open
-
-Arguments:
-
-    FileObject - Supplies the file object pointer being interrogated
-
-    Fcb - Address to store Fcb if this is a user file object.  NULL
-        otherwise.
-
-Return Value:
-
-    TYPE_OF_OPEN - type of open of this file object.
-
---*/
-
-{
-    PAGED_CODE();
-
-    ASSERT_FILE_OBJECT(FileObject);
-
-    //  The Fcb is in the FsContext field.  The type of open is in the low
-    //  bits of the Ccb.
-
-    *Fcb = (PFCB)FileObject->FsContext;
-
-    return (TYPE_OF_OPEN)FlagOn((ULONG_PTR)FileObject->FsContext2, TYPE_OF_OPEN_MASK);
 }

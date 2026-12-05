@@ -25,6 +25,12 @@ UDFReadWriteSectors(IN PIRP_CONTEXT IrpContext,
                     IN PVOID Buffer,
                     IN BOOLEAN IsWrite);
 
+NTSTATUS
+UDFVolumeWriteFailureStatus(PVCB Vcb);
+
+NTSTATUS
+UDFCheckBadBlockRange(PVCB Vcb, uint32 Lba, uint32 BCount);
+
 extern NTSTATUS
 UDFPrepareForWriteOperation(IN PVCB Vcb, IN ULONG Lba, IN ULONG BCount);
 
