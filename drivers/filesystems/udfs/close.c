@@ -23,6 +23,15 @@
 typedef BOOLEAN (*PCHECK_TREE_ITEM)(IN PUDF_FILE_INFO FileInfo);
 #define TREE_ITEM_LIST_GRAN 32
 
+_Requires_lock_held_(_Global_critical_region_) static BOOLEAN
+UDFTeardownFcb(IN PIRP_CONTEXT IrpContext, IN PFCB Fcb)
+{
+    BOOLEAN RemovedFcb = FALSE;
+
+    UDFTeardownStructures(IrpContext, Fcb, FALSE, &RemovedFcb);
+    return RemovedFcb;
+}
+
 _Requires_lock_held_(_Global_critical_region_) BOOLEAN
     UDFCommonClosePrivate(_In_ PIRP_CONTEXT IrpContext,
                           _In_ PVCB Vcb,
@@ -212,15 +221,9 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
 
             // try to clean up as long chain as it is possible
             // TODO: refactor to use UDFCommonClosePrivate
-            {
-                BOOLEAN RemovedFcb = FALSE;
-                // LCB-based teardown: walks ParentLcbQueue to find and remove LCBs
-                UDFTeardownStructures(IrpContext, Fcb, FALSE, &RemovedFcb);
-                if (!RemovedFcb)
-                {
-                    UDFReleaseFcb(IrpContext, Fcb);
-                }
-            }
+            // LCB-based teardown: walks ParentLcbQueue to find and remove LCBs
+            if (!UDFTeardownFcb(IrpContext, Fcb))
+                UDFReleaseFcb(IrpContext, Fcb);
         }
 
     try_exit:
@@ -517,13 +520,9 @@ Return Value:
     //  If we don't remove the Fcb then release it.
     // LCB-based teardown: walks ParentLcbQueue to find and remove LCBs
 
-    UDFTeardownStructures(IrpContext, Fcb, FALSE, &RemovedFcb);
-
+    RemovedFcb = UDFTeardownFcb(IrpContext, Fcb);
     if (!RemovedFcb)
-    {
-
         UDFReleaseFcb(IrpContext, Fcb);
-    }
     else
     {
         _Analysis_assume_lock_not_held_(Fcb->FcbNonpaged->FcbResource);
