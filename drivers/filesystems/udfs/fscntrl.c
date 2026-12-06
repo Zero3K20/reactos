@@ -1513,6 +1513,22 @@ dismount_done:
     return Status;
 } // end UDFDismountVolume()
 
+static VOID
+UDFProbeUserBuffers(IN PIRP Irp, IN PVOID OutputBuffer)
+{
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+
+    if (Irp->RequestorMode != KernelMode)
+    {
+        ProbeForRead(IrpSp->Parameters.FileSystemControl.Type3InputBuffer,
+                     IrpSp->Parameters.FileSystemControl.InputBufferLength,
+                     sizeof(UCHAR));
+        ProbeForWrite(OutputBuffer,
+                      IrpSp->Parameters.FileSystemControl.OutputBufferLength,
+                      sizeof(UCHAR));
+    }
+}
+
 /*
 
     This routine returns the volume allocation bitmap.
@@ -1597,15 +1613,7 @@ UDFGetVolumeBitmap(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         _SEH2_TRY
         {
 
-            if (Irp->RequestorMode != KernelMode)
-            {
-
-                ProbeForRead(IrpSp->Parameters.FileSystemControl.Type3InputBuffer,
-                             InputBufferLength,
-                             sizeof(UCHAR));
-
-                ProbeForWrite(OutputBuffer, OutputBufferLength, sizeof(UCHAR));
-            }
+            UDFProbeUserBuffers(Irp, OutputBuffer);
 
             StartingLcn =
                 ((PSTARTING_LCN_INPUT_BUFFER)IrpSp->Parameters.FileSystemControl.Type3InputBuffer)
@@ -1798,13 +1806,7 @@ UDFGetRetrievalPointers(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         _SEH2_TRY
         {
 
-            if (Irp->RequestorMode != KernelMode)
-            {
-                ProbeForRead(IrpSp->Parameters.FileSystemControl.Type3InputBuffer,
-                             InputBufferLength,
-                             sizeof(UCHAR));
-                ProbeForWrite(OutputBuffer, OutputBufferLength, sizeof(UCHAR));
-            }
+            UDFProbeUserBuffers(Irp, OutputBuffer);
             StartingVcn = InputBuffer->StartingVcn;
         }
         _SEH2_EXCEPT(Irp->RequestorMode != KernelMode ? EXCEPTION_EXECUTE_HANDLER
