@@ -1289,8 +1289,9 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
 #define _bitmap_freebit(off)                                                                       \
     (Vcb->BitmapFcb ? UDFIsBitmapBitFree(Vcb, hint - off)                                          \
                     : UDFGetFreeBit((uint32 *)Vcb->FSBM_Bitmap, hint - off))
-    /* A first-fit scan uses one monotonic range per pass; best-fit callers
-     * retain the existing cursor-relative, wrapping search behavior. */
+    /* A first-fit scan uses one monotonic range per pass and stops at the
+     * first run large enough for the request. If none fits, it uses the
+     * largest run found. Other callers retain the wrapping best-fit search. */
     if (FirstFit || (AllocFlags & EXTENT_FLAG_IGNORE_HINT) || hint < lbnStart || hint >= lbnLim)
     {
         hint = lbnStart;
@@ -1340,13 +1341,21 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
                 {
                     if (runLen == 0 || runStartLbn != CurrentLbn)
                     {
-                        if (FirstFit)
+                        if (FirstFit && CurrentRunLength >= LengthInBlocks)
                         {
                             best_lba = CurrentRunStart;
                             best_len = CurrentRunLength;
                             break;
                         }
-                        if (CurrentRunLength >= LengthInBlocks)
+                        if (FirstFit)
+                        {
+                            if (max_len < CurrentRunLength)
+                            {
+                                max_lba = CurrentRunStart;
+                                max_len = CurrentRunLength;
+                            }
+                        }
+                        else if (CurrentRunLength >= LengthInBlocks)
                         {
                             if (!best_len || (best_len > CurrentRunLength))
                             {
@@ -1378,7 +1387,7 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
                     }
                 }
 
-                if (!FirstFit && CurrentRunLength >= LengthInBlocks)
+                if (CurrentRunLength >= LengthInBlocks)
                 {
                     best_len = CurrentRunLength;
                     best_lba = CurrentRunStart;
@@ -1399,10 +1408,15 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
 
             if (CurrentRunLength != 0 && !best_len)
             {
-                if (FirstFit)
+                if (FirstFit && CurrentRunLength >= LengthInBlocks)
                 {
                     best_lba = CurrentRunStart;
                     best_len = CurrentRunLength;
+                }
+                else if (FirstFit && max_len < CurrentRunLength)
+                {
+                    max_lba = CurrentRunStart;
+                    max_len = CurrentRunLength;
                 }
                 else if (CurrentRunLength >= LengthInBlocks)
                 {
@@ -1430,13 +1444,21 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
 
                 if (UDFGetFreeBit((uint32 *)(Vcb->FSBM_Bitmap), i))
                 {
-                    if (FirstFit)
+                    if (FirstFit && len >= LengthInBlocks)
                     {
                         best_lba = i;
                         best_len = len;
                         break;
                     }
-                    if (len >= LengthInBlocks)
+                    if (FirstFit)
+                    {
+                        if (max_len < len)
+                        {
+                            max_lba = i;
+                            max_len = len;
+                        }
+                    }
+                    else if (len >= LengthInBlocks)
                     {
                         if (!best_len || (best_len > len))
                         {
@@ -2066,9 +2088,8 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
      * separately placed FE. The bitmap lock covers both cursors and mark. */
     ASSERT(!feLocality || (Length > 0 && Length <= LBS && remainingBlocks == 1));
 
-    // Walk the bitmap in allocation-hint order. Each call finds the first
-    // free run after the previous one, so fragmented growth scans each range
-    // once instead of restarting a best-fit search for every fragment.
+    // Walk the bitmap in allocation-hint order. Prefer a run that satisfies
+    // this allocation before falling back to smaller fragments.
     while (remainingBlocks)
     {
         requestBlocks = min(remainingBlocks, maxExtentBlocks);
