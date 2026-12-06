@@ -643,30 +643,18 @@ UDFQueryDirectory(PIRP_CONTEXT IrpContext,
                 //  Now we have an entry to return to our caller.
                 //  We'll case on the type of information requested and fill up
                 //  the user buffer if everything fits.
-                switch (FileInformationClass)
+                if (FileInformationClass == FileNamesInformation)
                 {
-
-                    case FileBothDirectoryInformation:
-                    case FileFullDirectoryInformation:
-                    case FileIdBothDirectoryInformation:
-                    case FileIdFullDirectoryInformation:
-                    case FileDirectoryInformation:
-
-                        BothDirInformation = (PFILE_BOTH_DIR_INFORMATION)(UserBuffer + NextEntry);
-                        RtlCopyMemory(BothDirInformation, DirInformation, BaseLength);
-                        BothDirInformation->FileIndex = NextMatch;
-                        BothDirInformation->FileNameLength = FileNameBytes;
-                        break;
-
-                    case FileNamesInformation:
-
-                        NamesInfo = (PFILE_NAMES_INFORMATION)(UserBuffer + NextEntry);
-                        NamesInfo->FileIndex = NextMatch;
-                        NamesInfo->FileNameLength = FileNameBytes;
-                        break;
-
-                    default:
-                        break;
+                    NamesInfo = (PFILE_NAMES_INFORMATION)(UserBuffer + NextEntry);
+                    NamesInfo->FileIndex = NextMatch;
+                    NamesInfo->FileNameLength = FileNameBytes;
+                }
+                else
+                {
+                    BothDirInformation = (PFILE_BOTH_DIR_INFORMATION)(UserBuffer + NextEntry);
+                    RtlCopyMemory(BothDirInformation, DirInformation, BaseLength);
+                    BothDirInformation->FileIndex = NextMatch;
+                    BothDirInformation->FileNameLength = FileNameBytes;
                 }
 
                 switch (FileInformationClass)
