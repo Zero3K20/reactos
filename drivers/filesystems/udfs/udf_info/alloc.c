@@ -37,9 +37,8 @@ static const int8 bit_count_tab[] = {0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3
                                      5, 6, 5, 6, 6, 7, 5, 6, 6, 7, 6, 7, 7, 8};
 
 /*
-    RtlFindNextForwardRunSet — not exported by ReactOS ntoskrnl,
-    but statically linked into MS udfs.sys. Same algorithm here.
-    Finds the next run of set (1) bits starting at or after FromIndex.
+    Finds the next run of set (1) bits starting at or after FromIndex by
+    querying the exported RTL bitmap search routine.
  */
 static ULONG
 UDFBitmapFindNextRunSet(IN PRTL_BITMAP BitMapHeader,
@@ -47,101 +46,29 @@ UDFBitmapFindNextRunSet(IN PRTL_BITMAP BitMapHeader,
                         OUT PULONG StartingRunIndex)
 {
     ULONG Size = BitMapHeader->SizeOfBitMap;
-    PULONG Buf = BitMapHeader->Buffer;
-    ULONG Idx = FromIndex;
+    ULONG Start, MinLength = 1, MaxLength, Length;
 
-    if (Size == 0)
-    {
-        *StartingRunIndex = Idx;
-        return 0;
-    }
-
-    ULONG LastWord = (Size - 1) >> 5;
-
-    // Phase 1: skip clear bits, find first set bit
-    // Skip partial first word
-    ULONG Word = Idx >> 5;
-    if ((Idx & 31) && Word <= LastWord)
-    {
-        // Mask off bits below Idx within this word
-        ULONG Val = Buf[Word] & ~((1UL << (Idx & 31)) - 1);
-        if (Val)
-        {
-            // Found a set bit — count trailing zeros
-            Idx = (Word << 5);
-            while (!(Val & 1))
-            {
-                Val >>= 1;
-                Idx++;
-            }
-            goto FoundStart;
-        }
-        Idx = (Word + 1) << 5;
-        Word++;
-    }
-    // Skip whole zero words
-    while (Word <= LastWord && Buf[Word] == 0)
-    {
-        Word++;
-        Idx += 32;
-    }
-    // Scan within the non-zero word
-    if (Word <= LastWord)
-    {
-        ULONG Val = Buf[Word];
-        Idx = Word << 5;
-        while (!(Val & 1))
-        {
-            Val >>= 1;
-            Idx++;
-        }
-    }
-
-FoundStart:
-    if (Idx >= Size)
+    Start = RtlFindSetBits(BitMapHeader, 1, FromIndex);
+    if (Start == MAXULONG || Start < FromIndex || Start >= Size)
     {
         *StartingRunIndex = Size;
         return 0;
     }
-    *StartingRunIndex = Idx;
 
-    // Phase 2: count consecutive set bits
-    ULONG End = Idx;
-    Word = End >> 5;
-    // Check partial first word
-    if ((End & 31) && Word <= LastWord)
+    MaxLength = Size - Start;
+    while (MinLength < MaxLength)
     {
-        ULONG Val = Buf[Word] >> (End & 31);
-        while ((End & 31) && (Val & 1))
-        {
-            Val >>= 1;
-            End++;
-        }
-        if (End & 31)
-            goto Done; // Run ended mid-word
-        Word++;
-    }
-    // Skip whole 0xFFFFFFFF words
-    while (Word <= LastWord && Buf[Word] == 0xFFFFFFFF)
-    {
-        Word++;
-        End += 32;
-    }
-    // Scan partial word at run end
-    if (Word <= LastWord)
-    {
-        ULONG Val = Buf[Word];
-        while ((Val & 1))
-        {
-            Val >>= 1;
-            End++;
-        }
+        ULONG TestLength = MinLength + ((MaxLength - MinLength + 1) / 2);
+
+        Length = RtlFindSetBits(BitMapHeader, TestLength, Start);
+        if (Length == Start)
+            MinLength = TestLength;
+        else
+            MaxLength = TestLength - 1;
     }
 
-Done:
-    if (End > Size)
-        End = Size;
-    return End - Idx;
+    *StartingRunIndex = Start;
+    return MinLength;
 }
 
 /*
@@ -1409,55 +1336,44 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
         }
         else
         {
-            if (LengthInBlocks)
-            {
-                /* RTL wraps; align the buffer and reject results before scanStart. */
-                ULONG bitmapStart = scanStart & ~31;
-                ULONG hintIndex = scanStart - bitmapStart;
-                RTL_BITMAP SearchBitmap;
-                ULONG foundIndex;
+            ULONG bitmapStart = scanStart & ~31;
+            RTL_BITMAP SearchBitmap;
 
-                RtlInitializeBitMap(&SearchBitmap,
-                                    ((PULONG)Vcb->FSBM_Bitmap) + (bitmapStart >> 5),
-                                    scanLim - bitmapStart);
-                foundIndex = RtlFindSetBits(&SearchBitmap, LengthInBlocks, hintIndex);
-                if (foundIndex != MAXULONG && foundIndex >= hintIndex)
-                {
-                    best_lba = bitmapStart + foundIndex;
-                    best_len = UDFGetBitmapLen((uint32 *)Vcb->FSBM_Bitmap, best_lba, scanLim);
-                }
-            }
+            RtlInitializeBitMap(&SearchBitmap,
+                                ((PULONG)Vcb->FSBM_Bitmap) + (bitmapStart >> 5),
+                                scanLim - bitmapStart);
 
-            i = scanStart;
-            while (!best_len && i < scanLim)
+            while (i < scanLim)
             {
+                ULONG runStartIndex;
+
                 ASSERT(i <= scanLim);
 
-                len = UDFGetBitmapLen((uint32 *)(Vcb->FSBM_Bitmap), i, scanLim);
+                len = UDFBitmapFindNextRunSet(&SearchBitmap,
+                                              (ULONG)(i - bitmapStart),
+                                              &runStartIndex);
+                if (!len)
+                    break;
+                i = bitmapStart + runStartIndex;
 
-                if (UDFGetFreeBit((uint32 *)(Vcb->FSBM_Bitmap), i))
+                if (len >= LengthInBlocks)
                 {
-                    if (len >= LengthInBlocks)
+                    if (!best_len || (best_len > len))
                     {
-                        if (!best_len || (best_len > len))
-                        {
-                            best_lba = i;
-                            best_len = len;
-                        }
-                        if (len == LengthInBlocks)
-                            break;
+                        best_lba = i;
+                        best_len = len;
                     }
-                    else
-                    {
-                        if (max_len < len)
-                        {
-                            max_lba = i;
-                            max_len = len;
-                        }
-                    }
-                    if (best_len || (Vcb->CDR_Mode && max_len))
+                    if (len == LengthInBlocks)
                         break;
                 }
+                else if (max_len < len)
+                {
+                    max_lba = i;
+                    max_len = len;
+                }
+                if (best_len || (Vcb->CDR_Mode && max_len))
+                    break;
+
                 i += len;
             }
         }
