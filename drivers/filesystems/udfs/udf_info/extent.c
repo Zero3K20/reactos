@@ -1208,56 +1208,99 @@ UDFStoreAllocDescs(IN PIRP_CONTEXT IrpContext,
 #endif
 }
 
-/*
-    This routine builds data for AllocDesc sequence for specified
-    extent
- */
-NTSTATUS
-UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
-                        IN PVCB Vcb,
-                        IN uint32 PartNum,
-                        OUT int8 **Buff, // data for AllocLoc
-                        IN uint32 InitSz,
-                        IN OUT PUDF_FILE_INFO FileInfo)
+static NTSTATUS
+UDFBuildAllocDescsFromMapping(IN PIRP_CONTEXT IrpContext,
+                              IN PVCB Vcb,
+                              IN uint32 PartNum,
+                              OUT int8 **Buff,
+                              IN uint32 InitSz,
+                              IN OUT PUDF_FILE_INFO FileInfo,
+                              IN BOOLEAN ShortAd)
 {
     uint32 i, j;
     uint32 len = 0;
     PEXTENT_MAP Extent = FileInfo->Dloc->DataLoc.Mapping;
-    PSHORT_AD Alloc;
+    PVOID Alloc;
     uint32 ph_len = 0; // in general, this should be uint64,
                        // but we need its lower part only
 
     ValidateFileInfo(FileInfo);
-    ExtPrint(("UDFBuildShortAllocDescs: FE %x\n", FileInfo->Dloc->FELoc.Mapping[0].extLocation));
-    // calculate length
+    ExtPrint(("UDFBuild%sAllocDescs: FE %x\n",
+              ShortAd ? "Short" : "Long",
+              FileInfo->Dloc->FELoc.Mapping[0].extLocation));
     for (len = 0; (i = (Extent[len].extLength & UDF_EXTENT_LENGTH_MASK)); len++, ph_len += i)
     {
-        ExtPrint(("bShExt: type %x, loc %x, len %x\n",
+        ExtPrint((ShortAd ? "bShExt: type %x, loc %x, len %x\n"
+                          : "bLnExt: type %x, loc %x, len %x\n",
                   Extent[len].extLength >> 30,
                   Extent[len].extLocation,
                   Extent[len].extLength & UDF_EXTENT_LENGTH_MASK));
     }
-    Alloc =
-        (PSHORT_AD)MyAllocatePoolTag__(NonPagedPool, (len + 1) * sizeof(SHORT_AD), MEM_SHAD_TAG);
+    uint32 DescSize = ShortAd ? sizeof(SHORT_AD) : sizeof(LONG_AD);
+    ULONG PoolTag = ShortAd ? MEM_SHAD_TAG : MEM_LNGAD_TAG;
+    Alloc = MyAllocatePoolTag__(NonPagedPool, (len + 1) * DescSize, PoolTag);
     if (!Alloc)
     {
-        BrutePoint();
+        if (ShortAd)
+            BrutePoint();
         return STATUS_INSUFFICIENT_RESOURCES;
     }
-    // fill contiguous AllocDesc buffer (decribing UserData)
-    for (i = 0; i < len; i++)
+
+    if (ShortAd)
     {
-        Alloc[i].extLength = Extent[i].extLength;
-        Alloc[i].extPosition = UDFPhysLbaToPart(Vcb, PartNum, Extent[i].extLocation);
+        PSHORT_AD Short = (PSHORT_AD)Alloc;
+        for (i = 0; i < len; i++)
+        {
+            Short[i].extLength = Extent[i].extLength;
+            Short[i].extPosition = UDFPhysLbaToPart(Vcb, PartNum, Extent[i].extLocation);
+        }
+        Short[i].extLength = Short[i].extPosition = 0;
     }
+    else
+    {
+        PLONG_AD Long = (PLONG_AD)Alloc;
+        for (i = 0; i < len; i++)
+        {
+            uint32 DataPartNum = PartNum;
+            if (Vcb->MetadataFileInfo && Extent[i].extLocation)
+            {
+                DataPartNum = UDFGetRefPartNumByPhysLba(Vcb, Extent[i].extLocation);
+                if (DataPartNum == LBA_OUT_OF_EXTENT)
+                {
+                    MyFreePool__(Alloc);
+                    return STATUS_FILE_CORRUPT_ERROR;
+                }
+            }
+            Long[i].extLength = Extent[i].extLength;
+            Long[i].extLocation.logicalBlockNum =
+                Extent[i].extLocation ? UDFPhysLbaToPart(Vcb, DataPartNum, Extent[i].extLocation)
+                                      : 0;
+            Long[i].extLocation.partitionReferenceNum = (uint16)DataPartNum;
+            RtlZeroMemory(&Long[i].impUse, sizeof(Long[i].impUse));
+        }
+        RtlZeroMemory(&Long[i], sizeof(LONG_AD));
+    }
+
     if (i)
     {
-        Alloc[i - 1].extLength -=
-            (ph_len - (ULONG)(FileInfo->Dloc->DataLoc.Length)) & (Vcb->SectorSize - 1);
-        ExtPrint(("bShExt: cut tail -> %x\n", Alloc[i - 1].extLength & UDF_EXTENT_LENGTH_MASK));
+        uint32 Trim = (ph_len - (ULONG)(FileInfo->Dloc->DataLoc.Length)) &
+                      (Vcb->SectorSize - 1);
+        uint32 LastLength;
+        if (ShortAd)
+        {
+            ((PSHORT_AD)Alloc)[i - 1].extLength -= Trim;
+            LastLength = ((PSHORT_AD)Alloc)[i - 1].extLength;
+        }
+        else
+        {
+            ((PLONG_AD)Alloc)[i - 1].extLength -= Trim;
+            LastLength = ((PLONG_AD)Alloc)[i - 1].extLength;
+        }
+        ExtPrint((ShortAd ? "bShExt: cut tail -> %x\n" : "bLnExt: cut tail -> %x\n",
+                  LastLength & UDF_EXTENT_LENGTH_MASK));
     }
-    Alloc[i].extLength = Alloc[i].extPosition = 0;
-    j = len * sizeof(SHORT_AD);
+
+    j = len * DescSize;
     return UDFStoreAllocDescs(IrpContext,
                               Vcb,
                               PartNum,
@@ -1266,14 +1309,28 @@ UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
                               FileInfo,
                               Alloc,
                               j,
-                              sizeof(SHORT_AD),
-                              MEM_SHAD_TAG,
-                              TRUE);
+                              DescSize,
+                              PoolTag,
+                              ShortAd);
+}
+
+/*
+    This routine builds data for ShortAllocDesc sequence for specified extent.
+ */
+NTSTATUS
+UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
+                        IN PVCB Vcb,
+                        IN uint32 PartNum,
+                        OUT int8 **Buff,
+                        IN uint32 InitSz,
+                        IN OUT PUDF_FILE_INFO FileInfo)
+{
+    return UDFBuildAllocDescsFromMapping(
+        IrpContext, Vcb, PartNum, Buff, InitSz, FileInfo, TRUE);
 } // end UDFBuildShortAllocDescs()
 
 /*
-    This routine builds data for AllocDesc sequence for specified
-    extent
+    This routine builds data for LongAllocDesc sequence for specified extent.
  */
 NTSTATUS
 UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
@@ -1283,72 +1340,8 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
                        IN uint32 InitSz,
                        IN OUT PUDF_FILE_INFO FileInfo)
 {
-    uint32 i, j;
-    uint32 len = 0;
-    PEXTENT_MAP Extent = FileInfo->Dloc->DataLoc.Mapping;
-    PLONG_AD Alloc;
-    uint32 ph_len = 0; // in general, this should be uint64,
-                       // but we need its lower part only
-
-    ValidateFileInfo(FileInfo);
-    ExtPrint(("UDFBuildLongAllocDescs: FE %x\n", FileInfo->Dloc->FELoc.Mapping[0].extLocation));
-
-    // calculate length
-    for (len = 0; (i = (Extent[len].extLength & UDF_EXTENT_LENGTH_MASK)); len++, ph_len += i)
-    {
-        ExtPrint(("bLnExt: type %x, loc %x, len %x\n",
-                  Extent[len].extLength >> 30,
-                  Extent[len].extLocation,
-                  Extent[len].extLength & UDF_EXTENT_LENGTH_MASK));
-    }
-
-    Alloc = (PLONG_AD)MyAllocatePoolTag__(NonPagedPool, (len + 1) * sizeof(LONG_AD), MEM_LNGAD_TAG);
-    if (!Alloc)
-    {
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    // fill contiguous AllocDesc buffer (decribing UserData)
-    for (i = 0; i < len; i++)
-    {
-        uint32 DataPartNum = PartNum;
-
-        if (Vcb->MetadataFileInfo && Extent[i].extLocation)
-        {
-            DataPartNum = UDFGetRefPartNumByPhysLba(Vcb, Extent[i].extLocation);
-            if (DataPartNum == LBA_OUT_OF_EXTENT)
-            {
-                MyFreePool__(Alloc);
-                return STATUS_FILE_CORRUPT_ERROR;
-            }
-        }
-        Alloc[i].extLength = Extent[i].extLength;
-        Alloc[i].extLocation.logicalBlockNum =
-            Extent[i].extLocation ? UDFPhysLbaToPart(Vcb, DataPartNum, Extent[i].extLocation) : 0;
-        Alloc[i].extLocation.partitionReferenceNum = (uint16)DataPartNum;
-        RtlZeroMemory(&(Alloc[i].impUse), sizeof(Alloc[i].impUse));
-    }
-
-    if (i)
-    {
-        Alloc[i - 1].extLength -=
-            (ph_len - (ULONG)(FileInfo->Dloc->DataLoc.Length)) & (Vcb->SectorSize - 1);
-        ExtPrint(("bLnExt: cut tail -> %x\n", Alloc[i - 1].extLength & UDF_EXTENT_LENGTH_MASK));
-    }
-
-    RtlZeroMemory(&(Alloc[i]), sizeof(LONG_AD));
-    j = len * sizeof(LONG_AD);
-    return UDFStoreAllocDescs(IrpContext,
-                              Vcb,
-                              PartNum,
-                              Buff,
-                              InitSz,
-                              FileInfo,
-                              Alloc,
-                              j,
-                              sizeof(LONG_AD),
-                              MEM_LNGAD_TAG,
-                              FALSE);
+    return UDFBuildAllocDescsFromMapping(
+        IrpContext, Vcb, PartNum, Buff, InitSz, FileInfo, FALSE);
 } // end UDFBuildLongAllocDescs()
 
 NTSTATUS
