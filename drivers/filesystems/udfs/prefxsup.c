@@ -93,23 +93,6 @@ UdfFindNameLink(IN PRTL_SPLAY_LINKS *RootNode,
     return NULL;
 }
 
-static BOOLEAN
-UdfUpcaseComponentName(IN PUNICODE_STRING ComponentName,
-                       IN OUT PWCHAR UpcaseBuffer,
-                       IN USHORT UpcaseBufferLength,
-                       OUT PUNICODE_STRING UpcaseName)
-{
-    if (ComponentName->Length > UpcaseBufferLength)
-        return FALSE;
-
-    UpcaseName->Buffer = UpcaseBuffer;
-    UpcaseName->MaximumLength = UpcaseBufferLength;
-    UpcaseName->Length = ComponentName->Length;
-    RtlCopyMemory(UpcaseBuffer, ComponentName->Buffer, ComponentName->Length);
-    RtlUpcaseUnicodeString(UpcaseName, UpcaseName, FALSE);
-    return TRUE;
-}
-
 /*
     Insert an LCB into a splay tree keyed by the given name.
     Returns TRUE if inserted, FALSE if duplicate exists.
@@ -1080,6 +1063,7 @@ UDFFindPathPrefix(IN PIRP_CONTEXT IrpContext,
     UNICODE_STRING ComponentName;
     WCHAR UpcaseBuffer[256];
     UNICODE_STRING UpcaseName;
+    BOOLEAN UpcaseNameValid;
 
     ASSERT(StartFcb);
     ASSERT(CurrentFcb);
@@ -1147,13 +1131,24 @@ UDFFindPathPrefix(IN PIRP_CONTEXT IrpContext,
         // *CurrentFcb is held exclusive, so trees and queue are safe.
         //
         MatchLcb = NULL;
+        UpcaseNameValid = FALSE;
+        if (((IgnoreCase && (*CurrentFcb)->IgnoreCaseRoot != NULL) ||
+             (*CurrentFcb)->ShortNameRoot != NULL) &&
+            ComponentName.Length <= sizeof(UpcaseBuffer))
+        {
+            UpcaseName.Buffer = UpcaseBuffer;
+            UpcaseName.MaximumLength = sizeof(UpcaseBuffer);
+            UpcaseName.Length = ComponentName.Length;
+            RtlCopyMemory(UpcaseBuffer, ComponentName.Buffer, ComponentName.Length);
+            RtlUpcaseUnicodeString(&UpcaseName, &UpcaseName, FALSE);
+            UpcaseNameValid = TRUE;
+        }
 
         // Splay tree search: try IgnoreCase or ExactCase tree
         if (IgnoreCase && (*CurrentFcb)->IgnoreCaseRoot != NULL)
         {
             // Upcase component for ignore-case tree lookup
-            if (UdfUpcaseComponentName(
-                    &ComponentName, UpcaseBuffer, sizeof(UpcaseBuffer), &UpcaseName))
+            if (UpcaseNameValid)
             {
                 MatchLcb = UdfFindNameLink(&(*CurrentFcb)->IgnoreCaseRoot,
                                            &UpcaseName,
@@ -1172,8 +1167,7 @@ UDFFindPathPrefix(IN PIRP_CONTEXT IrpContext,
         // Try short name splay tree if no match yet
         if (!MatchLcb && (*CurrentFcb)->ShortNameRoot != NULL)
         {
-            if (UdfUpcaseComponentName(
-                    &ComponentName, UpcaseBuffer, sizeof(UpcaseBuffer), &UpcaseName))
+            if (UpcaseNameValid)
             {
                 MatchLcb = UdfFindNameLink(&(*CurrentFcb)->ShortNameRoot,
                                            &UpcaseName,
