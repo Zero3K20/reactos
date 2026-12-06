@@ -217,13 +217,6 @@ UDFPrepareXSpaceBitmap(PIRP_CONTEXT IrpContext,
             }
             return STATUS_SUCCESS;
         }
-#if 0
-    case EXTENT_NEXT_EXTENT_ALLOCDESC:
-    case EXTENT_NOT_RECORDED_NOT_ALLOCATED:
-    case EXTENT_NOT_RECORDED_ALLOCATED: {
-        break;
-    }
-#endif
     }
 
     PSPACE_BITMAP_DESC XSDesc = (PSPACE_BITMAP_DESC)(*XSBM);
