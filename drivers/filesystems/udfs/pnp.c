@@ -41,6 +41,20 @@ NTSTATUS
 NTAPI
 UDFPnpCompletionRoutine(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp, IN PVOID Contxt);
 
+static NTSTATUS
+UDFCallLowerDriverAndWait(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp, IN PKEVENT Event)
+{
+    NTSTATUS Status = IoCallDriver(DeviceObject, Irp);
+
+    if (Status == STATUS_PENDING)
+    {
+        (VOID)KeWaitForSingleObject(Event, Executive, KernelMode, FALSE, NULL);
+        Status = Irp->IoStatus.Status;
+    }
+
+    return Status;
+}
+
 /*
     This is the common routine for doing PnP operations called
     by both the fsd and fsp threads
@@ -260,15 +274,7 @@ Return Value:
 
         //  Send the request and wait.
 
-        Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
-
-        if (Status == STATUS_PENDING)
-        {
-
-            (VOID) KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-
-            Status = Irp->IoStatus.Status;
-        }
+        Status = UDFCallLowerDriverAndWait(Vcb->TargetDeviceObject, Irp, &Event);
 
         //  Now if no one below us failed already, initiate the dismount
         //  on this volume, make it go away.  PnP needs to see our internal
@@ -427,15 +433,7 @@ Return Value:
 
     //  Send the request and wait.
 
-    Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
-
-    if (Status == STATUS_PENDING)
-    {
-
-        (VOID) KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-
-        Status = Irp->IoStatus.Status;
-    }
+    Status = UDFCallLowerDriverAndWait(Vcb->TargetDeviceObject, Irp, &Event);
 
     // Now make our dismount happen.  This may not vaporize the
     // Vcb, of course, since there could be any number of handles
@@ -544,15 +542,7 @@ Return Value:
 
     //  Send the request and wait.
 
-    Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
-
-    if (Status == STATUS_PENDING)
-    {
-
-        (VOID) KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-
-        Status = Irp->IoStatus.Status;
-    }
+    Status = UDFCallLowerDriverAndWait(Vcb->TargetDeviceObject, Irp, &Event);
 
     //  Now make our dismount happen.  This may not vaporize the
     //  Vcb, of course, since there could be any number of handles
