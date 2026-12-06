@@ -2616,6 +2616,38 @@ UDFDelXSpaceBitmap(
     return STATUS_SUCCESS;
 } // end UDFDelXSpaceBitmap()  */
 
+static NTSTATUS
+UDFLoadUnallocSpaceDesc(IN PIRP_CONTEXT IrpContext,
+                        IN PVCB Vcb,
+                        IN uint32 Lba,
+                        OUT int8 **AllocDesc,
+                        OUT PEXTENT_MAP *Extent,
+                        OUT uint32 *ExtentSize)
+{
+    NTSTATUS status;
+    uint16 Ident;
+
+    *AllocDesc = (int8 *)MyAllocatePool__(NonPagedPool, Vcb->SectorSize + sizeof(EXTENT_AD));
+    if (!*AllocDesc)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    RtlZeroMemory(*AllocDesc + Vcb->SectorSize, sizeof(EXTENT_AD));
+    if (!NT_SUCCESS(status = UDFReadTagged(IrpContext, Vcb, *AllocDesc, Lba, Lba, &Ident)) ||
+        !(*Extent = (PEXTENT_MAP)MyAllocatePool__(
+                        NonPagedPool,
+                        *ExtentSize = (((PUNALLOC_SPACE_DESC)*AllocDesc)->numAllocDescs + 1) *
+                                      sizeof(EXTENT_AD))))
+    {
+        MyFreePool__(*AllocDesc);
+        return NT_SUCCESS(status) ? STATUS_INSUFFICIENT_RESOURCES : status;
+    }
+
+    RtlCopyMemory(*Extent,
+                  *AllocDesc + sizeof(UNALLOC_SPACE_DESC),
+                  (((PUNALLOC_SPACE_DESC)*AllocDesc)->numAllocDescs + 1) * sizeof(EXTENT_AD));
+    return STATUS_SUCCESS;
+}
+
 /*
     This routine verifues FreeSpaceBitmap (internal) according to media
     parameters & input data
@@ -2658,23 +2690,9 @@ UDFVerifyFreeSpaceBitmap(IN PIRP_CONTEXT IrpContext,
     if (Lba)
     {
         UDFPrint((" Lba @%x\n", Lba));
-        if (!(AllocDesc =
-                  (int8 *)MyAllocatePool__(NonPagedPool, Vcb->SectorSize + sizeof(EXTENT_AD))))
-            return STATUS_INSUFFICIENT_RESOURCES;
-        RtlZeroMemory(((int8 *)AllocDesc) + Vcb->SectorSize, sizeof(EXTENT_AD));
-        if (!NT_SUCCESS(status = UDFReadTagged(IrpContext, Vcb, AllocDesc, Lba, Lba, &Ident)) ||
-            !(Extent = (PEXTENT_MAP)
-                  MyAllocatePool__(NonPagedPool,
-                                   l = (((PUNALLOC_SPACE_DESC)AllocDesc)->numAllocDescs + 1) *
-                                       sizeof(EXTENT_AD))))
-        {
-            MyFreePool__(AllocDesc);
-            return NT_SUCCESS(status) ? STATUS_INSUFFICIENT_RESOURCES : status;
-        }
-
-        RtlCopyMemory((int8 *)Extent,
-                      AllocDesc + sizeof(UNALLOC_SPACE_DESC),
-                      (((PUNALLOC_SPACE_DESC)AllocDesc)->numAllocDescs + 1) * sizeof(EXTENT_AD));
+        if (!NT_SUCCESS(status = UDFLoadUnallocSpaceDesc(
+                            IrpContext, Vcb, Lba, &AllocDesc, &Extent, &l)))
+            return status;
         locAddr.partitionReferenceNum = (uint16)RefPartNum;
         // read extent is recorded with relative addresses
         // so, we should convert it to suitable form
@@ -2811,23 +2829,9 @@ UDFBuildFreeSpaceBitmap(IN PIRP_CONTEXT IrpContext,
     // read UnallocatedSpaceDesc & convert to Bitmap
     if (Lba)
     {
-        if (!(AllocDesc =
-                  (int8 *)MyAllocatePool__(NonPagedPool, Vcb->SectorSize + sizeof(EXTENT_AD))))
-            return STATUS_INSUFFICIENT_RESOURCES;
-        RtlZeroMemory(((int8 *)AllocDesc) + Vcb->SectorSize, sizeof(EXTENT_AD));
-        if (!NT_SUCCESS(status = UDFReadTagged(IrpContext, Vcb, AllocDesc, Lba, Lba, &Ident)) ||
-            !(Extent = (PEXTENT_MAP)
-                  MyAllocatePool__(NonPagedPool,
-                                   l = (((PUNALLOC_SPACE_DESC)AllocDesc)->numAllocDescs + 1) *
-                                       sizeof(EXTENT_AD))))
-        {
-            MyFreePool__(AllocDesc);
-            return NT_SUCCESS(status) ? STATUS_INSUFFICIENT_RESOURCES : status;
-        }
-
-        RtlCopyMemory((int8 *)Extent,
-                      AllocDesc + sizeof(UNALLOC_SPACE_DESC),
-                      (((PUNALLOC_SPACE_DESC)AllocDesc)->numAllocDescs + 1) * sizeof(EXTENT_AD));
+        if (!NT_SUCCESS(status = UDFLoadUnallocSpaceDesc(
+                            IrpContext, Vcb, Lba, &AllocDesc, &Extent, &l)))
+            return status;
         locAddr.partitionReferenceNum = (uint16)RefPartNum;
         // read extent is recorded with relative addresses
         // so, we should convert it to suitable form

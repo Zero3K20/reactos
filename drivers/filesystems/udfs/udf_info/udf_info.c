@@ -619,8 +619,7 @@ UDFBuildFileIdent(IN PVCB Vcb,
     }
     else if (Nlen > UDF_NAME_LEN)
     {
-        if (CS0)
-            MyFreePool__(CS0);
+        MyFreePool__(CS0);
         return STATUS_OBJECT_NAME_INVALID;
     }
     // allocate memory for FI
@@ -628,8 +627,7 @@ UDFBuildFileIdent(IN PVCB Vcb,
     FileId = (PFILE_IDENT_DESC)MyAllocatePoolTag__(NonPagedPool, l, MEM_FID_TAG);
     if (!FileId)
     {
-        if (CS0)
-            MyFreePool__(CS0);
+        MyFreePool__(CS0);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     // fill FI structure
@@ -643,8 +641,7 @@ UDFBuildFileIdent(IN PVCB Vcb,
     *_FileId = FileId;
     *FileIdLen = l;
 
-    if (CS0)
-        MyFreePool__(CS0);
+    MyFreePool__(CS0);
     return STATUS_SUCCESS;
 } // end UDFBuildFileIdent()
 
