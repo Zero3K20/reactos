@@ -1273,11 +1273,17 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
     ULONG pass;
     SIZE_T best_lba = 0, best_len = 0;
     SIZE_T max_lba = 0, max_len = 0;
+    RTL_BITMAP bitmap;
     uint32 partRoot = Vcb->Partitions[0].PartitionRoot, lbnStart = SearchStartPSN - partRoot;
     uint32 lbnLim = ExclusiveSearchLimPSN - partRoot;
     uint32 hint = (AllocFlags & EXTENT_FLAG_FE_LOCALITY) ? Vcb->FeSectorHint : Vcb->SectorHint;
 
     UDF_CHECK_BITMAP_RESOURCE(Vcb);
+
+    if (!Vcb->BitmapFcb)
+    {
+        RtlInitializeBitMap(&bitmap, (PULONG)Vcb->FSBM_Bitmap, Vcb->FSBM_BitCount);
+    }
 
     if (LengthInBlocks > (uint32)(UDF_EXTENT_LENGTH_MASK >> Vcb->SectorShift))
     {
@@ -1409,37 +1415,54 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
         }
         else
         {
-            while (i < scanLim)
+            if (LengthInBlocks && LengthInBlocks <= Vcb->FSBM_BitCount)
             {
+                ULONG found = RtlFindSetBits(&bitmap, LengthInBlocks, (ULONG)scanStart);
 
-                ASSERT(i <= scanLim);
-
-                len = UDFGetBitmapLen((uint32 *)(Vcb->FSBM_Bitmap), i, scanLim);
-
-                if (UDFGetFreeBit((uint32 *)(Vcb->FSBM_Bitmap), i))
+                if (found != MAXULONG && found >= scanStart && found < scanLim)
                 {
+                    len = UDFGetBitmapLen((uint32 *)(Vcb->FSBM_Bitmap), found, scanLim);
                     if (len >= LengthInBlocks)
                     {
-                        if (!best_len || (best_len > len))
+                        best_lba = found;
+                        best_len = len;
+                    }
+                }
+            }
+
+            if (!best_len)
+            {
+                while (i < scanLim)
+                {
+                    ASSERT(i <= scanLim);
+
+                    len = UDFGetBitmapLen((uint32 *)(Vcb->FSBM_Bitmap), i, scanLim);
+
+                    if (UDFGetFreeBit((uint32 *)(Vcb->FSBM_Bitmap), i))
+                    {
+                        if (len >= LengthInBlocks)
                         {
-                            best_lba = i;
-                            best_len = len;
+                            if (!best_len || best_len > len)
+                            {
+                                best_lba = i;
+                                best_len = len;
+                            }
+                            if (len == LengthInBlocks)
+                                break;
                         }
-                        if (len == LengthInBlocks)
+                        else
+                        {
+                            if (max_len < len)
+                            {
+                                max_lba = i;
+                                max_len = len;
+                            }
+                        }
+                        if (best_len || (Vcb->CDR_Mode && max_len))
                             break;
                     }
-                    else
-                    {
-                        if (max_len < len)
-                        {
-                            max_lba = i;
-                            max_len = len;
-                        }
-                    }
-                    if (best_len || (Vcb->CDR_Mode && max_len))
-                        break;
+                    i += len;
                 }
-                i += len;
             }
         }
         if (best_len || (Vcb->CDR_Mode && max_len))
