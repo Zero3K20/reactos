@@ -474,7 +474,8 @@ UDFAllocAlignedMetadataRun(IN PIRP_CONTEXT IrpContext,
                                                     searchStart,
                                                     PhysEnd,
                                                     &runLength,
-                                                    EXTENT_FLAG_IGNORE_HINT);
+                                                    EXTENT_FLAG_IGNORE_HINT,
+                                                    FALSE);
         Profile->ScanTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
         Profile->ScanCalls++;
         if (runLength < Blocks)
@@ -1267,7 +1268,8 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
                          IN uint32 SearchStartPSN,
                          IN uint32 ExclusiveSearchLimPSN,
                          OUT uint32 *MaxExtLen,
-                         IN uint8 AllocFlags)
+                         IN uint8 AllocFlags,
+                         IN BOOLEAN FirstFit)
 {
     SIZE_T i, len;
     ULONG pass;
@@ -1287,10 +1289,9 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
 #define _bitmap_freebit(off)                                                                       \
     (Vcb->BitmapFcb ? UDFIsBitmapBitFree(Vcb, hint - off)                                          \
                     : UDFGetFreeBit((uint32 *)Vcb->FSBM_Bitmap, hint - off))
-    /* The metadata-growth caller must traverse physical runs in increasing
-     * order. Wrapping from SectorHint can select an unalignable later run,
-     * then skip an earlier suitable run when it advances SearchStart. */
-    if ((AllocFlags & EXTENT_FLAG_IGNORE_HINT) || hint < lbnStart || hint >= lbnLim)
+    /* A first-fit scan uses one monotonic range per pass; best-fit callers
+     * retain the existing cursor-relative, wrapping search behavior. */
+    if (FirstFit || (AllocFlags & EXTENT_FLAG_IGNORE_HINT) || hint < lbnStart || hint >= lbnLim)
     {
         hint = lbnStart;
     }
@@ -1303,7 +1304,7 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
     }
 #undef _bitmap_freebit
 
-    for (pass = 0; pass < 2; pass++)
+    for (pass = 0; pass < (FirstFit ? 1 : 2); pass++)
     {
         uint32 scanStart = pass ? lbnStart : hint;
         uint32 scanLim = pass ? hint : lbnLim;
@@ -1339,6 +1340,12 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
                 {
                     if (runLen == 0 || runStartLbn != CurrentLbn)
                     {
+                        if (FirstFit)
+                        {
+                            best_lba = CurrentRunStart;
+                            best_len = CurrentRunLength;
+                            break;
+                        }
                         if (CurrentRunLength >= LengthInBlocks)
                         {
                             if (!best_len || (best_len > CurrentRunLength))
@@ -1371,7 +1378,7 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
                     }
                 }
 
-                if (CurrentRunLength >= LengthInBlocks)
+                if (!FirstFit && CurrentRunLength >= LengthInBlocks)
                 {
                     best_len = CurrentRunLength;
                     best_lba = CurrentRunStart;
@@ -1392,7 +1399,12 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
 
             if (CurrentRunLength != 0 && !best_len)
             {
-                if (CurrentRunLength >= LengthInBlocks)
+                if (FirstFit)
+                {
+                    best_lba = CurrentRunStart;
+                    best_len = CurrentRunLength;
+                }
+                else if (CurrentRunLength >= LengthInBlocks)
                 {
                     if (!best_len || (best_len > CurrentRunLength))
                     {
@@ -1418,6 +1430,12 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
 
                 if (UDFGetFreeBit((uint32 *)(Vcb->FSBM_Bitmap), i))
                 {
+                    if (FirstFit)
+                    {
+                        best_lba = i;
+                        best_len = len;
+                        break;
+                    }
                     if (len >= LengthInBlocks)
                     {
                         if (!best_len || (best_len > len))
@@ -1995,11 +2013,19 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
 #endif //UDF_TRACK_ALLOC_FREE_EXTENT
 )
 {
+#ifdef UDF_TRACK_ALLOC_FREE_EXTENT
+    UNREFERENCED_PARAMETER(src);
+    UNREFERENCED_PARAMETER(line);
+#endif
     EXTENT_AD Ext;
-    PEXTENT_MAP Map = NULL;
-    uint32 len, LBS, BSh, blen;
+    uint32 len, LBS, BSh, remainingBlocks, requestBlocks, runBlocks, maxExtentBlocks, runStart;
+    uint32 mapCount, blockOffset, chunkBlocks, searchStart, searchLim, wrapLimit, hint;
+    uint64 roundedBlocks;
     uint32 dataHint;
+    BOOLEAN wrapped = FALSE;
     BOOLEAN feLocality = (AllocFlags & EXTENT_FLAG_FE_LOCALITY) != 0;
+    PEXTENT_MAP RunMap;
+    SIZE_T mapBytes;
 
     if (Vcb->MetadataFileInfo && SearchStart == UDFPartStart(Vcb, Vcb->MetadataRef) &&
         SearchLim == UDFPartEnd(Vcb, Vcb->MetadataRef))
@@ -2008,55 +2034,77 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
     LBS = Vcb->SectorSize;
     BSh = Vcb->SectorShift;
     uint32 MaxExtentLength = ALIGN_DOWN_BY(UDF_EXTENT_LENGTH_MASK, LBS);
-    blen = (uint32)(((Length + LBS - 1) & ~((int64)LBS - 1)) >> BSh);
     ExtInfo->Mapping = NULL;
     ExtInfo->Offset = 0;
+    ExtInfo->Length = 0;
 
-    ASSERT(blen <= (uint32)(MaxExtentLength >> BSh));
+    if (Length <= 0 || SearchLim <= SearchStart)
+        return STATUS_INVALID_PARAMETER;
+
+    maxExtentBlocks = MaxExtentLength >> BSh;
+    if (!maxExtentBlocks)
+        return STATUS_INVALID_PARAMETER;
+
+    roundedBlocks = ((uint64)Length >> BSh) + (((uint64)Length & (LBS - 1)) != 0);
+    if (roundedBlocks > SearchLim - SearchStart)
+        return STATUS_DISK_FULL;
+    remainingBlocks = (uint32)roundedBlocks;
 
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
     dataHint = Vcb->SectorHint;
+    searchStart = SearchStart;
+    searchLim = SearchLim;
+    hint = feLocality ? Vcb->FeSectorHint : dataHint;
+    if (hint <= ((uint32)-1) - Vcb->Partitions[0].PartitionRoot)
+    {
+        uint32 hintPsn = Vcb->Partitions[0].PartitionRoot + hint;
+        if (hintPsn > searchStart && hintPsn < searchLim)
+            searchStart = hintPsn;
+    }
+    wrapLimit = searchStart;
     /* A normal data allocation must resume from its old cursor after a
      * separately placed FE. The bitmap lock covers both cursors and mark. */
-    ASSERT(!feLocality || (Length > 0 && Length <= LBS && blen == 1));
+    ASSERT(!feLocality || (Length > 0 && Length <= LBS && remainingBlocks == 1));
 
-    if (blen > (SearchLim - SearchStart))
+    // Walk the bitmap in allocation-hint order. Each call finds the first
+    // free run after the previous one, so fragmented growth scans each range
+    // once instead of restarting a best-fit search for every fragment.
+    while (remainingBlocks)
     {
-        goto no_free_space_err;
-    }
-    // walk through the free space bitmap & find a single extent or a set of
-    // frags giving in sum the Length specified
-    while (blen)
-    {
-        Ext.extLocation =
-            UDFFindMinSuitableExtent(Vcb, blen, SearchStart, SearchLim, &len, AllocFlags);
+        requestBlocks = min(remainingBlocks, maxExtentBlocks);
+        Ext.extLocation = UDFFindMinSuitableExtent(Vcb,
+                                                   requestBlocks,
+                                                   searchStart,
+                                                   searchLim,
+                                                   &len,
+                                                   AllocFlags,
+                                                   TRUE);
 
-        if (len >= blen)
+        if (len)
         {
-            // complete search
-            Ext.extLength = blen << BSh;
-            blen = 0;
-        }
-        else if (len)
-        {
-            // we need still some frags to complete request &
-            // probably we have the opportunity to do it
-            Ext.extLength = len << BSh;
-            blen -= len;
+            /* A free run can exceed the descriptor limit. Consume it all
+             * (up to the request) and split its mapping into legal ADs. */
+            runBlocks = min(remainingBlocks, len);
         }
         else
         {
-        no_free_space_err:
             // no more free space. abort
             /* The preferred FE quarter can become full on a writable
              * volume. Do not rescan and log that entire range for every
              * later create; ordinary full-range allocation still runs. */
             if (feLocality)
                 Vcb->FeSectorHint = MAXULONG;
+            if (!wrapped && wrapLimit > SearchStart)
+            {
+                searchStart = SearchStart;
+                searchLim = wrapLimit;
+                wrapped = TRUE;
+                continue;
+            }
             if (!feLocality)
                 UDFPrint(("UDF BM: DISK_FULL blen=%x SearchStart=%x SearchLim=%x BitmapFcb=%p "
                           "BitCount=%x\n",
-                          blen,
+                          remainingBlocks,
                           SearchStart,
                           SearchLim,
                           Vcb->BitmapFcb,
@@ -2073,78 +2121,103 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
                 AdPrint(("  DISK_FULL\n"));
             return STATUS_DISK_FULL;
         }
-        // append the frag found to mapping
-        ASSERT(!(Ext.extLength >> 30));
-        ASSERT(Ext.extLocation);
 
         if ((Vcb->TargetDeviceObject->DeviceType != FILE_DEVICE_DISK) &&
             (AllocFlags & EXTENT_FLAG_VERIFY))
         {
-            if (!UDFCheckArea(IrpContext, Vcb, Ext.extLocation, Ext.extLength >> BSh))
+            /* Verify in descriptor-sized pieces so a bad block only excludes
+             * the affected range, even when the containing free run is huge. */
+            runBlocks = min(runBlocks, maxExtentBlocks);
+            if (!UDFCheckArea(IrpContext, Vcb, Ext.extLocation, runBlocks))
             {
                 AdPrint(("newly allocated extent contains BB\n"));
-                UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_DISCARDED); // free
                 UDFMarkBadSpaceAsUsed(Vcb,
                                       Ext.extLocation,
-                                      Ext.extLength >> BSh); // bad -> bad+used
-                // roll back
-                blen += Ext.extLength >> BSh;
+                                      runBlocks); // bad -> bad+used
+                searchStart = Ext.extLocation + runBlocks;
                 continue;
             }
         }
 
-        Ext.extLength |= EXTENT_NOT_RECORDED_ALLOCATED << 30;
-        if (!(ExtInfo->Mapping))
+        runStart = Ext.extLocation;
+        mapCount = ((runBlocks - 1) / maxExtentBlocks) + 1;
+        if ((SIZE_T)mapCount + 1 > ((SIZE_T)-1) / sizeof(EXTENT_MAP))
         {
-            // create new
-#ifdef UDF_TRACK_ALLOC_FREE_EXTENT
-            ExtInfo->Mapping = UDFExtentToMapping_(&Ext, src, line);
-#else  // UDF_TRACK_ALLOC_FREE_EXTENT
-            ExtInfo->Mapping = UDFExtentToMapping(&Ext);
-#endif // UDF_TRACK_ALLOC_FREE_EXTENT
-            if (!ExtInfo->Mapping)
+            goto insufficient_resources;
+        }
+        mapBytes = ((SIZE_T)mapCount + 1) * sizeof(EXTENT_MAP);
+        RunMap = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool, mapBytes, MEM_EXTMAP_TAG);
+        if (!RunMap)
+            goto insufficient_resources;
+        RtlZeroMemory(RunMap, mapBytes);
+
+        blockOffset = 0;
+        for (uint32 mapIndex = 0; mapIndex < mapCount; mapIndex++)
+        {
+            chunkBlocks = min(runBlocks - blockOffset, maxExtentBlocks);
+            Ext.extLength = (chunkBlocks << BSh) |
+                            (EXTENT_NOT_RECORDED_ALLOCATED << 30);
+            Ext.extLocation = runStart + blockOffset;
+            RunMap[mapIndex].extLength = Ext.extLength;
+            RunMap[mapIndex].extLocation = Ext.extLocation;
+            blockOffset += chunkBlocks;
+        }
+
+        PEXTENT_MAP MarkMap;
+        if (ExtInfo->Mapping)
+        {
+            PEXTENT_MAP OldMapping = ExtInfo->Mapping;
+            uint32 oldMapBytes = UDFGetMappingLength(OldMapping);
+            uint32 oldMapEntries = oldMapBytes / sizeof(EXTENT_MAP) - 1;
+            uint32 expectedMapBytes;
+            if (mapBytes - sizeof(EXTENT_MAP) > ((uint32)-1) - oldMapBytes)
             {
-                BrutePoint();
-                UDFReleaseResource(&(Vcb->BitMapResource1));
-                ExtInfo->Length = 0;
-                return STATUS_INSUFFICIENT_RESOURCES;
+                MyFreePool__(RunMap);
+                goto insufficient_resources;
             }
-            UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_USED); // used
-            if (feLocality)
+            expectedMapBytes = oldMapBytes + (uint32)mapBytes - sizeof(EXTENT_MAP);
+            ExtInfo->Mapping = UDFMergeMappings(OldMapping, RunMap);
+            if (UDFGetMappingLength(ExtInfo->Mapping) != expectedMapBytes)
             {
-                uint32 next = Ext.extLocation - Vcb->Partitions[0].PartitionRoot + 1;
-                Vcb->FeSectorHint = next < SearchLim - Vcb->Partitions[0].PartitionRoot
-                                        ? next
-                                        : SearchStart - Vcb->Partitions[0].PartitionRoot;
-                Vcb->SectorHint = dataHint;
+                ExtInfo->Mapping = OldMapping;
+                MyFreePool__(RunMap);
+                goto insufficient_resources;
             }
+            MarkMap = ExtInfo->Mapping + oldMapEntries;
+            MyFreePool__(RunMap);
         }
         else
         {
-            // update existing
-            Map = UDFExtentToMapping(&Ext);
-            if (!Map)
-            {
-                BrutePoint();
-                UDFReleaseResource(&(Vcb->BitMapResource1));
-                ExtInfo->Length = UDFGetExtentLength(ExtInfo->Mapping);
-                return STATUS_INSUFFICIENT_RESOURCES;
-            }
-            UDFMarkSpaceAsXXXNoProtect(Vcb, 0, Map, AS_USED); // used
-            ExtInfo->Mapping = UDFMergeMappings(ExtInfo->Mapping, Map);
-            MyFreePool__(Map);
+            ExtInfo->Mapping = RunMap;
+            MarkMap = RunMap;
         }
-        if (!ExtInfo->Mapping)
+
+        UDFMarkSpaceAsXXXNoProtect(Vcb, 0, MarkMap, AS_USED);
+        if (feLocality)
         {
-            BrutePoint();
-            UDFReleaseResource(&(Vcb->BitMapResource1));
-            ExtInfo->Length = 0;
-            return STATUS_INSUFFICIENT_RESOURCES;
+            uint32 next = runStart - Vcb->Partitions[0].PartitionRoot + 1;
+            Vcb->FeSectorHint = next < SearchLim - Vcb->Partitions[0].PartitionRoot
+                                    ? next
+                                    : SearchStart - Vcb->Partitions[0].PartitionRoot;
+            Vcb->SectorHint = dataHint;
         }
+        remainingBlocks -= runBlocks;
+        searchStart = runStart + runBlocks;
     }
     UDFReleaseResource(&(Vcb->BitMapResource1));
     ExtInfo->Length = Length;
     return STATUS_SUCCESS;
+
+insufficient_resources:
+    if (ExtInfo->Mapping)
+    {
+        UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_DISCARDED);
+        MyFreePool__(ExtInfo->Mapping);
+        ExtInfo->Mapping = NULL;
+    }
+    UDFReleaseResource(&(Vcb->BitMapResource1));
+    ExtInfo->Length = 0;
+    return STATUS_INSUFFICIENT_RESOURCES;
 } // end UDFAllocFreeExtent_()
 
 /*

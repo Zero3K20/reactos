@@ -269,7 +269,8 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
                          IN uint32 SearchStart,
                          IN uint32 SearchLim,
                          OUT uint32 *MaxExtLen,
-                         IN uint8 AllocFlags);
+                         IN uint8 AllocFlags,
+                         IN BOOLEAN FirstFit);
 
 #ifdef UDF_CHECK_DISK_ALLOCATION
 // mark space described by Mapping as Used/Freed (optionaly)

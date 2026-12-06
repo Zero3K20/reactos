@@ -2208,32 +2208,6 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
         else /*if (lba == LBA_OUT_OF_EXTENT)*/
         {
 
-            Length -= ExtInfo->Offset;
-            if (/*Length && l &&*/ (l % MaxGrow) && (Length - 1) / MaxGrow != (l - 1) / MaxGrow)
-            {
-                AdPrint(("Crossing MAX_FRAG boundary...\n"));
-                int64 l2 = ((l - 1) / MaxGrow + 1) * MaxGrow;
-                status = UDFResizeExtent(IrpContext, Vcb, PartNum, l2, AlwaysInIcb, ExtInfo);
-                if (!NT_SUCCESS(status))
-                {
-                    UDFPrint(("Sub-call to UDFResizeExtent() failed (%x)\n", status));
-                    return status;
-                }
-                l = ExtInfo->Length;
-                ASSERT(l == l2);
-            }
-            while ((Length - l) > MaxGrow)
-            {
-                status =
-                    UDFResizeExtent(IrpContext, Vcb, PartNum, l + MaxGrow, AlwaysInIcb, ExtInfo);
-                if (!NT_SUCCESS(status))
-                {
-                    UDFPrint(("Sub-call (2) to UDFResizeExtent() failed (%x)\n", status));
-                    return status;
-                }
-                l = ExtInfo->Length;
-            }
-            Length += ExtInfo->Offset;
             // at first, try to resize existing frag
 #ifndef UDF_ALLOW_FRAG_AD
             i = UDFGetMappingLength(ExtInfo->Mapping);
@@ -2250,7 +2224,8 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
             i = UDFGetMappingLength(ExtInfo->Mapping) / sizeof(EXTENT_MAP);
 #endif //UDF_ALLOW_FRAG_AD
 #ifdef ALLOW_SPARSE
-            if (!AlwaysInIcb && !(ExtInfo->Offset) && (Length - l >= (Vcb->SparseThreshold << BSh)))
+            if (!AlwaysInIcb && !(ExtInfo->Offset) && (Length - l <= MaxGrow) &&
+                (Length - l >= (Vcb->SparseThreshold << BSh)))
             {
                 // last frag will be Not-Alloc-Not-Rec...
                 AdPrint(("Resize sparse (2)\n"));
@@ -2275,9 +2250,10 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
                 {
                     i -= 2;
                     // check if Not-Alloc-Not-Rec at the end of mapping
-                    if ((uint32)Length - (uint32)l +
-                            (ExtInfo->Mapping[i].extLength & UDF_EXTENT_LENGTH_MASK) >
-                        MaxGrow)
+                    if ((ExtInfo->Mapping[i].extLength & UDF_EXTENT_LENGTH_MASK) > MaxGrow ||
+                        (Length - l) >
+                            MaxGrow -
+                                (ExtInfo->Mapping[i].extLength & UDF_EXTENT_LENGTH_MASK))
                     {
                         // do nothing, but jump directly to allocator
                     }
