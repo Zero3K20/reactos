@@ -1008,6 +1008,26 @@ UDFReadMappingFromXEntry(IN PIRP_CONTEXT IrpContext,
     return Extent;
 } // end UDFReadMappingFromXEntry()
 
+static NTSTATUS
+UDFInitAllocDescLocation(IN PUDF_FILE_INFO FileInfo)
+{
+    PEXTENT_INFO AllocExtent = &FileInfo->Dloc->AllocLoc;
+
+    if (AllocExtent->Mapping)
+        return STATUS_SUCCESS;
+
+    AllocExtent->Mapping =
+        (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool, 2 * sizeof(EXTENT_MAP), MEM_EXTMAP_TAG);
+    if (!AllocExtent->Mapping)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    AllocExtent->Mapping[0] = FileInfo->Dloc->FELoc.Mapping[0];
+    AllocExtent->Offset = FileInfo->Dloc->FileEntryLen;
+    AllocExtent->Length = 0;
+    AllocExtent->Mapping[1].extLength = AllocExtent->Mapping[1].extLocation = 0;
+    return STATUS_SUCCESS;
+}
+
 /*
     This routine builds data for AllocDesc sequence for specified
     extent
@@ -1076,24 +1096,12 @@ UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
     len = (InitSz & ~(sizeof(SHORT_AD) - 1)); // space available in 1st block
 
     // Ok. Let's init AllocLoc
-    if (!(FileInfo->Dloc->AllocLoc.Mapping))
+    status = UDFInitAllocDescLocation(FileInfo);
+    if (!NT_SUCCESS(status))
     {
-        FileInfo->Dloc->AllocLoc.Mapping =
-            (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool, 2 * sizeof(EXTENT_MAP), MEM_EXTMAP_TAG);
-        if (!(FileInfo->Dloc->AllocLoc.Mapping))
-        {
-            BrutePoint();
-            MyFreePool__(Alloc);
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-        // allocation descriptors are located in the same sector as FileEntry
-        // (at least their 1st part), just after it
-        FileInfo->Dloc->AllocLoc.Mapping[0] = FileInfo->Dloc->FELoc.Mapping[0];
-        FileInfo->Dloc->AllocLoc.Offset = FileInfo->Dloc->FileEntryLen;
-        FileInfo->Dloc->AllocLoc.Length = 0;
-        // set terminator
-        FileInfo->Dloc->AllocLoc.Mapping[1].extLength =
-            FileInfo->Dloc->AllocLoc.Mapping[1].extLocation = 0;
+        BrutePoint();
+        MyFreePool__(Alloc);
+        return status;
     }
 
     if (j <= len)
@@ -1301,23 +1309,11 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
     len = (InitSz & ~(sizeof(LONG_AD) - 1)); // space available in 1st block
 
     // Ok. Let's init AllocLoc
-    if (!(FileInfo->Dloc->AllocLoc.Mapping))
+    status = UDFInitAllocDescLocation(FileInfo);
+    if (!NT_SUCCESS(status))
     {
-        FileInfo->Dloc->AllocLoc.Mapping =
-            (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool, 2 * sizeof(EXTENT_MAP), MEM_EXTMAP_TAG);
-        if (!(FileInfo->Dloc->AllocLoc.Mapping))
-        {
-            MyFreePool__(Alloc);
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-        // allocation descriptors are located in the same sector as FileEntry
-        // (at least their 1st part), just after it
-        FileInfo->Dloc->AllocLoc.Mapping[0] = FileInfo->Dloc->FELoc.Mapping[0];
-        FileInfo->Dloc->AllocLoc.Offset = FileInfo->Dloc->FileEntryLen;
-        FileInfo->Dloc->AllocLoc.Length = 0;
-        // set terminator
-        FileInfo->Dloc->AllocLoc.Mapping[1].extLength =
-            FileInfo->Dloc->AllocLoc.Mapping[1].extLocation = 0;
+        MyFreePool__(Alloc);
+        return status;
     }
 
     if (j <= len)
