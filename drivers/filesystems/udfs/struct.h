@@ -811,7 +811,7 @@ struct VCB
     ULONG FSBM_ByteCount;
     // the following 2 fields are equal to NTIFS's RTL_BITMAP structure
     ULONG FSBM_BitCount;
-    PCHAR FSBM_Bitmap; // 0 - free, 1 - used
+    PCHAR FSBM_Bitmap; // 1 - free, 0 - used
 #ifdef UDF_TRACK_ONDISK_ALLOCATION_OWNERS
     PULONG FSBM_Bitmap_owners; // 0 - free
     // -1 - used by unknown

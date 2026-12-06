@@ -1409,9 +1409,28 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
         }
         else
         {
-            while (i < scanLim)
+            if (LengthInBlocks)
             {
+                /* RTL wraps; align the buffer and reject results before scanStart. */
+                ULONG bitmapStart = scanStart & ~31;
+                ULONG hintIndex = scanStart - bitmapStart;
+                RTL_BITMAP SearchBitmap;
+                ULONG foundIndex;
 
+                RtlInitializeBitMap(&SearchBitmap,
+                                    ((PULONG)Vcb->FSBM_Bitmap) + (bitmapStart >> 5),
+                                    scanLim - bitmapStart);
+                foundIndex = RtlFindSetBits(&SearchBitmap, LengthInBlocks, hintIndex);
+                if (foundIndex != MAXULONG && foundIndex >= hintIndex)
+                {
+                    best_lba = bitmapStart + foundIndex;
+                    best_len = UDFGetBitmapLen((uint32 *)Vcb->FSBM_Bitmap, best_lba, scanLim);
+                }
+            }
+
+            i = scanStart;
+            while (!best_len && i < scanLim)
+            {
                 ASSERT(i <= scanLim);
 
                 len = UDFGetBitmapLen((uint32 *)(Vcb->FSBM_Bitmap), i, scanLim);
