@@ -386,9 +386,6 @@ UDFSetRenameInfo(IN PIRP_CONTEXT IrpContext,
                  IN PFILE_RENAME_INFORMATION PtrBuffer);
 
 NTSTATUS
-UDFStoreFileId(IN PVCB Vcb, IN PCCB Ccb, IN PUDF_FILE_INFO fi, IN FILE_ID FileId);
-
-NTSTATUS
 UDFRemoveFileId(IN PVCB Vcb, IN FILE_ID FileId);
 
 #define UDFRemoveFileId__(Vcb, fi) UDFRemoveFileId(Vcb, UDFGetNTFileId(Vcb, fi));
