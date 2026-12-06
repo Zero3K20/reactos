@@ -1063,6 +1063,7 @@ UDFFindPathPrefix(IN PIRP_CONTEXT IrpContext,
     UNICODE_STRING ComponentName;
     WCHAR UpcaseBuffer[256];
     UNICODE_STRING UpcaseName;
+    BOOLEAN UpcaseNameValid;
 
     ASSERT(StartFcb);
     ASSERT(CurrentFcb);
@@ -1130,19 +1131,25 @@ UDFFindPathPrefix(IN PIRP_CONTEXT IrpContext,
         // *CurrentFcb is held exclusive, so trees and queue are safe.
         //
         MatchLcb = NULL;
+        UpcaseNameValid = FALSE;
+        if (((IgnoreCase && (*CurrentFcb)->IgnoreCaseRoot != NULL) ||
+             (*CurrentFcb)->ShortNameRoot != NULL) &&
+            ComponentName.Length <= sizeof(UpcaseBuffer))
+        {
+            UpcaseName.Buffer = UpcaseBuffer;
+            UpcaseName.MaximumLength = sizeof(UpcaseBuffer);
+            UpcaseName.Length = ComponentName.Length;
+            RtlCopyMemory(UpcaseBuffer, ComponentName.Buffer, ComponentName.Length);
+            RtlUpcaseUnicodeString(&UpcaseName, &UpcaseName, FALSE);
+            UpcaseNameValid = TRUE;
+        }
 
         // Splay tree search: try IgnoreCase or ExactCase tree
         if (IgnoreCase && (*CurrentFcb)->IgnoreCaseRoot != NULL)
         {
             // Upcase component for ignore-case tree lookup
-            if (ComponentName.Length <= sizeof(UpcaseBuffer))
+            if (UpcaseNameValid)
             {
-                UpcaseName.Buffer = UpcaseBuffer;
-                UpcaseName.MaximumLength = sizeof(UpcaseBuffer);
-                UpcaseName.Length = ComponentName.Length;
-                RtlCopyMemory(UpcaseBuffer, ComponentName.Buffer, ComponentName.Length);
-                RtlUpcaseUnicodeString(&UpcaseName, &UpcaseName, FALSE);
-
                 MatchLcb = UdfFindNameLink(&(*CurrentFcb)->IgnoreCaseRoot,
                                            &UpcaseName,
                                            FIELD_OFFSET(struct LCB, IgnoreCaseLinks),
@@ -1160,14 +1167,8 @@ UDFFindPathPrefix(IN PIRP_CONTEXT IrpContext,
         // Try short name splay tree if no match yet
         if (!MatchLcb && (*CurrentFcb)->ShortNameRoot != NULL)
         {
-            if (ComponentName.Length <= sizeof(UpcaseBuffer))
+            if (UpcaseNameValid)
             {
-                UpcaseName.Buffer = UpcaseBuffer;
-                UpcaseName.MaximumLength = sizeof(UpcaseBuffer);
-                UpcaseName.Length = ComponentName.Length;
-                RtlCopyMemory(UpcaseBuffer, ComponentName.Buffer, ComponentName.Length);
-                RtlUpcaseUnicodeString(&UpcaseName, &UpcaseName, FALSE);
-
                 MatchLcb = UdfFindNameLink(&(*CurrentFcb)->ShortNameRoot,
                                            &UpcaseName,
                                            FIELD_OFFSET(struct LCB, ShortNameLinks),

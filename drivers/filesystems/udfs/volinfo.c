@@ -119,54 +119,28 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
 
         UDFVerifyVcb(IrpContext, Fcb->Vcb);
 
+#define UDF_QUERY_VOLUME_INFO(_Class, _BufferType, _Routine)                                     \
+    case _Class:                                                                                  \
+        Status = _Routine(IrpContext, Vcb, (_BufferType)Irp->AssociatedIrp.SystemBuffer, &Length); \
+        break
+
         switch (IrpSp->Parameters.QueryVolume.FsInformationClass)
         {
-
-            case FileFsVolumeInformation:
-
-                Status = UDFQueryFsVolumeInfo(IrpContext,
-                                              Vcb,
-                                              (PFILE_FS_VOLUME_INFORMATION)(Irp->AssociatedIrp
-                                                                                .SystemBuffer),
-                                              &Length);
-                break;
-
-            case FileFsSizeInformation:
-
-                Status =
-                    UDFQueryFsSizeInfo(IrpContext,
-                                       Vcb,
-                                       (PFILE_FS_SIZE_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
-                                       &Length);
-                break;
-
-            case FileFsDeviceInformation:
-
-                Status = UDFQueryFsDeviceInfo(IrpContext,
-                                              Vcb,
-                                              (PFILE_FS_DEVICE_INFORMATION)(Irp->AssociatedIrp
-                                                                                .SystemBuffer),
-                                              &Length);
-                break;
-
-            case FileFsAttributeInformation:
-
-                Status =
-                    UDFQueryFsAttributeInfo(IrpContext,
-                                            Vcb,
-                                            (PFILE_FS_ATTRIBUTE_INFORMATION)(Irp->AssociatedIrp
-                                                                                 .SystemBuffer),
-                                            &Length);
-                break;
-
-            case FileFsFullSizeInformation:
-
-                Status = UDFQueryFsFullSizeInfo(IrpContext,
-                                                Vcb,
-                                                (PFILE_FS_FULL_SIZE_INFORMATION)(Irp->AssociatedIrp
-                                                                                     .SystemBuffer),
-                                                &Length);
-                break;
+            UDF_QUERY_VOLUME_INFO(FileFsVolumeInformation,
+                                  PFILE_FS_VOLUME_INFORMATION,
+                                  UDFQueryFsVolumeInfo);
+            UDF_QUERY_VOLUME_INFO(FileFsSizeInformation,
+                                  PFILE_FS_SIZE_INFORMATION,
+                                  UDFQueryFsSizeInfo);
+            UDF_QUERY_VOLUME_INFO(FileFsDeviceInformation,
+                                  PFILE_FS_DEVICE_INFORMATION,
+                                  UDFQueryFsDeviceInfo);
+            UDF_QUERY_VOLUME_INFO(FileFsAttributeInformation,
+                                  PFILE_FS_ATTRIBUTE_INFORMATION,
+                                  UDFQueryFsAttributeInfo);
+            UDF_QUERY_VOLUME_INFO(FileFsFullSizeInformation,
+                                  PFILE_FS_FULL_SIZE_INFORMATION,
+                                  UDFQueryFsFullSizeInfo);
 
             default:
 
@@ -174,6 +148,8 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
                 Irp->IoStatus.Information = 0;
                 break;
         }
+
+#undef UDF_QUERY_VOLUME_INFO
 
         //  Set the information field to the number of bytes actually filled in
         Irp->IoStatus.Information = IrpSp->Parameters.QueryVolume.Length - Length;
@@ -257,6 +233,24 @@ UDFQueryFsVolumeInfo(IN PIRP_CONTEXT IrpContext,
     return Status;
 } // end UDFQueryFsVolumeInfo()
 
+static VOID
+UDFGetFsAllocationInfo(IN PVCB Vcb,
+                       OUT PLONGLONG TotalAllocationUnits,
+                       OUT PLONGLONG AvailableAllocationUnits)
+{
+    if (Vcb->BitmapModified)
+    {
+        Vcb->TotalAllocUnits = UDFGetTotalSpace(Vcb);
+        Vcb->FreeAllocUnits = UDFGetFreeSpace(Vcb);
+        Vcb->BitmapModified = FALSE;
+    }
+
+    *TotalAllocationUnits = Vcb->TotalAllocUnits;
+    *AvailableAllocationUnits = Vcb->FreeAllocUnits;
+    if (!*TotalAllocationUnits)
+        *TotalAllocationUnits = max(1, Vcb->FSBM_BitCount);
+}
+
 /*
     This routine implements the query volume size call.
 
@@ -277,21 +271,10 @@ UDFQueryFsSizeInfo(IN PIRP_CONTEXT IrpContext,
     PAGED_CODE();
 
     UDFPrint(("  UDFQueryFsSizeInfo: \n"));
-    //  Fill in the output buffer.
-    if (Vcb->BitmapModified)
-    {
-        Vcb->TotalAllocUnits = Buffer->TotalAllocationUnits.QuadPart = UDFGetTotalSpace(Vcb);
-        Vcb->FreeAllocUnits = Buffer->AvailableAllocationUnits.QuadPart = UDFGetFreeSpace(Vcb);
-        Vcb->BitmapModified = FALSE;
-    }
-    else
-    {
-        Buffer->TotalAllocationUnits.QuadPart = Vcb->TotalAllocUnits;
-        Buffer->AvailableAllocationUnits.QuadPart = Vcb->FreeAllocUnits;
-    }
-    Vcb->LowFreeSpace = (Vcb->FreeAllocUnits < 16384);
-    if (!Buffer->TotalAllocationUnits.QuadPart)
-        Buffer->TotalAllocationUnits.QuadPart = max(1, Vcb->FSBM_BitCount);
+    UDFGetFsAllocationInfo(Vcb,
+                           &Buffer->TotalAllocationUnits.QuadPart,
+                           &Buffer->AvailableAllocationUnits.QuadPart);
+    Vcb->LowFreeSpace = Vcb->FreeAllocUnits < 16384;
     Buffer->SectorsPerAllocationUnit = Vcb->SectorSize >> Vcb->SectorShift;
     Buffer->BytesPerSector = Vcb->SectorSize;
 
@@ -324,22 +307,11 @@ UDFQueryFsFullSizeInfo(IN PIRP_CONTEXT IrpContext,
     PAGED_CODE();
 
     UDFPrint(("  UDFQueryFsFullSizeInfo: \n"));
-    //  Fill in the output buffer.
-    if (Vcb->BitmapModified)
-    {
-        Vcb->TotalAllocUnits = Buffer->TotalAllocationUnits.QuadPart = UDFGetTotalSpace(Vcb);
-        Vcb->FreeAllocUnits = Buffer->CallerAvailableAllocationUnits.QuadPart =
-            Buffer->ActualAvailableAllocationUnits.QuadPart = UDFGetFreeSpace(Vcb);
-        Vcb->BitmapModified = FALSE;
-    }
-    else
-    {
-        Buffer->TotalAllocationUnits.QuadPart = Vcb->TotalAllocUnits;
-        Buffer->CallerAvailableAllocationUnits.QuadPart =
-            Buffer->ActualAvailableAllocationUnits.QuadPart = Vcb->FreeAllocUnits;
-    }
-    if (!Buffer->TotalAllocationUnits.QuadPart)
-        Buffer->TotalAllocationUnits.QuadPart = max(1, Vcb->FSBM_BitCount);
+    UDFGetFsAllocationInfo(Vcb,
+                           &Buffer->TotalAllocationUnits.QuadPart,
+                           &Buffer->CallerAvailableAllocationUnits.QuadPart);
+    Buffer->ActualAvailableAllocationUnits.QuadPart =
+        Buffer->CallerAvailableAllocationUnits.QuadPart;
     Buffer->SectorsPerAllocationUnit = Vcb->SectorSize >> Vcb->SectorShift;
     Buffer->BytesPerSector = Vcb->SectorSize;
 
@@ -545,13 +517,11 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
                                     Vcb,
                                     (PFILE_FS_LABEL_INFORMATION)Irp->AssociatedIrp.SystemBuffer,
                                     &Length);
-                Irp->IoStatus.Information = 0;
                 break;
 
             default:
 
                 Status = STATUS_INVALID_DEVICE_REQUEST;
-                Irp->IoStatus.Information = 0;
                 break;
         }
 

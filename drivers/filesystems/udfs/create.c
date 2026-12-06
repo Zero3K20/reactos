@@ -183,6 +183,27 @@ UDFUndoFcbOpen(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PFCB Fcb, IN PFILE_OB
     }
 }
 
+static NTSTATUS
+UDFValidateExistingTargetType(IN BOOLEAN IsDirectory,
+                              IN BOOLEAN NonDirectoryFile,
+                              IN BOOLEAN DirectoryFile,
+                              IN BOOLEAN TrailingBackslash,
+                              IN ULONG CreateDisposition)
+{
+    if (IsDirectory)
+    {
+        if (NonDirectoryFile || CreateDisposition == FILE_SUPERSEDE ||
+            CreateDisposition == FILE_OVERWRITE || CreateDisposition == FILE_OVERWRITE_IF)
+            return STATUS_FILE_IS_A_DIRECTORY;
+    }
+    else if (DirectoryFile || TrailingBackslash)
+    {
+        return STATUS_NOT_A_DIRECTORY;
+    }
+
+    return STATUS_SUCCESS;
+}
+
 /*************************************************************************
 *
 * Function: UDFOpenExistingFcb()
@@ -1736,22 +1757,14 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
             LastGoodFileInfo = PtrNewFcb->FileInfo;
 
             // Validate file/directory type against caller's request
-            if (PtrNewFcb->FcbState & UDF_FCB_DIRECTORY)
-            {
-                if (NonDirectoryFile || (CreateDisposition == FILE_SUPERSEDE) ||
-                    (CreateDisposition == FILE_OVERWRITE) ||
-                    (CreateDisposition == FILE_OVERWRITE_IF))
-                {
-                    try_return(Status = STATUS_FILE_IS_A_DIRECTORY);
-                }
-            }
-            else
-            {
-                if (DirectoryFile)
-                {
-                    try_return(Status = STATUS_NOT_A_DIRECTORY);
-                }
-            }
+            Status = UDFValidateExistingTargetType(
+                !!(PtrNewFcb->FcbState & UDF_FCB_DIRECTORY),
+                NonDirectoryFile,
+                DirectoryFile,
+                FALSE,
+                CreateDisposition);
+            if (!NT_SUCCESS(Status))
+                try_return(Status);
             if (CreateDisposition == FILE_CREATE)
             {
                 try_return(Status = STATUS_OBJECT_NAME_COLLISION);
@@ -1928,22 +1941,14 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                             OldRelatedFileInfo = RelatedFileInfo;
 
                             // Validate file/directory type against caller's request
-                            if (PtrNewFcb->FcbState & UDF_FCB_DIRECTORY)
-                            {
-                                if (NonDirectoryFile || (CreateDisposition == FILE_SUPERSEDE) ||
-                                    (CreateDisposition == FILE_OVERWRITE) ||
-                                    (CreateDisposition == FILE_OVERWRITE_IF))
-                                {
-                                    try_return(Status = STATUS_FILE_IS_A_DIRECTORY);
-                                }
-                            }
-                            else
-                            {
-                                if (DirectoryFile)
-                                {
-                                    try_return(Status = STATUS_NOT_A_DIRECTORY);
-                                }
-                            }
+                            Status = UDFValidateExistingTargetType(
+                                !!(PtrNewFcb->FcbState & UDF_FCB_DIRECTORY),
+                                NonDirectoryFile,
+                                DirectoryFile,
+                                FALSE,
+                                CreateDisposition);
+                            if (!NT_SUCCESS(Status))
+                                try_return(Status);
                             if (CreateDisposition == FILE_CREATE)
                             {
                                 try_return(Status = STATUS_OBJECT_NAME_COLLISION);
@@ -2901,22 +2906,14 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
         {
             // Stream path — FCB already created in loop
             // Validate file/directory type against caller's request
-            if (PtrNewFcb->FcbState & UDF_FCB_DIRECTORY)
-            {
-                if (NonDirectoryFile || (CreateDisposition == FILE_SUPERSEDE) ||
-                    (CreateDisposition == FILE_OVERWRITE) ||
-                    (CreateDisposition == FILE_OVERWRITE_IF))
-                {
-                    try_return(Status = STATUS_FILE_IS_A_DIRECTORY);
-                }
-            }
-            else
-            {
-                if (FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_TRAIL_BACKSLASH) || DirectoryFile)
-                {
-                    try_return(Status = STATUS_NOT_A_DIRECTORY);
-                }
-            }
+            Status = UDFValidateExistingTargetType(
+                !!(PtrNewFcb->FcbState & UDF_FCB_DIRECTORY),
+                NonDirectoryFile,
+                DirectoryFile,
+                FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_TRAIL_BACKSLASH),
+                CreateDisposition);
+            if (!NT_SUCCESS(Status))
+                try_return(Status);
             if (CreateDisposition == FILE_CREATE)
             {
                 try_return(Status = STATUS_OBJECT_NAME_COLLISION);
@@ -2943,21 +2940,14 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
 
         {
             BOOLEAN IsDirectory = !!(DirContext.DirNdx->FileCharacteristics & FILE_DIRECTORY);
-            // Trailing backslash or DirectoryFile: target must be a directory
-            if ((FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_TRAIL_BACKSLASH) || DirectoryFile) &&
-                !IsDirectory)
-            {
-                try_return(Status = STATUS_NOT_A_DIRECTORY);
-            }
-            if (IsDirectory)
-            {
-                if (NonDirectoryFile || (CreateDisposition == FILE_SUPERSEDE) ||
-                    (CreateDisposition == FILE_OVERWRITE) ||
-                    (CreateDisposition == FILE_OVERWRITE_IF))
-                {
-                    try_return(Status = STATUS_FILE_IS_A_DIRECTORY);
-                }
-            }
+            Status = UDFValidateExistingTargetType(
+                IsDirectory,
+                NonDirectoryFile,
+                DirectoryFile,
+                FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_TRAIL_BACKSLASH),
+                CreateDisposition);
+            if (!NT_SUCCESS(Status))
+                try_return(Status);
         }
         // Metadata stream files (UDF 2.0) cannot be opened by name
         if (DirContext.DirNdx->FileCharacteristics & FILE_METADATA)

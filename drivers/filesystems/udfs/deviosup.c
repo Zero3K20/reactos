@@ -1235,6 +1235,13 @@ UDFWaitSync(_In_ PIRP_CONTEXT IrpContext)
 //  Completion routines
 // -----------------------------------------------------------------------
 
+static VOID
+UDFValidateIoCompletionLength(IN PIRP Irp, IN ULONG ExpectedByteCount)
+{
+    if (NT_SUCCESS(Irp->IoStatus.Status) && Irp->IoStatus.Information != ExpectedByteCount)
+        Irp->IoStatus.Status = STATUS_IO_DEVICE_ERROR;
+}
+
 /*************************************************************************
 *
 * Function: UDFSingleSyncCompletionRoutine()
@@ -1253,11 +1260,7 @@ UDFSingleSyncCompletionRoutine(_In_ PDEVICE_OBJECT DeviceObject,
 {
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (NT_SUCCESS(Irp->IoStatus.Status) &&
-        Irp->IoStatus.Information != ((PUDF_IO_CONTEXT)Context)->ExpectedByteCount)
-    {
-        Irp->IoStatus.Status = STATUS_IO_DEVICE_ERROR;
-    }
+    UDFValidateIoCompletionLength(Irp, ((PUDF_IO_CONTEXT)Context)->ExpectedByteCount);
     if (!NT_SUCCESS(Irp->IoStatus.Status))
     {
         Irp->IoStatus.Information = 0;
@@ -1294,11 +1297,7 @@ UDFSingleAsyncCompletionRoutine(_In_ PDEVICE_OBJECT DeviceObject,
     //  zero on error.
     //
 
-    if (NT_SUCCESS(Irp->IoStatus.Status) &&
-        Irp->IoStatus.Information != IoContext->ExpectedByteCount)
-    {
-        Irp->IoStatus.Status = STATUS_IO_DEVICE_ERROR;
-    }
+    UDFValidateIoCompletionLength(Irp, IoContext->ExpectedByteCount);
     Irp->IoStatus.Information = 0;
 
     if (NT_SUCCESS(Irp->IoStatus.Status))
@@ -1358,11 +1357,8 @@ UDFMultiSyncCompletionRoutine(_In_ PDEVICE_OBJECT DeviceObject,
 
     /* Our own stack retains this run's physical length while the lower
      * stack is used by the target device. Runs can complete out of order. */
-    if (NT_SUCCESS(Irp->IoStatus.Status) &&
-        Irp->IoStatus.Information != IoGetCurrentIrpStackLocation(Irp)->Parameters.Read.Length)
-    {
-        Irp->IoStatus.Status = STATUS_IO_DEVICE_ERROR;
-    }
+    UDFValidateIoCompletionLength(
+        Irp, IoGetCurrentIrpStackLocation(Irp)->Parameters.Read.Length);
     if (!NT_SUCCESS(Irp->IoStatus.Status))
     {
 

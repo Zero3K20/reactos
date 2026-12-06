@@ -122,6 +122,7 @@ UDFAttributesToNT(IN PDIR_INDEX_ITEM FileDirNdx, IN tag *FileEntry)
     USHORT Flags = 0;
     USHORT Type = 0;
     UCHAR FCharact = 0;
+    PFILE_ENTRY Entry;
 
     if (!FileEntry)
     {
@@ -130,22 +131,12 @@ UDFAttributesToNT(IN PDIR_INDEX_ITEM FileDirNdx, IN tag *FileEntry)
         ValidateFileInfo(FileDirNdx->FileInfo);
         FileEntry = FileDirNdx->FileInfo->Dloc->FileEntry;
     }
-    if (FileEntry->tagIdent == TID_FILE_ENTRY)
-    {
-        attr = ((PFILE_ENTRY)FileEntry)->permissions;
-        Flags = ((PFILE_ENTRY)FileEntry)->icbTag.flags;
-        Type = ((PFILE_ENTRY)FileEntry)->icbTag.fileType;
-        if (((PFILE_ENTRY)FileEntry)->fileLinkCount > 1)
-            FileDirNdx->FI_Flags |= UDF_FI_FLAG_LINKED;
-    }
-    else
-    {
-        attr = ((PEXTENDED_FILE_ENTRY)FileEntry)->permissions;
-        Flags = ((PEXTENDED_FILE_ENTRY)FileEntry)->icbTag.flags;
-        Type = ((PEXTENDED_FILE_ENTRY)FileEntry)->icbTag.fileType;
-        if (((PEXTENDED_FILE_ENTRY)FileEntry)->fileLinkCount > 1)
-            FileDirNdx->FI_Flags |= UDF_FI_FLAG_LINKED;
-    }
+    Entry = (PFILE_ENTRY)FileEntry;
+    attr = Entry->permissions;
+    Flags = Entry->icbTag.flags;
+    Type = Entry->icbTag.fileType;
+    if (Entry->fileLinkCount > 1)
+        FileDirNdx->FI_Flags |= UDF_FI_FLAG_LINKED;
     FCharact = FileDirNdx->FileCharacteristics;
 
     if (Flags & ICB_FLAG_SYSTEM)
@@ -184,6 +175,7 @@ UDFAttributesToUDF(IN PDIR_INDEX_ITEM FileDirNdx, IN tag *FileEntry, IN ULONG NT
     PUCHAR Type;
     PUCHAR FCharact;
     UCHAR OldCharacteristics;
+    PFILE_ENTRY Entry;
 
     NTAttr &= UDF_VALID_FILE_ATTRIBUTES;
 
@@ -196,18 +188,10 @@ UDFAttributesToUDF(IN PDIR_INDEX_ITEM FileDirNdx, IN tag *FileEntry, IN ULONG NT
         FileEntry = FileDirNdx->FileInfo->Dloc->FileEntry;
         FileDirNdx->FileInfo->Dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
     }
-    if (FileEntry->tagIdent == TID_FILE_ENTRY)
-    {
-        attr = &((PFILE_ENTRY)FileEntry)->permissions;
-        Flags = &((PFILE_ENTRY)FileEntry)->icbTag.flags;
-        Type = &((PFILE_ENTRY)FileEntry)->icbTag.fileType;
-    }
-    else
-    {
-        attr = &((PEXTENDED_FILE_ENTRY)FileEntry)->permissions;
-        Flags = &((PEXTENDED_FILE_ENTRY)FileEntry)->icbTag.flags;
-        Type = &((PEXTENDED_FILE_ENTRY)FileEntry)->icbTag.fileType;
-    }
+    Entry = (PFILE_ENTRY)FileEntry;
+    attr = &Entry->permissions;
+    Flags = &Entry->icbTag.flags;
+    Type = &Entry->icbTag.fileType;
     FCharact = &(FileDirNdx->FileCharacteristics);
     OldCharacteristics = *FCharact;
 

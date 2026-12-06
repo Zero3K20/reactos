@@ -34,26 +34,27 @@ NTSTATUS
 NTAPI
 UDFDevCtrlCompletionRoutine(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp, IN PVOID Contxt);
 
+static NTSTATUS
+UDFCompleteUnsupportedDvdControl(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
+{
+    UDFCompleteRequest(IrpContext, Irp, STATUS_NOT_IMPLEMENTED);
+    return STATUS_NOT_IMPLEMENTED;
+}
+
 NTSTATUS
 UDFDvdTransferKey(IN PIRP_CONTEXT IrpContext, IN PIRP Irp, IN PFCB Fcb)
 {
     // TODO: Impl
-    NTSTATUS Status = STATUS_NOT_IMPLEMENTED;
-
-    UDFCompleteRequest(IrpContext, Irp, Status);
-
-    return Status;
+    UNREFERENCED_PARAMETER(Fcb);
+    return UDFCompleteUnsupportedDvdControl(IrpContext, Irp);
 }
 
 NTSTATUS
 UDFDvdReadStructure(IN PIRP_CONTEXT IrpContext, IN PIRP Irp, IN PFCB Fcb)
 {
     // TODO: Impl
-    NTSTATUS Status = STATUS_NOT_IMPLEMENTED;
-
-    UDFCompleteRequest(IrpContext, Irp, Status);
-
-    return Status;
+    UNREFERENCED_PARAMETER(Fcb);
+    return UDFCompleteUnsupportedDvdControl(IrpContext, Irp);
 }
 
 BOOLEAN
@@ -79,6 +80,48 @@ UdfIsVolumeModifyingScsiOp(IN UCHAR OperationCode)
     }
 
     return FALSE;
+}
+
+static PCDB
+UDFGetScsiPassThroughCdb(IN PIRP Irp,
+                         IN PIO_STACK_LOCATION IrpSp,
+                         IN ULONG IoControlCode)
+{
+    BOOLEAN Extended = (IoControlCode == IOCTL_SCSI_PASS_THROUGH_EX ||
+                        IoControlCode == IOCTL_SCSI_PASS_THROUGH_DIRECT_EX);
+    ULONG InputBufferLength = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
+    PVOID SystemBuffer = Irp->AssociatedIrp.SystemBuffer;
+
+#if defined(_WIN64)
+    if (IoIs32bitProcess(Irp))
+    {
+        if (Extended)
+        {
+            if (InputBufferLength < sizeof(SCSI_PASS_THROUGH32_EX))
+                return NULL;
+
+            return (PCDB)((PSCSI_PASS_THROUGH32_EX)SystemBuffer)->Cdb;
+        }
+
+        if (InputBufferLength < sizeof(SCSI_PASS_THROUGH32))
+            return NULL;
+
+        return (PCDB)((PSCSI_PASS_THROUGH32)SystemBuffer)->Cdb;
+    }
+#endif
+
+    if (Extended)
+    {
+        if (InputBufferLength < sizeof(SCSI_PASS_THROUGH_EX))
+            return NULL;
+
+        return (PCDB)((PSCSI_PASS_THROUGH_EX)SystemBuffer)->Cdb;
+    }
+
+    if (InputBufferLength < sizeof(SCSI_PASS_THROUGH))
+        return NULL;
+
+    return (PCDB)((PSCSI_PASS_THROUGH)SystemBuffer)->Cdb;
 }
 
 NTSTATUS
@@ -291,73 +334,9 @@ UDFCommonDevControl(PIRP_CONTEXT IrpContext, PIRP Irp)
                 (Irp->AssociatedIrp.SystemBuffer != NULL))
             {
 
-                Cdb = NULL;
-
-                //  If this is a 32 bit application running on 64 bit then thunk the
-                //  input structures to grab the Cdb.
-
-#if defined(_WIN64)
-                if (IoIs32bitProcess(Irp))
-                {
-
-                    if ((IrpSp->Parameters.DeviceIoControl.IoControlCode ==
-                         IOCTL_SCSI_PASS_THROUGH) ||
-                        (IrpSp->Parameters.DeviceIoControl.IoControlCode ==
-                         IOCTL_SCSI_PASS_THROUGH_DIRECT))
-                    {
-
-                        if (IrpSp->Parameters.DeviceIoControl.InputBufferLength >=
-                            sizeof(SCSI_PASS_THROUGH32))
-                        {
-
-                            Cdb = (PCDB)((PSCSI_PASS_THROUGH32)(Irp->AssociatedIrp.SystemBuffer))
-                                      ->Cdb;
-                        }
-                    }
-                    else
-                    {
-
-                        if (IrpSp->Parameters.DeviceIoControl.InputBufferLength >=
-                            sizeof(SCSI_PASS_THROUGH32_EX))
-                        {
-
-                            Cdb = (PCDB)((PSCSI_PASS_THROUGH32_EX)(Irp->AssociatedIrp.SystemBuffer))
-                                      ->Cdb;
-                        }
-                    }
-                }
-                else
-                {
-#endif
-                    if ((IrpSp->Parameters.DeviceIoControl.IoControlCode ==
-                         IOCTL_SCSI_PASS_THROUGH) ||
-                        (IrpSp->Parameters.DeviceIoControl.IoControlCode ==
-                         IOCTL_SCSI_PASS_THROUGH_DIRECT))
-                    {
-
-                        if (IrpSp->Parameters.DeviceIoControl.InputBufferLength >=
-                            sizeof(SCSI_PASS_THROUGH))
-                        {
-
-                            Cdb =
-                                (PCDB)((PSCSI_PASS_THROUGH)(Irp->AssociatedIrp.SystemBuffer))->Cdb;
-                        }
-                    }
-                    else
-                    {
-
-                        if (IrpSp->Parameters.DeviceIoControl.InputBufferLength >=
-                            sizeof(SCSI_PASS_THROUGH_EX))
-                        {
-
-                            Cdb = (PCDB)((PSCSI_PASS_THROUGH_EX)(Irp->AssociatedIrp.SystemBuffer))
-                                      ->Cdb;
-                        }
-                    }
-
-#if defined(_WIN64)
-                }
-#endif
+                Cdb = UDFGetScsiPassThroughCdb(Irp,
+                                               IrpSp,
+                                               IrpSp->Parameters.DeviceIoControl.IoControlCode);
                 if (Cdb != NULL && UdfIsVolumeModifyingScsiOp(Cdb->AsByte[0]))
                 {
 

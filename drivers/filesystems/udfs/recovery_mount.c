@@ -237,37 +237,11 @@ static int
 UdfsRecoveryMountFlush(void *context)
 {
     UDFS_RECOVERY_MOUNT_IO *io = (UDFS_RECOVERY_MOUNT_IO *)context;
-    IO_STATUS_BLOCK iosb;
-    KEVENT event;
-    PIRP irp;
-    NTSTATUS status;
 
     UDFS_RECOVERY_COUNT(io, Flushes);
-    iosb.Status = STATUS_UNSUCCESSFUL;
-    iosb.Information = 0;
-    KeInitializeEvent(&event, NotificationEvent, FALSE);
-    irp = IoBuildSynchronousFsdRequest(IRP_MJ_FLUSH_BUFFERS,
-                                       io->Target,
-                                       NULL,
-                                       0,
-                                       NULL,
-                                       &event,
-                                       &iosb);
-    if (!irp)
-        return -1;
-    status = IoCallDriver(io->Target, irp);
-    if (status == STATUS_PENDING)
-    {
-        KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, NULL);
-        status = iosb.Status;
-    }
-    else if (NT_SUCCESS(status))
-    {
-        status = iosb.Status;
-    }
     /* A lower device that declines FLUSH cannot establish the required
      * bitmap-before-LVID persistence order. */
-    return NT_SUCCESS(status) ? 0 : -1;
+    return NT_SUCCESS(UDFBarrierFlushDevice(io->Target)) ? 0 : -1;
 }
 
 static void *

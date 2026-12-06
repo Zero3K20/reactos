@@ -2977,35 +2977,6 @@ UDFFindFreeFileId(IN PVCB Vcb, IN FILE_ID FileId)
 } // end UDFFindFreeFileId()
 
 NTSTATUS
-UDFStoreFileId(IN PVCB Vcb, IN PCCB Ccb, IN PUDF_FILE_INFO fi, IN FILE_ID FileId)
-{
-    LONG i;
-    NTSTATUS RC = STATUS_SUCCESS;
-
-    // NOTE: This function appears to be unused legacy code (no callers found).
-    // TODO: If ever used, need to add IrpContext parameter and use UDFBuildFullPathFromLcb
-    // to build the path from LCB instead of FCBName (which no longer exists).
-
-    if ((i = UDFFindFileId(Vcb, FileId)) == (-1))
-    {
-        if ((i = UDFFindFreeFileId(Vcb, FileId)) == (-1))
-            return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    else
-    {
-        return STATUS_SUCCESS;
-    }
-    Vcb->FileIdCache[i].Id = FileId;
-    Vcb->FileIdCache[i].IgnoreCase = BooleanFlagOn(Ccb->Flags, CCB_FLAG_IGNORE_CASE);
-
-    // TODO: Build path from LCB using UDFBuildFullPathFromLcb (requires IrpContext)
-    // For now, return error if this function is ever called
-    RC = STATUS_NOT_IMPLEMENTED;
-
-    return RC;
-} // end UDFStoreFileId()
-
-NTSTATUS
 UDFRemoveFileId(IN PVCB Vcb, IN FILE_ID FileId)
 {
     LONG i;

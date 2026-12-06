@@ -300,12 +300,19 @@ UDFCowIo(IN PIRP_CONTEXT IrpContext,
     uint32 lba, count, i, n, lbn, unit, offset, runEnd, end, dummy;
     BOOLEAN mirror, touches = FALSE, kick;
     int8 *p;
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+    LARGE_INTEGER start, finish, frequency;
+    uint32 dirtyUnits;
+#endif
 
     if (!Vcb->Cow || ((StartingOffset | ByteCount) & (Vcb->SectorSize - 1)) || !ByteCount)
         return FALSE;
     lba = (uint32)(StartingOffset >> Vcb->SectorShift);
     count = ByteCount >> Vcb->SectorShift;
 
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+    start = KeQueryPerformanceCounter(&frequency);
+#endif
     CowLock(Vcb, IsWrite);
     cow = Vcb->Cow;
     if (cow)
@@ -385,8 +392,23 @@ UDFCowIo(IN PIRP_CONTEXT IrpContext,
                        (IrpContext && FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH)));
     if (kick)
         KeSetEvent(&cow->Wake, IO_NO_INCREMENT, FALSE);
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+    dirtyUnits = cow->DirtyUnits;
+    finish = KeQueryPerformanceCounter(NULL);
+#endif
     CowUnlock(Vcb);
     *Status = status;
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+    UDFPrint(("UDF COW metadata %s: lba=%08lx blocks=%lu dirty_units=%lu "
+              "ticks=%I64d frequency=%I64d status=%08lx\n",
+              IsWrite ? "write" : "read",
+              lba,
+              count,
+              dirtyUnits,
+              finish.QuadPart - start.QuadPart,
+              frequency.QuadPart,
+              status));
+#endif
     return TRUE;
 }
 
@@ -610,6 +632,10 @@ UDFCowCheckpoint(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN ApplyAllFre
     PUDF_COW cow = Vcb->Cow;
     PUDF_COW_FREE ready;
     NTSTATUS status;
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+    LARGE_INTEGER start, finish, frequency;
+    uint32 dirtyUnits;
+#endif
 
     if (!cow)
         return STATUS_SUCCESS;
@@ -629,10 +655,28 @@ UDFCowCheckpoint(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN ApplyAllFre
     cow->Pending = NULL;
     UDFReleaseResource(&(Vcb->BitMapResource1));
 
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+    start = KeQueryPerformanceCounter(&frequency);
+#endif
     CowLock(Vcb, TRUE);
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+    dirtyUnits = cow->DirtyUnits;
+#endif
     status = CowCheckpointLocked(IrpContext, Vcb, cow);
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+    finish = KeQueryPerformanceCounter(NULL);
+#endif
     CowUnlock(Vcb);
 
+#if UDF_COW_DIAGNOSTICS && defined(UDF_DBG)
+    UDFPrint(("UDF COW checkpoint: dirty_units=%lu apply_all_frees=%u "
+              "ticks=%I64d frequency=%I64d status=%08lx\n",
+              dirtyUnits,
+              ApplyAllFrees,
+              finish.QuadPart - start.QuadPart,
+              frequency.QuadPart,
+              status));
+#endif
     if (NT_SUCCESS(status))
     {
         CowApplyFrees(Vcb, cow, ready);

@@ -130,6 +130,88 @@ UDFIsFastIoPossible(IN PFCB Fcb)
     return FastIoIsPossible;
 } // end UDFIsFastIoPossible()
 
+typedef enum _UDF_FAST_IO_INFORMATION_CLASS
+{
+    UdfFastIoBasicInformation,
+    UdfFastIoStandardInformation,
+    UdfFastIoNetworkInformation
+} UDF_FAST_IO_INFORMATION_CLASS;
+
+static BOOLEAN
+UDFFastIoQueryInformation(IN PFILE_OBJECT FileObject,
+                          IN PVOID Buffer,
+                          IN PIO_STATUS_BLOCK IoStatus,
+                          IN UDF_FAST_IO_INFORMATION_CLASS InformationClass)
+{
+    BOOLEAN ReturnedStatus = FALSE;
+    TYPE_OF_OPEN TypeOfOpen;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG InformationLength;
+    LONG Length;
+    PFCB Fcb;
+    PCCB Ccb;
+    BOOLEAN FcbAcquired = FALSE;
+    static const ULONG InformationLengths[] = {
+        sizeof(FILE_BASIC_INFORMATION),
+        sizeof(FILE_STANDARD_INFORMATION),
+        sizeof(FILE_NETWORK_OPEN_INFORMATION)};
+
+    if ((ULONG)InformationClass >= RTL_NUMBER_OF(InformationLengths))
+    {
+        NT_ASSERT(FALSE);
+        return FALSE;
+    }
+    InformationLength = InformationLengths[InformationClass];
+    Length = InformationLength;
+
+    TypeOfOpen = UDFDecodeFileObject(FileObject, &Fcb, &Ccb);
+    if ((TypeOfOpen != UserFileOpen) && (TypeOfOpen != UserDirectoryOpen))
+        return FALSE;
+
+    ASSERT_FCB(Fcb);
+    ASSERT_CCB(Ccb);
+
+    FsRtlEnterFileSystem();
+
+    _SEH2_TRY
+    {
+        FcbAcquired = UDFAcquireFcbShared(NULL, Fcb, TRUE);
+        if (FcbAcquired && UDFVerifyFcbOperation(NULL, Fcb, Ccb))
+        {
+            switch (InformationClass)
+            {
+                case UdfFastIoBasicInformation:
+                    Status = UDFGetBasicInformation(FileObject, Fcb, Buffer, &Length);
+                    break;
+                case UdfFastIoStandardInformation:
+                    Status = UDFGetStandardInformation(Fcb, Buffer, &Length);
+                    break;
+                case UdfFastIoNetworkInformation:
+                    Status = UDFGetNetworkInformation(Fcb, Buffer, &Length);
+                    break;
+                default:
+                    NT_ASSERT(FALSE);
+                    Status = STATUS_INVALID_PARAMETER;
+                    break;
+            }
+
+            ReturnedStatus = (Status == STATUS_SUCCESS);
+            IoStatus->Status = Status;
+            IoStatus->Information = ReturnedStatus ? InformationLength : 0;
+        }
+    }
+    _SEH2_FINALLY
+    {
+        if (FcbAcquired)
+            UDFReleaseFcb(NULL, Fcb);
+
+        FsRtlExitFileSystem();
+    }
+    _SEH2_END;
+
+    return ReturnedStatus;
+}
+
 /*************************************************************************
 *
 * Function: UDFFastIoQueryBasicInfo()
@@ -153,77 +235,12 @@ UDFFastIoQueryBasicInfo(IN PFILE_OBJECT FileObject,
                         OUT PIO_STATUS_BLOCK IoStatus,
                         IN PDEVICE_OBJECT DeviceObject)
 {
-    BOOLEAN ReturnedStatus = FALSE; // fast i/o failed/not allowed
-    TYPE_OF_OPEN TypeOfOpen;
-    NTSTATUS Status = STATUS_SUCCESS;
-    LONG Length = sizeof(FILE_BASIC_INFORMATION);
-    PFCB Fcb;
-    PCCB Ccb;
-    BOOLEAN FcbAcquired = FALSE;
-
-    // Decode the file object to find the type of open and the data
-    // structures.
-
-    TypeOfOpen = UDFDecodeFileObject(FileObject, &Fcb, &Ccb);
-
-    // We only support this request on user file or directory objects.
-
-    if ((TypeOfOpen != UserFileOpen) && (TypeOfOpen != UserDirectoryOpen))
-    {
-
-        return FALSE;
-    }
-
-    ASSERT_FCB(Fcb);
-    ASSERT_CCB(Ccb);
-
-    FsRtlEnterFileSystem();
-
-    // if the file is already opended we can satisfy this request
-    // immediately 'cause all the data we need must be cached
-    _SEH2_TRY
-    {
-
-        FcbAcquired = UDFAcquireFcbShared(NULL, Fcb, TRUE);
-
-        if (FcbAcquired)
-        {
-
-            // Verify FCB operation
-            if (UDFVerifyFcbOperation(NULL, Fcb, Ccb))
-            {
-
-                ReturnedStatus =
-                    ((Status = UDFGetBasicInformation(FileObject, Fcb, Buffer, &Length)) ==
-                     STATUS_SUCCESS);
-
-                IoStatus->Status = Status;
-
-                if (ReturnedStatus)
-                {
-                    IoStatus->Information = sizeof(FILE_BASIC_INFORMATION);
-                }
-                else
-                {
-                    IoStatus->Information = 0;
-                }
-            }
-        }
-    }
-    _SEH2_FINALLY
-    {
-
-        if (FcbAcquired)
-        {
-            UDFReleaseFcb(NULL, Fcb);
-            FcbAcquired = FALSE;
-        }
-
-        FsRtlExitFileSystem();
-    }
-    _SEH2_END;
-
-    return ReturnedStatus;
+    UNREFERENCED_PARAMETER(Wait);
+    UNREFERENCED_PARAMETER(DeviceObject);
+    return UDFFastIoQueryInformation(FileObject,
+                                     Buffer,
+                                     IoStatus,
+                                     UdfFastIoBasicInformation);
 } // end UDFFastIoQueryBasicInfo()
 
 /*************************************************************************
@@ -249,74 +266,12 @@ UDFFastIoQueryStdInfo(IN PFILE_OBJECT FileObject,
                       OUT PIO_STATUS_BLOCK IoStatus,
                       IN PDEVICE_OBJECT DeviceObject)
 {
-    BOOLEAN ReturnedStatus = FALSE; // fast i/o failed/not allowed
-    TYPE_OF_OPEN TypeOfOpen;
-    NTSTATUS Status = STATUS_SUCCESS;
-    LONG Length = sizeof(FILE_STANDARD_INFORMATION);
-    PFCB Fcb;
-    PCCB Ccb;
-    BOOLEAN FcbAcquired = FALSE;
-
-    // Decode the file object to find the type of open and the data
-    // structures.
-
-    TypeOfOpen = UDFDecodeFileObject(FileObject, &Fcb, &Ccb);
-
-    // We only support this request on user file or directory objects.
-
-    if ((TypeOfOpen != UserFileOpen) && (TypeOfOpen != UserDirectoryOpen))
-    {
-
-        return FALSE;
-    }
-
-    ASSERT_FCB(Fcb);
-    ASSERT_CCB(Ccb);
-
-    FsRtlEnterFileSystem();
-
-    _SEH2_TRY
-    {
-
-        FcbAcquired = UDFAcquireFcbShared(NULL, Fcb, TRUE);
-
-        if (FcbAcquired)
-        {
-
-            // Verify FCB operation
-            if (UDFVerifyFcbOperation(NULL, Fcb, Ccb))
-            {
-
-                ReturnedStatus =
-                    ((Status = UDFGetStandardInformation(Fcb, Buffer, &Length)) == STATUS_SUCCESS);
-
-                IoStatus->Status = Status;
-
-                if (ReturnedStatus)
-                {
-                    IoStatus->Information = sizeof(FILE_STANDARD_INFORMATION);
-                }
-                else
-                {
-                    IoStatus->Information = 0;
-                }
-            }
-        }
-    }
-    _SEH2_FINALLY
-    {
-
-        if (FcbAcquired)
-        {
-            UDFReleaseFcb(NULL, Fcb);
-            FcbAcquired = FALSE;
-        }
-
-        FsRtlExitFileSystem();
-    }
-    _SEH2_END;
-
-    return ReturnedStatus;
+    UNREFERENCED_PARAMETER(Wait);
+    UNREFERENCED_PARAMETER(DeviceObject);
+    return UDFFastIoQueryInformation(FileObject,
+                                     Buffer,
+                                     IoStatus,
+                                     UdfFastIoStandardInformation);
 } // end UDFFastIoQueryStdInfo()
 
 NTSTATUS
@@ -576,74 +531,12 @@ UDFFastIoQueryNetInfo(IN PFILE_OBJECT FileObject,
                       OUT PIO_STATUS_BLOCK IoStatus,
                       IN PDEVICE_OBJECT DeviceObject)
 {
-    BOOLEAN ReturnedStatus = FALSE; // fast i/o failed/not allowed
-    TYPE_OF_OPEN TypeOfOpen;
-    NTSTATUS Status = STATUS_SUCCESS;
-    LONG Length = sizeof(FILE_NETWORK_OPEN_INFORMATION);
-    PFCB Fcb;
-    PCCB Ccb;
-    BOOLEAN FcbAcquired = FALSE;
-
-    // Decode the file object to find the type of open and the data
-    // structures.
-
-    TypeOfOpen = UDFDecodeFileObject(FileObject, &Fcb, &Ccb);
-
-    // We only support this request on user file or directory objects.
-
-    if ((TypeOfOpen != UserFileOpen) && (TypeOfOpen != UserDirectoryOpen))
-    {
-
-        return FALSE;
-    }
-
-    ASSERT_FCB(Fcb);
-    ASSERT_CCB(Ccb);
-
-    FsRtlEnterFileSystem();
-
-    _SEH2_TRY
-    {
-
-        FcbAcquired = UDFAcquireFcbShared(NULL, Fcb, TRUE);
-
-        if (FcbAcquired)
-        {
-
-            // Verify FCB operation
-            if (UDFVerifyFcbOperation(NULL, Fcb, Ccb))
-            {
-
-                ReturnedStatus =
-                    ((Status = UDFGetNetworkInformation(Fcb, Buffer, &Length)) == STATUS_SUCCESS);
-
-                IoStatus->Status = Status;
-
-                if (ReturnedStatus)
-                {
-                    IoStatus->Information = sizeof(FILE_NETWORK_OPEN_INFORMATION);
-                }
-                else
-                {
-                    IoStatus->Information = 0;
-                }
-            }
-        }
-    }
-    _SEH2_FINALLY
-    {
-
-        if (FcbAcquired)
-        {
-            UDFReleaseFcb(NULL, Fcb);
-            FcbAcquired = FALSE;
-        }
-
-        FsRtlExitFileSystem();
-    }
-    _SEH2_END;
-
-    return ReturnedStatus;
+    UNREFERENCED_PARAMETER(Wait);
+    UNREFERENCED_PARAMETER(DeviceObject);
+    return UDFFastIoQueryInformation(FileObject,
+                                     Buffer,
+                                     IoStatus,
+                                     UdfFastIoNetworkInformation);
 } // end UDFFastIoQueryNetInfo()
 
 /*************************************************************************

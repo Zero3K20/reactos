@@ -305,6 +305,7 @@ void __fastcall UDFCompressUnicode(IN PUNICODE_STRING UName,
         }
     }
 
+    *_CS0 = NULL;
     CS0 = (uint8 *)MyAllocatePool__(NonPagedPool,
                                     *Length = (((compID == UDF_COMP_ID_8) ? 1 : 2) * len + 1));
     if (!CS0)
@@ -618,8 +619,7 @@ UDFBuildFileIdent(IN PVCB Vcb,
     }
     else if (Nlen > UDF_NAME_LEN)
     {
-        if (CS0)
-            MyFreePool__(CS0);
+        MyFreePool__(CS0);
         return STATUS_OBJECT_NAME_INVALID;
     }
     // allocate memory for FI
@@ -627,8 +627,7 @@ UDFBuildFileIdent(IN PVCB Vcb,
     FileId = (PFILE_IDENT_DESC)MyAllocatePoolTag__(NonPagedPool, l, MEM_FID_TAG);
     if (!FileId)
     {
-        if (CS0)
-            MyFreePool__(CS0);
+        MyFreePool__(CS0);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     // fill FI structure
@@ -642,8 +641,7 @@ UDFBuildFileIdent(IN PVCB Vcb,
     *_FileId = FileId;
     *FileIdLen = l;
 
-    if (CS0)
-        MyFreePool__(CS0);
+    MyFreePool__(CS0);
     return STATUS_SUCCESS;
 } // end UDFBuildFileIdent()
 
@@ -4259,12 +4257,6 @@ UDFCreateFile__(IN PIRP_CONTEXT IrpContext,
         /* UDFBuildFileEntry zeroes its sector-sized buffer.  UDFFlushFE below
            writes the complete in-ICB FE sector, including its zero tail, so
            a separate zero-sector write here is immediately overwritten. */
-#if 0
-        if ((i >= 2) && (DirNdx->FName.Buffer[0] == L'.')) {
-            BrutePoint();
-        }
-#endif
-
 #ifdef UDF_CHECK_DISK_ALLOCATION
         if (/*FileInfo->Fcb &&*/
             (Vcb->BitmapFcb ? UDFIsBitmapBitFree(Vcb,
@@ -4813,15 +4805,10 @@ UDFRenameMoveFile__(IN PIRP_CONTEXT IrpContext,
             // allocate memory for FI
             DirNdx2 = UDFDirIndex(DirInfo2->Dloc->DirIndex, j);
             IUl = DirNdx2->FileInfo->FileIdent->lengthOfImpUse;
-#if 0
-            l = (sizeof(FILE_IDENT_DESC) + Nlen + IUl + 3) & ~((uint32)3);
-#endif
-
             RtlCopyMemory(((uint8 *)(DirNdx2->FileInfo->FileIdent + 1)) + IUl, CS0, Nlen);
             RtlCopyMemory(DirNdx2->FName.Buffer, fn->Buffer, fn->Length);
 
-            if (CS0)
-                MyFreePool__(CS0);
+            MyFreePool__(CS0);
 
             DirNdx2->FI_Flags |= UDF_FI_FLAG_FI_MODIFIED;
             UDFBuildHashEntry(Vcb, &(DirNdx2->FName), &(DirNdx2->hashes), HASH_ALL);
@@ -8160,24 +8147,6 @@ UDFRecordVATInternal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT int8 **OldOut,
 
     RtlCopyMemory(New + Offset, Vat, VatLen);
     //
-    if (VatFileInfo->Dloc->FileEntry->tagIdent == TID_EXTENDED_FILE_ENTRY)
-    {
-        eID = &(((PEXTENDED_FILE_ENTRY)(VatFileInfo->Dloc->FileEntry))->impIdent);
-    }
-    else
-    {
-        eID = &(((PFILE_ENTRY)(VatFileInfo->Dloc->FileEntry))->impIdent);
-    }
-
-#if 0
-    UDFSetEntityID_imp(eID, UDF_ID_DEVELOPER);
-#endif
-
-    /*    RtlCopyMemory((int8*)&(eID->ident), UDF_ID_DEVELOPER, sizeof(UDF_ID_DEVELOPER) );
-    iis = (impIdentSuffix*)&(eID->identSuffix);
-    iis->OSClass = UDF_OS_CLASS_WINNT;
-    iis->OSIdent = UDF_OS_ID_WINNT;*/
-
     VatFileInfo->Dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
     // drop VAT
     DbgFreePool(Vat);

@@ -253,30 +253,9 @@ UDFUserFsCtrlRequest(PIRP_CONTEXT IrpContext, PIRP Irp)
     switch (IrpSp->Parameters.FileSystemControl.FsControlCode)
     {
 
-        case FSCTL_REQUEST_OPLOCK_LEVEL_1:
-        case FSCTL_REQUEST_OPLOCK_LEVEL_2:
-        case FSCTL_REQUEST_BATCH_OPLOCK:
-        case FSCTL_OPLOCK_BREAK_ACKNOWLEDGE:
-        case FSCTL_OPBATCH_ACK_CLOSE_PENDING:
-        case FSCTL_OPLOCK_BREAK_NOTIFY:
-        case FSCTL_OPLOCK_BREAK_ACK_NO_2:
-        case FSCTL_REQUEST_FILTER_OPLOCK:
-
-            //RC = UDFOplockRequest( IrpContext, Irp );
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-            RC = STATUS_INVALID_DEVICE_REQUEST;
-            break;
-
         case FSCTL_INVALIDATE_VOLUMES:
 
             RC = UDFInvalidateVolumes(IrpContext, Irp);
-            break;
-
-        case FSCTL_MARK_VOLUME_DIRTY:
-
-            //RC = UDFMarkVolumeDirty(IrpContext, Irp);
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-            RC = STATUS_INVALID_DEVICE_REQUEST;
             break;
 
         case FSCTL_IS_VOLUME_DIRTY:
@@ -326,16 +305,18 @@ UDFUserFsCtrlRequest(PIRP_CONTEXT IrpContext, PIRP Irp)
             RC = UDFGetRetrievalPointers(IrpContext, Irp);
             break;
 
+        case FSCTL_REQUEST_OPLOCK_LEVEL_1:
+        case FSCTL_REQUEST_OPLOCK_LEVEL_2:
+        case FSCTL_REQUEST_BATCH_OPLOCK:
+        case FSCTL_OPLOCK_BREAK_ACKNOWLEDGE:
+        case FSCTL_OPBATCH_ACK_CLOSE_PENDING:
+        case FSCTL_OPLOCK_BREAK_NOTIFY:
+        case FSCTL_OPLOCK_BREAK_ACK_NO_2:
+        case FSCTL_REQUEST_FILTER_OPLOCK:
+        case FSCTL_MARK_VOLUME_DIRTY:
         case FSCTL_MOVE_FILE:
-
-            //RC = UDFMoveFile(IrpContext, Irp);
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-            RC = STATUS_INVALID_DEVICE_REQUEST;
-            break;
-
         case FSCTL_MARK_HANDLE:
 
-            //RC = UDFMarkHandle(IrpContext, Irp);
             UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
             RC = STATUS_INVALID_DEVICE_REQUEST;
             break;
@@ -1532,6 +1513,22 @@ dismount_done:
     return Status;
 } // end UDFDismountVolume()
 
+static VOID
+UDFProbeUserBuffers(IN PIRP Irp, IN PVOID OutputBuffer)
+{
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+
+    if (Irp->RequestorMode != KernelMode)
+    {
+        ProbeForRead(IrpSp->Parameters.FileSystemControl.Type3InputBuffer,
+                     IrpSp->Parameters.FileSystemControl.InputBufferLength,
+                     sizeof(UCHAR));
+        ProbeForWrite(OutputBuffer,
+                      IrpSp->Parameters.FileSystemControl.OutputBufferLength,
+                      sizeof(UCHAR));
+    }
+}
+
 /*
 
     This routine returns the volume allocation bitmap.
@@ -1616,15 +1613,7 @@ UDFGetVolumeBitmap(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         _SEH2_TRY
         {
 
-            if (Irp->RequestorMode != KernelMode)
-            {
-
-                ProbeForRead(IrpSp->Parameters.FileSystemControl.Type3InputBuffer,
-                             InputBufferLength,
-                             sizeof(UCHAR));
-
-                ProbeForWrite(OutputBuffer, OutputBufferLength, sizeof(UCHAR));
-            }
+            UDFProbeUserBuffers(Irp, OutputBuffer);
 
             StartingLcn =
                 ((PSTARTING_LCN_INPUT_BUFFER)IrpSp->Parameters.FileSystemControl.Type3InputBuffer)
@@ -1817,13 +1806,7 @@ UDFGetRetrievalPointers(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
         _SEH2_TRY
         {
 
-            if (Irp->RequestorMode != KernelMode)
-            {
-                ProbeForRead(IrpSp->Parameters.FileSystemControl.Type3InputBuffer,
-                             InputBufferLength,
-                             sizeof(UCHAR));
-                ProbeForWrite(OutputBuffer, OutputBufferLength, sizeof(UCHAR));
-            }
+            UDFProbeUserBuffers(Irp, OutputBuffer);
             StartingVcn = InputBuffer->StartingVcn;
         }
         _SEH2_EXCEPT(Irp->RequestorMode != KernelMode ? EXCEPTION_EXECUTE_HANDLER
@@ -2011,6 +1994,10 @@ UDFInvalidateVolumes(_In_ PIRP_CONTEXT IrpContext, _In_ PIRP Irp)
 {
     NTSTATUS Status;
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    ULONG ExpectedBufferLength = sizeof(HANDLE);
+#ifdef _WIN64
+    BOOLEAN Is32BitProcess = FALSE;
+#endif
 
     UDFPrint(("UDFInvalidateVolumes\n"));
 
@@ -2038,29 +2025,27 @@ UDFInvalidateVolumes(_In_ PIRP_CONTEXT IrpContext, _In_ PIRP Irp)
 
     //  Try to get a pointer to the device object from the handle passed in.
 #ifdef _WIN64
-    if (IoIs32bitProcess(Irp))
+    Is32BitProcess = IoIs32bitProcess(Irp);
+    if (Is32BitProcess)
     {
-        if (IrpSp->Parameters.FileSystemControl.InputBufferLength != sizeof(UINT32))
-        {
+        ExpectedBufferLength = sizeof(UINT32);
+    }
+#endif
+    if (IrpSp->Parameters.FileSystemControl.InputBufferLength != ExpectedBufferLength)
+    {
+        UDFPrintErr(("UDFInvalidateVolumes: STATUS_INVALID_PARAMETER\n"));
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
 
-            UDFPrintErr(("UDFInvalidateVolumes: STATUS_INVALID_PARAMETER\n"));
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
-            return STATUS_INVALID_PARAMETER;
-        }
-
-        Handle = (HANDLE)LongToHandle((*(UINT32 *)Irp->AssociatedIrp.SystemBuffer));
+#ifdef _WIN64
+    if (Is32BitProcess)
+    {
+        Handle = (HANDLE)LongToHandle(*(UINT32 *)Irp->AssociatedIrp.SystemBuffer);
     }
     else
     {
 #endif
-        if (IrpSp->Parameters.FileSystemControl.InputBufferLength != sizeof(HANDLE))
-        {
-
-            UDFPrintErr(("UDFInvalidateVolumes: STATUS_INVALID_PARAMETER\n"));
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
-            return STATUS_INVALID_PARAMETER;
-        }
-
         Handle = *(HANDLE *)Irp->AssociatedIrp.SystemBuffer;
 #ifdef _WIN64
     }

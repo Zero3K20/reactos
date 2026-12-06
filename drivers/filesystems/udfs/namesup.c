@@ -178,17 +178,8 @@ UDFIsNameInExpression(IN PVCB Vcb,
     // we try to open file by LFN by default
     if (DosOpen)
         (*DosOpen) = FALSE;
-    //  If there are wildcards in the expression then we call the
-    //  appropriate FsRtlRoutine.
-    if (ContainsWC)
-    {
-        Match = FsRtlIsNameInExpression(PtrSearchPattern, FileName, IgnoreCase, NULL);
-        //  Otherwise do a direct memory comparison for the name string.
-    }
-    else if (RtlCompareUnicodeString(FileName, PtrSearchPattern, IgnoreCase))
-    {
-        Match = FALSE;
-    }
+    Match = ContainsWC ? FsRtlIsNameInExpression(PtrSearchPattern, FileName, IgnoreCase, NULL)
+                       : !RtlCompareUnicodeString(FileName, PtrSearchPattern, IgnoreCase);
 
     if (Match)
         return TRUE;
@@ -209,15 +200,8 @@ UDFIsNameInExpression(IN PVCB Vcb,
     // PtrSearchPattern is upcased if we are called with IgnoreCase=TRUE
     // the alias is always upcased
     // thus, we can use case-sensetive compare here to improve performance
-    if (ContainsWC)
-    {
-        Match = FsRtlIsNameInExpression(PtrSearchPattern, &ShortName, FALSE, NULL);
-        //  Otherwise do a direct memory comparison for the name string.
-    }
-    else if (!RtlCompareUnicodeString(&ShortName, PtrSearchPattern, FALSE))
-    {
-        Match = TRUE;
-    }
+    Match = ContainsWC ? FsRtlIsNameInExpression(PtrSearchPattern, &ShortName, FALSE, NULL)
+                       : !RtlCompareUnicodeString(&ShortName, PtrSearchPattern, FALSE);
     if (DosOpen && Match)
     {
         // remember that we've opened file by SFN

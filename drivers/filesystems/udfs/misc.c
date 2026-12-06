@@ -944,6 +944,118 @@ Return Value:
 
 /*************************************************************************
 *
+* Function: UDFDispatchIrp()
+*
+* Description:
+*   Dispatch an IRP to its common handler.
+*
+*************************************************************************/
+NTSTATUS
+UDFDispatchIrp(PIRP_CONTEXT IrpContext, PIRP Irp, BOOLEAN Fsp)
+{
+    NTSTATUS Status;
+
+    switch (IrpContext->MajorFunction)
+    {
+        case IRP_MJ_CREATE:
+            Status = UDFCommonCreate(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_CLOSE:
+            if (Fsp)
+            {
+                NT_ASSERT(FALSE);
+                Status = STATUS_SUCCESS;
+            }
+            else
+            {
+                Status = UDFCommonClose(IrpContext, Irp);
+            }
+            break;
+
+        case IRP_MJ_READ:
+            if (!Fsp && FlagOn(IrpContext->MinorFunction, IRP_MN_COMPLETE))
+                Status = UDFCompleteMdl(IrpContext, Irp);
+            else
+                Status = UDFCommonRead(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_WRITE:
+            if (!Fsp && FlagOn(IrpContext->MinorFunction, IRP_MN_COMPLETE))
+                Status = UDFCompleteMdl(IrpContext, Irp);
+            else
+                Status = UDFCommonWrite(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_QUERY_INFORMATION:
+            Status = UDFCommonQueryInfo(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_SET_INFORMATION:
+            Status = UDFCommonSetInfo(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_FLUSH_BUFFERS:
+        case IRP_MJ_SHUTDOWN:
+            if (Fsp)
+            {
+                Status = STATUS_INVALID_DEVICE_REQUEST;
+                UDFCompleteRequest(IrpContext, Irp, Status);
+            }
+            else if (IrpContext->MajorFunction == IRP_MJ_FLUSH_BUFFERS)
+            {
+                Status = UDFCommonFlush(IrpContext, Irp);
+            }
+            else
+            {
+                Status = UDFCommonShutdown(IrpContext, Irp);
+            }
+            break;
+
+        case IRP_MJ_QUERY_VOLUME_INFORMATION:
+            Status = UDFCommonQueryVolInfo(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_SET_VOLUME_INFORMATION:
+            Status = UDFCommonSetVolInfo(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_DIRECTORY_CONTROL:
+            Status = UDFCommonDirControl(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_FILE_SYSTEM_CONTROL:
+            Status = UDFCommonFsControl(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_DEVICE_CONTROL:
+            Status = UDFCommonDevControl(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_LOCK_CONTROL:
+            Status = UDFCommonLockControl(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_CLEANUP:
+            Status = UDFCommonCleanup(IrpContext, Irp);
+            break;
+
+        case IRP_MJ_PNP:
+            if (Fsp)
+                NT_ASSERT(FALSE);
+            Status = UDFCommonPnp(IrpContext, Irp);
+            break;
+
+        default:
+            Status = STATUS_INVALID_DEVICE_REQUEST;
+            UDFCompleteRequest(IrpContext, Irp, Status);
+    }
+
+    return Status;
+}
+
+/*************************************************************************
+*
 * Function: UDFFspDispatch()
 *
 * Description:
@@ -1018,87 +1130,7 @@ UDFFspDispatch(IN PVOID Context // actually is a pointer to IRPContext structure
                 Irp->IoStatus.Status = STATUS_SUCCESS;
                 Irp->IoStatus.Information = 0;
 
-                // Case on the major irp code.
-
-                switch (IrpContext->MajorFunction)
-                {
-
-                    case IRP_MJ_CREATE:
-
-                        Status = UDFCommonCreate(IrpContext, Irp);
-                        break;
-
-                    case IRP_MJ_DEVICE_CONTROL:
-
-                        Status = UDFCommonDevControl(IrpContext, Irp);
-                        break;
-
-                    case IRP_MJ_READ:
-
-                        Status = UDFCommonRead(IrpContext, Irp);
-                        break;
-
-                    case IRP_MJ_WRITE:
-
-                        Status = UDFCommonWrite(IrpContext, Irp);
-                        break;
-
-                    case IRP_MJ_CLEANUP:
-
-                        Status = UDFCommonCleanup(IrpContext, Irp);
-                        break;
-
-                    case IRP_MJ_CLOSE:
-
-                        NT_ASSERT(FALSE);
-                        break;
-
-                    case IRP_MJ_DIRECTORY_CONTROL:
-
-                        Status = UDFCommonDirControl(IrpContext, Irp);
-                        break;
-
-                    case IRP_MJ_FILE_SYSTEM_CONTROL:
-
-                        Status = UDFCommonFsControl(IrpContext, Irp);
-                        break;
-
-                    case IRP_MJ_LOCK_CONTROL:
-
-                        Status = UDFCommonLockControl(IrpContext, Irp);
-                        break;
-
-                    case IRP_MJ_PNP:
-
-                        NT_ASSERT(FALSE);
-                        Status = UDFCommonPnp(IrpContext, Irp);
-                        break;
-
-                    case IRP_MJ_QUERY_INFORMATION:
-
-                        Status = UDFCommonQueryInfo(IrpContext, Irp);
-                        break;
-
-                    case IRP_MJ_SET_INFORMATION:
-
-                        Status = UDFCommonSetInfo(IrpContext, Irp);
-                        break;
-
-                    case IRP_MJ_QUERY_VOLUME_INFORMATION:
-
-                        Status = UDFCommonQueryVolInfo(IrpContext, Irp);
-                        break;
-
-                    case IRP_MJ_SET_VOLUME_INFORMATION:
-
-                        Status = UDFCommonSetVolInfo(IrpContext, Irp);
-                        break;
-
-                    default:
-
-                        Status = STATUS_INVALID_DEVICE_REQUEST;
-                        UDFCompleteRequest(IrpContext, Irp, Status);
-                }
+                Status = UDFDispatchIrp(IrpContext, Irp, TRUE);
             }
             _SEH2_EXCEPT(UDFExceptionFilter(IrpContext, _SEH2_GetExceptionInformation()))
             {
