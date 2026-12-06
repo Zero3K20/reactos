@@ -151,22 +151,17 @@ UDFFastIoQueryInformation(IN PFILE_OBJECT FileObject,
     PFCB Fcb;
     PCCB Ccb;
     BOOLEAN FcbAcquired = FALSE;
+    static const ULONG InformationLengths[] = {
+        sizeof(FILE_BASIC_INFORMATION),
+        sizeof(FILE_STANDARD_INFORMATION),
+        sizeof(FILE_NETWORK_OPEN_INFORMATION)};
 
-    switch (InformationClass)
+    if ((ULONG)InformationClass >= RTL_NUMBER_OF(InformationLengths))
     {
-        case UdfFastIoBasicInformation:
-            InformationLength = sizeof(FILE_BASIC_INFORMATION);
-            break;
-        case UdfFastIoStandardInformation:
-            InformationLength = sizeof(FILE_STANDARD_INFORMATION);
-            break;
-        case UdfFastIoNetworkInformation:
-            InformationLength = sizeof(FILE_NETWORK_OPEN_INFORMATION);
-            break;
-        default:
-            NT_ASSERT(FALSE);
-            return FALSE;
+        NT_ASSERT(FALSE);
+        return FALSE;
     }
+    InformationLength = InformationLengths[InformationClass];
     Length = InformationLength;
 
     TypeOfOpen = UDFDecodeFileObject(FileObject, &Fcb, &Ccb);
