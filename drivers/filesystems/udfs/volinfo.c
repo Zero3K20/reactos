@@ -257,6 +257,24 @@ UDFQueryFsVolumeInfo(IN PIRP_CONTEXT IrpContext,
     return Status;
 } // end UDFQueryFsVolumeInfo()
 
+static VOID
+UDFGetFsAllocationInfo(IN PVCB Vcb,
+                       OUT PLONGLONG TotalAllocationUnits,
+                       OUT PLONGLONG AvailableAllocationUnits)
+{
+    if (Vcb->BitmapModified)
+    {
+        Vcb->TotalAllocUnits = UDFGetTotalSpace(Vcb);
+        Vcb->FreeAllocUnits = UDFGetFreeSpace(Vcb);
+        Vcb->BitmapModified = FALSE;
+    }
+
+    *TotalAllocationUnits = Vcb->TotalAllocUnits;
+    *AvailableAllocationUnits = Vcb->FreeAllocUnits;
+    if (!*TotalAllocationUnits)
+        *TotalAllocationUnits = max(1, Vcb->FSBM_BitCount);
+}
+
 /*
     This routine implements the query volume size call.
 
@@ -277,21 +295,10 @@ UDFQueryFsSizeInfo(IN PIRP_CONTEXT IrpContext,
     PAGED_CODE();
 
     UDFPrint(("  UDFQueryFsSizeInfo: \n"));
-    //  Fill in the output buffer.
-    if (Vcb->BitmapModified)
-    {
-        Vcb->TotalAllocUnits = Buffer->TotalAllocationUnits.QuadPart = UDFGetTotalSpace(Vcb);
-        Vcb->FreeAllocUnits = Buffer->AvailableAllocationUnits.QuadPart = UDFGetFreeSpace(Vcb);
-        Vcb->BitmapModified = FALSE;
-    }
-    else
-    {
-        Buffer->TotalAllocationUnits.QuadPart = Vcb->TotalAllocUnits;
-        Buffer->AvailableAllocationUnits.QuadPart = Vcb->FreeAllocUnits;
-    }
-    Vcb->LowFreeSpace = (Vcb->FreeAllocUnits < 16384);
-    if (!Buffer->TotalAllocationUnits.QuadPart)
-        Buffer->TotalAllocationUnits.QuadPart = max(1, Vcb->FSBM_BitCount);
+    UDFGetFsAllocationInfo(Vcb,
+                           &Buffer->TotalAllocationUnits.QuadPart,
+                           &Buffer->AvailableAllocationUnits.QuadPart);
+    Vcb->LowFreeSpace = Vcb->FreeAllocUnits < 16384;
     Buffer->SectorsPerAllocationUnit = Vcb->SectorSize >> Vcb->SectorShift;
     Buffer->BytesPerSector = Vcb->SectorSize;
 
@@ -324,22 +331,11 @@ UDFQueryFsFullSizeInfo(IN PIRP_CONTEXT IrpContext,
     PAGED_CODE();
 
     UDFPrint(("  UDFQueryFsFullSizeInfo: \n"));
-    //  Fill in the output buffer.
-    if (Vcb->BitmapModified)
-    {
-        Vcb->TotalAllocUnits = Buffer->TotalAllocationUnits.QuadPart = UDFGetTotalSpace(Vcb);
-        Vcb->FreeAllocUnits = Buffer->CallerAvailableAllocationUnits.QuadPart =
-            Buffer->ActualAvailableAllocationUnits.QuadPart = UDFGetFreeSpace(Vcb);
-        Vcb->BitmapModified = FALSE;
-    }
-    else
-    {
-        Buffer->TotalAllocationUnits.QuadPart = Vcb->TotalAllocUnits;
-        Buffer->CallerAvailableAllocationUnits.QuadPart =
-            Buffer->ActualAvailableAllocationUnits.QuadPart = Vcb->FreeAllocUnits;
-    }
-    if (!Buffer->TotalAllocationUnits.QuadPart)
-        Buffer->TotalAllocationUnits.QuadPart = max(1, Vcb->FSBM_BitCount);
+    UDFGetFsAllocationInfo(Vcb,
+                           &Buffer->TotalAllocationUnits.QuadPart,
+                           &Buffer->CallerAvailableAllocationUnits.QuadPart);
+    Buffer->ActualAvailableAllocationUnits.QuadPart =
+        Buffer->CallerAvailableAllocationUnits.QuadPart;
     Buffer->SectorsPerAllocationUnit = Vcb->SectorSize >> Vcb->SectorShift;
     Buffer->BytesPerSector = Vcb->SectorSize;
 
