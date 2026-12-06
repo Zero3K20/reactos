@@ -119,54 +119,28 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
 
         UDFVerifyVcb(IrpContext, Fcb->Vcb);
 
+#define UDF_QUERY_VOLUME_INFO(_Class, _BufferType, _Routine)                                     \
+    case _Class:                                                                                  \
+        Status = _Routine(IrpContext, Vcb, (_BufferType)Irp->AssociatedIrp.SystemBuffer, &Length); \
+        break
+
         switch (IrpSp->Parameters.QueryVolume.FsInformationClass)
         {
-
-            case FileFsVolumeInformation:
-
-                Status = UDFQueryFsVolumeInfo(IrpContext,
-                                              Vcb,
-                                              (PFILE_FS_VOLUME_INFORMATION)(Irp->AssociatedIrp
-                                                                                .SystemBuffer),
-                                              &Length);
-                break;
-
-            case FileFsSizeInformation:
-
-                Status =
-                    UDFQueryFsSizeInfo(IrpContext,
-                                       Vcb,
-                                       (PFILE_FS_SIZE_INFORMATION)(Irp->AssociatedIrp.SystemBuffer),
-                                       &Length);
-                break;
-
-            case FileFsDeviceInformation:
-
-                Status = UDFQueryFsDeviceInfo(IrpContext,
-                                              Vcb,
-                                              (PFILE_FS_DEVICE_INFORMATION)(Irp->AssociatedIrp
-                                                                                .SystemBuffer),
-                                              &Length);
-                break;
-
-            case FileFsAttributeInformation:
-
-                Status =
-                    UDFQueryFsAttributeInfo(IrpContext,
-                                            Vcb,
-                                            (PFILE_FS_ATTRIBUTE_INFORMATION)(Irp->AssociatedIrp
-                                                                                 .SystemBuffer),
-                                            &Length);
-                break;
-
-            case FileFsFullSizeInformation:
-
-                Status = UDFQueryFsFullSizeInfo(IrpContext,
-                                                Vcb,
-                                                (PFILE_FS_FULL_SIZE_INFORMATION)(Irp->AssociatedIrp
-                                                                                     .SystemBuffer),
-                                                &Length);
-                break;
+            UDF_QUERY_VOLUME_INFO(FileFsVolumeInformation,
+                                  PFILE_FS_VOLUME_INFORMATION,
+                                  UDFQueryFsVolumeInfo);
+            UDF_QUERY_VOLUME_INFO(FileFsSizeInformation,
+                                  PFILE_FS_SIZE_INFORMATION,
+                                  UDFQueryFsSizeInfo);
+            UDF_QUERY_VOLUME_INFO(FileFsDeviceInformation,
+                                  PFILE_FS_DEVICE_INFORMATION,
+                                  UDFQueryFsDeviceInfo);
+            UDF_QUERY_VOLUME_INFO(FileFsAttributeInformation,
+                                  PFILE_FS_ATTRIBUTE_INFORMATION,
+                                  UDFQueryFsAttributeInfo);
+            UDF_QUERY_VOLUME_INFO(FileFsFullSizeInformation,
+                                  PFILE_FS_FULL_SIZE_INFORMATION,
+                                  UDFQueryFsFullSizeInfo);
 
             default:
 
@@ -174,6 +148,8 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
                 Irp->IoStatus.Information = 0;
                 break;
         }
+
+#undef UDF_QUERY_VOLUME_INFO
 
         //  Set the information field to the number of bytes actually filled in
         Irp->IoStatus.Information = IrpSp->Parameters.QueryVolume.Length - Length;
