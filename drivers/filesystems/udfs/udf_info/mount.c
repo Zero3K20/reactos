@@ -39,6 +39,15 @@
 NTSTATUS
 __fastcall UDFSetDstring(IN PUNICODE_STRING UName, IN dstring *Dest, IN uint32 Length);
 
+static VOID
+UDFFreeSpaceBitmap(IN int8 *Bitmap, IN PEXTENT_INFO ExtInfo)
+{
+    if (Bitmap)
+        DbgFreePool(Bitmap);
+    if (ExtInfo->Mapping)
+        MyFreePool__(ExtInfo->Mapping);
+}
+
 /*
     This routine loads specified bitmap.
     It is also allocate space if the bitmap is not allocated.
@@ -288,14 +297,8 @@ UDFUpdateXSpaceBitmaps(IN PIRP_CONTEXT IrpContext,
          * preserve the disk-only FREE bits of pending unlink transactions. */
         if (Vcb->DeletePrefreeList)
         {
-            if (USBM)
-                DbgFreePool(USBM);
-            if (FSBM)
-                DbgFreePool(FSBM);
-            if (USBMExtInfo.Mapping)
-                MyFreePool__(USBMExtInfo.Mapping);
-            if (FSBMExtInfo.Mapping)
-                MyFreePool__(FSBMExtInfo.Mapping);
+            UDFFreeSpaceBitmap(USBM, &USBMExtInfo);
+            UDFFreeSpaceBitmap(FSBM, &FSBMExtInfo);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
         // try to recover insufficient resources
@@ -393,14 +396,8 @@ UDFUpdateXSpaceBitmaps(IN PIRP_CONTEXT IrpContext,
         status = UDFOverlayDeletePrefreePhysical(Vcb, upart_bm, fpart_bm, pend);
         if (!NT_SUCCESS(status))
         {
-            if (USBM)
-                DbgFreePool(USBM);
-            if (FSBM)
-                DbgFreePool(FSBM);
-            if (USBMExtInfo.Mapping)
-                MyFreePool__(USBMExtInfo.Mapping);
-            if (FSBMExtInfo.Mapping)
-                MyFreePool__(FSBMExtInfo.Mapping);
+            UDFFreeSpaceBitmap(USBM, &USBMExtInfo);
+            UDFFreeSpaceBitmap(FSBM, &FSBMExtInfo);
             return status;
         }
         // flush updates
@@ -411,8 +408,7 @@ UDFUpdateXSpaceBitmaps(IN PIRP_CONTEXT IrpContext,
                 UDFWriteExtent(IrpContext, Vcb, &USBMExtInfo, 0, USl, FALSE, USBM, &WrittenBytes);
             if (NT_SUCCESS(status) && WrittenBytes != USl)
                 status = STATUS_IO_DEVICE_ERROR;
-            DbgFreePool(USBM);
-            MyFreePool__(USBMExtInfo.Mapping);
+            UDFFreeSpaceBitmap(USBM, &USBMExtInfo);
         }
         if (FSBM)
         {
@@ -421,8 +417,7 @@ UDFUpdateXSpaceBitmaps(IN PIRP_CONTEXT IrpContext,
                 UDFWriteExtent(IrpContext, Vcb, &FSBMExtInfo, 0, FSl, FALSE, FSBM, &WrittenBytes);
             if (NT_SUCCESS(status2) && WrittenBytes != FSl)
                 status2 = STATUS_IO_DEVICE_ERROR;
-            DbgFreePool(FSBM);
-            MyFreePool__(FSBMExtInfo.Mapping);
+            UDFFreeSpaceBitmap(FSBM, &FSBMExtInfo);
         }
         else
         {
