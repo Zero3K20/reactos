@@ -305,6 +305,7 @@ void __fastcall UDFCompressUnicode(IN PUNICODE_STRING UName,
         }
     }
 
+    *_CS0 = NULL;
     CS0 = (uint8 *)MyAllocatePool__(NonPagedPool,
                                     *Length = (((compID == UDF_COMP_ID_8) ? 1 : 2) * len + 1));
     if (!CS0)
@@ -4820,8 +4821,7 @@ UDFRenameMoveFile__(IN PIRP_CONTEXT IrpContext,
             RtlCopyMemory(((uint8 *)(DirNdx2->FileInfo->FileIdent + 1)) + IUl, CS0, Nlen);
             RtlCopyMemory(DirNdx2->FName.Buffer, fn->Buffer, fn->Length);
 
-            if (CS0)
-                MyFreePool__(CS0);
+            MyFreePool__(CS0);
 
             DirNdx2->FI_Flags |= UDF_FI_FLAG_FI_MODIFIED;
             UDFBuildHashEntry(Vcb, &(DirNdx2->FName), &(DirNdx2->hashes), HASH_ALL);

@@ -996,14 +996,19 @@ UDFDispatchIrp(PIRP_CONTEXT IrpContext, PIRP Irp, BOOLEAN Fsp)
             break;
 
         case IRP_MJ_FLUSH_BUFFERS:
+        case IRP_MJ_SHUTDOWN:
             if (Fsp)
             {
                 Status = STATUS_INVALID_DEVICE_REQUEST;
                 UDFCompleteRequest(IrpContext, Irp, Status);
             }
-            else
+            else if (IrpContext->MajorFunction == IRP_MJ_FLUSH_BUFFERS)
             {
                 Status = UDFCommonFlush(IrpContext, Irp);
+            }
+            else
+            {
+                Status = UDFCommonShutdown(IrpContext, Irp);
             }
             break;
 
@@ -1039,18 +1044,6 @@ UDFDispatchIrp(PIRP_CONTEXT IrpContext, PIRP Irp, BOOLEAN Fsp)
             if (Fsp)
                 NT_ASSERT(FALSE);
             Status = UDFCommonPnp(IrpContext, Irp);
-            break;
-
-        case IRP_MJ_SHUTDOWN:
-            if (Fsp)
-            {
-                Status = STATUS_INVALID_DEVICE_REQUEST;
-                UDFCompleteRequest(IrpContext, Irp, Status);
-            }
-            else
-            {
-                Status = UDFCommonShutdown(IrpContext, Irp);
-            }
             break;
 
         default:
