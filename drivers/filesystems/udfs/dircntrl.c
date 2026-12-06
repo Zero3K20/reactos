@@ -93,9 +93,10 @@ UDFCommonDirControl(PIRP_CONTEXT IrpContext, PIRP Irp)
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
     FileObject = IrpSp->FileObject;
 
-    if (UDFDecodeFileObject(FileObject, &Fcb, &Ccb) != UserDirectoryOpen)
+    if (UDFDecodeFileObject(FileObject, &Fcb, &Ccb) != UserDirectoryOpen || !Fcb || !Ccb ||
+        !Fcb->Vcb || Fcb == Fcb->Vcb->VolumeDasdFcb ||
+        !(Fcb->FcbState & UDF_FCB_DIRECTORY))
     {
-
         UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
         return STATUS_INVALID_PARAMETER;
     }
@@ -105,14 +106,6 @@ UDFCommonDirControl(PIRP_CONTEXT IrpContext, PIRP Irp)
     ASSERT_CCB(Ccb);
     ASSERT_FCB(Fcb);
     ASSERT_VCB(Vcb);
-
-    // Validate the sent-in FCB
-    if ((Fcb == Fcb->Vcb->VolumeDasdFcb) || !(Fcb->FcbState & UDF_FCB_DIRECTORY))
-    {
-
-        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
-        return STATUS_INVALID_PARAMETER;
-    }
 
     UDFFlushTryBreak(Vcb);
 
