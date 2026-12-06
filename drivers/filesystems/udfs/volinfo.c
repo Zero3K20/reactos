@@ -545,13 +545,11 @@ _Requires_lock_held_(_Global_critical_region_) NTSTATUS
                                     Vcb,
                                     (PFILE_FS_LABEL_INFORMATION)Irp->AssociatedIrp.SystemBuffer,
                                     &Length);
-                Irp->IoStatus.Information = 0;
                 break;
 
             default:
 
                 Status = STATUS_INVALID_DEVICE_REQUEST;
-                Irp->IoStatus.Information = 0;
                 break;
         }
 
