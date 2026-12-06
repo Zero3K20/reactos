@@ -308,6 +308,66 @@ GetNextAllocDesc(IN PSHORT_AD AllocDesc, IN uint32 AllocDescsCount, IN uint32 Ex
     return NULL;
 }
 
+static PALLOC_EXT_DESC
+UDFReadAllocExtDesc(IN PIRP_CONTEXT IrpContext,
+                    IN PVCB Vcb,
+                    IN PEXTENT_AD AllocExt,
+                    IN uint32 Length,
+                    IN PEXTENT_INFO AllocLoc)
+{
+    PALLOC_EXT_DESC AllocDesc;
+    PEXTENT_MAP AllocMap;
+    EXTENT_INFO AllocExtInfo;
+
+    if (Length < sizeof(ALLOC_EXT_DESC))
+        return NULL;
+
+    AllocDesc = (PALLOC_EXT_DESC)MyAllocatePoolTag__(NonPagedPool, Length, MEM_ALLOCDESC_TAG);
+    if (!AllocDesc)
+        return NULL;
+
+    if (AllocExt->extLocation == LBA_OUT_OF_EXTENT)
+    {
+        UDFPrint(("bad address\n"));
+        MyFreePool__(AllocDesc);
+        return NULL;
+    }
+
+    AllocExtInfo.Mapping = AllocMap = UDFExtentToMapping(AllocExt);
+    AllocExtInfo.Length = Length;
+    AllocExtInfo.Offset = 0;
+    if (!AllocMap)
+    {
+        MyFreePool__(AllocDesc);
+        return NULL;
+    }
+
+    AllocLoc->Mapping = UDFMergeMappings(AllocLoc->Mapping, AllocMap);
+    if (!AllocLoc->Mapping || !NT_SUCCESS(UDFReadExtent(IrpContext,
+                                                        Vcb,
+                                                        &AllocExtInfo,
+                                                        0,
+                                                        Length,
+                                                        FALSE,
+                                                        (int8 *)AllocDesc)))
+    {
+        MyFreePool__(AllocMap);
+        MyFreePool__(AllocDesc);
+        return NULL;
+    }
+    MyFreePool__(AllocMap);
+
+    if (AllocDesc->descTag.tagIdent != TID_ALLOC_EXTENT_DESC ||
+        AllocDesc->lengthAllocDescs > Length - sizeof(ALLOC_EXT_DESC))
+    {
+        UDFPrint(("Invalid allocation extent descriptor\n"));
+        MyFreePool__(AllocDesc);
+        return NULL;
+    }
+
+    return AllocDesc;
+}
+
 /*
     This routine builds file mapping according to ShortAllocDesc (SHORT_AD)
     array
@@ -321,11 +381,9 @@ UDFShortAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
                            IN uint32 SubCallCount,
                            OUT PEXTENT_INFO AllocLoc)
 {
-    PEXTENT_MAP AllocMap;
     EXTENT_AD AllocExt;
     PALLOC_EXT_DESC NextAllocDesc = NULL;
     lb_addr locAddr;
-    EXTENT_INFO NextAllocLoc;
     BOOLEAN w2k_compat = FALSE;
 
     ExtPrint(("UDFShortAllocDescToMapping: len=%x\n", AllocDescsLength));
@@ -334,8 +392,6 @@ UDFShortAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
         return NULL;
 
     locAddr.partitionReferenceNum = (uint16)PartNum;
-
-    NextAllocLoc.Offset = 0;
 
     uint32 AllocDescsCount = AllocDescsLength / sizeof(SHORT_AD);
     uint32 AllocDescsIndex = 0;
@@ -384,69 +440,9 @@ UDFShortAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
                 NextAllocDesc = NULL;
             }
 
-            // read next frag of allocation descriptors if encountered
-            if (len < sizeof(ALLOC_EXT_DESC))
-            {
-                ASSERT(ExtentNext == Extent || ExtentNext == NULL);
-                MyFreePool__(Extent);
-                return NULL;
-            }
-
-            NextAllocDesc =
-                (PALLOC_EXT_DESC)MyAllocatePoolTag__(NonPagedPool, len, MEM_ALLOCDESC_TAG);
+            NextAllocDesc = UDFReadAllocExtDesc(IrpContext, Vcb, &AllocExt, len, AllocLoc);
             if (!NextAllocDesc)
             {
-                ASSERT(ExtentNext == Extent || ExtentNext == NULL);
-                MyFreePool__(Extent);
-                return NULL;
-            }
-
-            if (AllocExt.extLocation == LBA_OUT_OF_EXTENT)
-            {
-                UDFPrint(("bad address\n"));
-                MyFreePool__(NextAllocDesc);
-                ASSERT(ExtentNext == Extent || ExtentNext == NULL);
-                MyFreePool__(Extent);
-                return NULL;
-            }
-            NextAllocLoc.Mapping = AllocMap = UDFExtentToMapping(&AllocExt);
-            NextAllocLoc.Length = len;
-            if (!AllocMap)
-            {
-                MyFreePool__(NextAllocDesc);
-                ASSERT(ExtentNext == Extent || ExtentNext == NULL);
-                MyFreePool__(Extent);
-                return NULL;
-            }
-            AllocLoc->Mapping = UDFMergeMappings(AllocLoc->Mapping, AllocMap);
-            if (!AllocLoc->Mapping ||
-                // read this frag
-                !NT_SUCCESS(UDFReadExtent(IrpContext,
-                                          Vcb,
-                                          &NextAllocLoc,
-                                          0,
-                                          len,
-                                          FALSE,
-                                          (int8 *)NextAllocDesc)))
-            {
-                MyFreePool__(AllocMap);
-                MyFreePool__(NextAllocDesc);
-                ASSERT(ExtentNext == Extent || ExtentNext == NULL);
-                MyFreePool__(Extent);
-                return NULL;
-            }
-            MyFreePool__(AllocMap);
-            // check integrity
-            if ((NextAllocDesc->descTag.tagIdent != TID_ALLOC_EXTENT_DESC) ||
-                (NextAllocDesc->lengthAllocDescs > (len - sizeof(ALLOC_EXT_DESC))))
-            {
-                UDFPrint(("Integrity check failed\n"));
-                UDFPrint(
-                    ("NextAllocDesc->descTag.tagIdent = %x\n", NextAllocDesc->descTag.tagIdent));
-                UDFPrint(
-                    ("NextAllocDesc->lengthAllocDescs = %x\n", NextAllocDesc->lengthAllocDescs));
-                UDFPrint(("len = %x\n", len));
-                MyFreePool__(NextAllocDesc);
                 ASSERT(ExtentNext == Extent || ExtentNext == NULL);
                 MyFreePool__(Extent);
                 return NULL;
@@ -650,10 +646,9 @@ UDFLongAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
 {
     uint32 i, lim, l, len, type, Depth = SubCallCount;
     uint32 ResultBytes, ExtentBytes;
-    PEXTENT_MAP Extent = NULL, Result = NULL, Combined, AllocMap, Seen;
+    PEXTENT_MAP Extent = NULL, Result = NULL, Combined, Seen;
     EXTENT_AD AllocExt;
     PALLOC_EXT_DESC CurrentAllocDesc = NULL, NextAllocDesc = NULL;
-    EXTENT_INFO NextAllocLoc;
     BOOLEAN ContinueChain;
 
     /* AED chains may be much longer than a kernel stack permits recursion. */
@@ -673,8 +668,6 @@ UDFLongAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
 
         ContinueChain = FALSE;
         NextAllocDesc = NULL;
-        NextAllocLoc.Offset = 0;
-
         for (i = 0; i < lim; i++)
         {
             type = AllocDesc[i].extLength >> 30;
@@ -709,35 +702,9 @@ UDFLongAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
                     }
                 }
 
-                NextAllocDesc =
-                    (PALLOC_EXT_DESC)MyAllocatePoolTag__(NonPagedPool, len, MEM_ALLOCDESC_TAG);
+                NextAllocDesc = UDFReadAllocExtDesc(IrpContext, Vcb, &AllocExt, len, AllocLoc);
                 if (!NextAllocDesc)
                     goto fail;
-
-                NextAllocLoc.Mapping = AllocMap = UDFExtentToMapping(&AllocExt);
-                NextAllocLoc.Length = len;
-                if (!AllocMap)
-                    goto fail;
-                AllocLoc->Mapping = UDFMergeMappings(AllocLoc->Mapping, AllocMap);
-                if (!AllocLoc->Mapping || !NT_SUCCESS(UDFReadExtent(IrpContext,
-                                                                    Vcb,
-                                                                    &NextAllocLoc,
-                                                                    0,
-                                                                    len,
-                                                                    FALSE,
-                                                                    (int8 *)NextAllocDesc)))
-                {
-                    MyFreePool__(AllocMap);
-                    goto fail;
-                }
-                MyFreePool__(AllocMap);
-
-                if (NextAllocDesc->descTag.tagIdent != TID_ALLOC_EXTENT_DESC ||
-                    NextAllocDesc->lengthAllocDescs > len - sizeof(ALLOC_EXT_DESC))
-                {
-                    UDFPrint(("Invalid allocation extent descriptor\n"));
-                    goto fail;
-                }
                 ContinueChain = TRUE;
                 break;
             }
@@ -836,10 +803,9 @@ UDFExtAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
 {
     uint32 i, lim, l, len, type;
     //    uint32 BSh;
-    PEXTENT_MAP Extent, Extent2, AllocMap;
+    PEXTENT_MAP Extent, Extent2;
     EXTENT_AD AllocExt;
     PALLOC_EXT_DESC NextAllocDesc;
-    EXTENT_INFO NextAllocLoc;
 
     ExtPrint(("UDFExtAllocDescToMapping: len=%x\n", AllocDescLength));
 
@@ -852,8 +818,6 @@ UDFExtAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
     if (!Extent)
         return NULL;
 
-    NextAllocLoc.Offset = 0;
-
     for (i = 0; i < lim; i++)
     {
         type = AllocDesc[i].extLength >> 30;
@@ -864,60 +828,12 @@ UDFExtAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
                   len));
         if (type == EXTENT_NEXT_EXTENT_ALLOCDESC)
         {
-            // read next frag of allocation descriptors if encountered
-            if (len < sizeof(ALLOC_EXT_DESC))
-            {
-                MyFreePool__(Extent);
-                return NULL;
-            }
-            NextAllocDesc =
-                (PALLOC_EXT_DESC)MyAllocatePoolTag__(NonPagedPool, len, MEM_ALLOCDESC_TAG);
-            if (!NextAllocDesc)
-            {
-                MyFreePool__(Extent);
-                return NULL;
-            }
             // record information about this frag
             AllocExt.extLength = ALIGN_UP_BY(len, Vcb->SectorSize);
             AllocExt.extLocation = UDFPartLbaToPhys(Vcb, &(AllocDesc[i].extLocation));
-            if (AllocExt.extLocation == LBA_OUT_OF_EXTENT)
+            NextAllocDesc = UDFReadAllocExtDesc(IrpContext, Vcb, &AllocExt, len, AllocLoc);
+            if (!NextAllocDesc)
             {
-                UDFPrint(("bad address\n"));
-                MyFreePool__(NextAllocDesc);
-                MyFreePool__(Extent);
-                return NULL;
-            }
-            NextAllocLoc.Mapping = AllocMap = UDFExtentToMapping(&AllocExt);
-            NextAllocLoc.Length = len;
-            if (!AllocMap)
-            {
-                MyFreePool__(NextAllocDesc);
-                MyFreePool__(Extent);
-                return NULL;
-            }
-            AllocLoc->Mapping = UDFMergeMappings(AllocLoc->Mapping, AllocMap);
-            if (!AllocLoc->Mapping ||
-                // read this frag
-                !NT_SUCCESS(UDFReadExtent(IrpContext,
-                                          Vcb,
-                                          &NextAllocLoc,
-                                          0,
-                                          len,
-                                          FALSE,
-                                          (int8 *)NextAllocDesc)))
-            {
-                MyFreePool__(AllocMap);
-                MyFreePool__(NextAllocDesc);
-                MyFreePool__(Extent);
-                return NULL;
-            }
-            MyFreePool__(AllocMap);
-            // check integrity
-            if ((NextAllocDesc->descTag.tagIdent != TID_ALLOC_EXTENT_DESC) ||
-                (NextAllocDesc->lengthAllocDescs > (len - sizeof(ALLOC_EXT_DESC))))
-            {
-                UDFPrint(("Integrity check failed\n"));
-                MyFreePool__(NextAllocDesc);
                 MyFreePool__(Extent);
                 return NULL;
             }
