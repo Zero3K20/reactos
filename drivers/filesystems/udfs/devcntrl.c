@@ -34,26 +34,27 @@ NTSTATUS
 NTAPI
 UDFDevCtrlCompletionRoutine(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp, IN PVOID Contxt);
 
+static NTSTATUS
+UDFCompleteUnsupportedDvdControl(IN PIRP_CONTEXT IrpContext, IN PIRP Irp)
+{
+    UDFCompleteRequest(IrpContext, Irp, STATUS_NOT_IMPLEMENTED);
+    return STATUS_NOT_IMPLEMENTED;
+}
+
 NTSTATUS
 UDFDvdTransferKey(IN PIRP_CONTEXT IrpContext, IN PIRP Irp, IN PFCB Fcb)
 {
     // TODO: Impl
-    NTSTATUS Status = STATUS_NOT_IMPLEMENTED;
-
-    UDFCompleteRequest(IrpContext, Irp, Status);
-
-    return Status;
+    UNREFERENCED_PARAMETER(Fcb);
+    return UDFCompleteUnsupportedDvdControl(IrpContext, Irp);
 }
 
 NTSTATUS
 UDFDvdReadStructure(IN PIRP_CONTEXT IrpContext, IN PIRP Irp, IN PFCB Fcb)
 {
     // TODO: Impl
-    NTSTATUS Status = STATUS_NOT_IMPLEMENTED;
-
-    UDFCompleteRequest(IrpContext, Irp, Status);
-
-    return Status;
+    UNREFERENCED_PARAMETER(Fcb);
+    return UDFCompleteUnsupportedDvdControl(IrpContext, Irp);
 }
 
 BOOLEAN
