@@ -253,30 +253,9 @@ UDFUserFsCtrlRequest(PIRP_CONTEXT IrpContext, PIRP Irp)
     switch (IrpSp->Parameters.FileSystemControl.FsControlCode)
     {
 
-        case FSCTL_REQUEST_OPLOCK_LEVEL_1:
-        case FSCTL_REQUEST_OPLOCK_LEVEL_2:
-        case FSCTL_REQUEST_BATCH_OPLOCK:
-        case FSCTL_OPLOCK_BREAK_ACKNOWLEDGE:
-        case FSCTL_OPBATCH_ACK_CLOSE_PENDING:
-        case FSCTL_OPLOCK_BREAK_NOTIFY:
-        case FSCTL_OPLOCK_BREAK_ACK_NO_2:
-        case FSCTL_REQUEST_FILTER_OPLOCK:
-
-            //RC = UDFOplockRequest( IrpContext, Irp );
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-            RC = STATUS_INVALID_DEVICE_REQUEST;
-            break;
-
         case FSCTL_INVALIDATE_VOLUMES:
 
             RC = UDFInvalidateVolumes(IrpContext, Irp);
-            break;
-
-        case FSCTL_MARK_VOLUME_DIRTY:
-
-            //RC = UDFMarkVolumeDirty(IrpContext, Irp);
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-            RC = STATUS_INVALID_DEVICE_REQUEST;
             break;
 
         case FSCTL_IS_VOLUME_DIRTY:
@@ -326,16 +305,18 @@ UDFUserFsCtrlRequest(PIRP_CONTEXT IrpContext, PIRP Irp)
             RC = UDFGetRetrievalPointers(IrpContext, Irp);
             break;
 
+        case FSCTL_REQUEST_OPLOCK_LEVEL_1:
+        case FSCTL_REQUEST_OPLOCK_LEVEL_2:
+        case FSCTL_REQUEST_BATCH_OPLOCK:
+        case FSCTL_OPLOCK_BREAK_ACKNOWLEDGE:
+        case FSCTL_OPBATCH_ACK_CLOSE_PENDING:
+        case FSCTL_OPLOCK_BREAK_NOTIFY:
+        case FSCTL_OPLOCK_BREAK_ACK_NO_2:
+        case FSCTL_REQUEST_FILTER_OPLOCK:
+        case FSCTL_MARK_VOLUME_DIRTY:
         case FSCTL_MOVE_FILE:
-
-            //RC = UDFMoveFile(IrpContext, Irp);
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
-            RC = STATUS_INVALID_DEVICE_REQUEST;
-            break;
-
         case FSCTL_MARK_HANDLE:
 
-            //RC = UDFMarkHandle(IrpContext, Irp);
             UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_DEVICE_REQUEST);
             RC = STATUS_INVALID_DEVICE_REQUEST;
             break;
