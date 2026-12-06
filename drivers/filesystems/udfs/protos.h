@@ -714,6 +714,9 @@ UDFCompleteRequest(_Inout_opt_ PIRP_CONTEXT IrpContext OPTIONAL,
 VOID
 UDFAddToWorkque(PIRP_CONTEXT IrpContext, PIRP Irp);
 
+NTSTATUS
+UDFDispatchIrp(PIRP_CONTEXT IrpContext, PIRP Irp, BOOLEAN Fsp);
+
 _Requires_lock_held_(_Global_critical_region_) NTSTATUS
     UDFFsdPostRequest(_Inout_ PIRP_CONTEXT IrpContext, _Inout_ PIRP Irp);
 
