@@ -1994,6 +1994,10 @@ UDFInvalidateVolumes(_In_ PIRP_CONTEXT IrpContext, _In_ PIRP Irp)
 {
     NTSTATUS Status;
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    ULONG ExpectedBufferLength = sizeof(HANDLE);
+#ifdef _WIN64
+    BOOLEAN Is32BitProcess = FALSE;
+#endif
 
     UDFPrint(("UDFInvalidateVolumes\n"));
 
@@ -2021,29 +2025,27 @@ UDFInvalidateVolumes(_In_ PIRP_CONTEXT IrpContext, _In_ PIRP Irp)
 
     //  Try to get a pointer to the device object from the handle passed in.
 #ifdef _WIN64
-    if (IoIs32bitProcess(Irp))
+    Is32BitProcess = IoIs32bitProcess(Irp);
+    if (Is32BitProcess)
     {
-        if (IrpSp->Parameters.FileSystemControl.InputBufferLength != sizeof(UINT32))
-        {
+        ExpectedBufferLength = sizeof(UINT32);
+    }
+#endif
+    if (IrpSp->Parameters.FileSystemControl.InputBufferLength != ExpectedBufferLength)
+    {
+        UDFPrintErr(("UDFInvalidateVolumes: STATUS_INVALID_PARAMETER\n"));
+        UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
 
-            UDFPrintErr(("UDFInvalidateVolumes: STATUS_INVALID_PARAMETER\n"));
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
-            return STATUS_INVALID_PARAMETER;
-        }
-
-        Handle = (HANDLE)LongToHandle((*(UINT32 *)Irp->AssociatedIrp.SystemBuffer));
+#ifdef _WIN64
+    if (Is32BitProcess)
+    {
+        Handle = (HANDLE)LongToHandle(*(UINT32 *)Irp->AssociatedIrp.SystemBuffer);
     }
     else
     {
 #endif
-        if (IrpSp->Parameters.FileSystemControl.InputBufferLength != sizeof(HANDLE))
-        {
-
-            UDFPrintErr(("UDFInvalidateVolumes: STATUS_INVALID_PARAMETER\n"));
-            UDFCompleteRequest(IrpContext, Irp, STATUS_INVALID_PARAMETER);
-            return STATUS_INVALID_PARAMETER;
-        }
-
         Handle = *(HANDLE *)Irp->AssociatedIrp.SystemBuffer;
 #ifdef _WIN64
     }
