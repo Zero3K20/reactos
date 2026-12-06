@@ -1760,6 +1760,7 @@ UDFSetAllocationInfo(IN PFCB Fcb,
     BOOLEAN TruncatedFile = FALSE;
     BOOLEAN ModifiedAllocSize = FALSE;
     BOOLEAN CacheMapInitialized = FALSE;
+    LONGLONG OldFileSize;
 
     // Allocation is only allowed on a file and not a directory
 
@@ -1810,6 +1811,22 @@ UDFSetAllocationInfo(IN PFCB Fcb,
                  << Vcb->SectorShift) < Buffer->AllocationSize.QuadPart)
             {
                 try_return(RC = STATUS_DISK_FULL);
+            }
+            if (Buffer->AllocationSize.QuadPart > Fcb->Header.FileSize.QuadPart)
+            {
+                /* Reserve the requested extent before the file is written.
+                 * UDFResizeFile__ handles ICB data migration as well as extent
+                 * growth, so restore the logical EOF after reserving space. */
+                OldFileSize = Fcb->Header.FileSize.QuadPart;
+                RC = UDFResizeFile__(IrpContext,
+                                     Vcb,
+                                     Fcb->FileInfo,
+                                     Buffer->AllocationSize.QuadPart);
+                if (!NT_SUCCESS(RC))
+                    try_return(RC);
+                Fcb->FileInfo->Dloc->DataLoc.Length = OldFileSize;
+                UDFSetFileSize(Fcb->FileInfo, OldFileSize);
+                Fcb->FileInfo->Dloc->DataLoc.Modified = TRUE;
             }
             //          RC = STATUS_SUCCESS;
             ModifiedAllocSize = TRUE;
