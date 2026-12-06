@@ -1028,6 +1028,186 @@ UDFInitAllocDescLocation(IN PUDF_FILE_INFO FileInfo)
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS
+UDFStoreAllocDescs(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN uint32 PartNum,
+                   OUT int8 **Buff,
+                   IN uint32 InitSz,
+                   IN PUDF_FILE_INFO FileInfo,
+                   IN PVOID AllocDescs,
+                   IN uint32 AllocDescsLength,
+                   IN uint32 AllocDescSize,
+                   IN ULONG PoolTag,
+                   IN BOOLEAN ShortAd)
+{
+    PEXTENT_INFO AllocExtent = &FileInfo->Dloc->AllocLoc;
+    ULONG BytesRemaining = AllocDescsLength;
+    ULONG Capacity;
+    NTSTATUS Status;
+
+#ifndef UDF_ALLOW_FRAG_AD
+    UNREFERENCED_PARAMETER(PoolTag);
+#endif
+
+    Status = UDFInitAllocDescLocation(FileInfo);
+    if (!NT_SUCCESS(Status))
+    {
+        if (ShortAd)
+            BrutePoint();
+        MyFreePool__(AllocDescs);
+        return Status;
+    }
+
+    Capacity = InitSz & ~(AllocDescSize - 1);
+    if (BytesRemaining <= Capacity)
+    {
+        if (BytesRemaining)
+            RtlCopyMemory(*Buff, AllocDescs, BytesRemaining);
+        MyFreePool__(AllocDescs);
+        return UDFResizeExtent(
+            IrpContext, Vcb, PartNum, BytesRemaining, TRUE, AllocExtent);
+    }
+
+#ifndef UDF_ALLOW_FRAG_AD
+    AdPrint(("  DISK_FULL\n"));
+    MyFreePool__(AllocDescs);
+    return STATUS_DISK_FULL;
+#else
+    ULONG BufferOffset = 0;
+    ULONG TailSize, Length, NewLength, AllocatedLength;
+    ULONG TagLocation = 0, NextTagLocation, TagLength = 0;
+    ULONG ExtentOffset;
+    ULONG SectorSize = Vcb->SectorSize;
+    ULONG SectorShift = Vcb->SectorShift;
+    ULONG Available;
+    int8 *SavedAllocDescs = (int8 *)AllocDescs;
+    tag *Tag = NULL;
+
+    Available = (SectorSize - (sizeof(ALLOC_EXT_DESC) + AllocDescSize)) & ~(AllocDescSize - 1);
+    TailSize = InitSz - Capacity;
+    Length = Capacity - AllocDescSize;
+    NewLength = (((BytesRemaining - Length + Available - 1) / Available) << SectorShift) +
+                InitSz + AllocDescSize;
+
+    MyFreePool__(*Buff);
+    *Buff = (int8 *)MyAllocatePoolTag__(NonPagedPool, NewLength, PoolTag);
+    if (!*Buff)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        if (ShortAd)
+        {
+            UDFPrint(("UDFResizeExtent() failed (%x)\n", Status));
+            BrutePoint();
+        }
+        MyFreePool__(AllocDescs);
+        return Status;
+    }
+
+    if (UDFGetExtentLength(AllocExtent->Mapping) < NewLength)
+    {
+        Status = UDFResizeExtent(IrpContext, Vcb, PartNum, NewLength, TRUE, AllocExtent);
+        if (!NT_SUCCESS(Status))
+        {
+            if (ShortAd)
+            {
+                UDFPrint(("UDFResizeExtent(2) failed (%x)\n", Status));
+                BrutePoint();
+            }
+            MyFreePool__(AllocDescs);
+            return Status;
+        }
+    }
+
+    ExtentOffset = AllocExtent->Offset;
+    RtlZeroMemory(*Buff, NewLength);
+    AllocatedLength = NewLength;
+    NewLength = 0;
+    TagLength = 0;
+    while (TRUE)
+    {
+        if (BytesRemaining == Capacity)
+            Length = Capacity;
+        if (ShortAd)
+            ASSERT(AllocatedLength >= BufferOffset + Length);
+        RtlCopyMemory(*Buff + BufferOffset, AllocDescs, Length);
+        AllocDescs = (int8 *)AllocDescs + Length;
+        BytesRemaining -= Length;
+        BufferOffset += Length;
+
+        if (BytesRemaining)
+        {
+            Length = Available;
+            if (BytesRemaining <= Length + AllocDescSize)
+                Length = BytesRemaining - AllocDescSize;
+            Capacity = Length + AllocDescSize;
+            if (ShortAd)
+            {
+                PSHORT_AD Link = (PSHORT_AD)(*Buff + BufferOffset);
+                Link->extLength =
+                    SectorSize | (((uint32)EXTENT_NEXT_EXTENT_ALLOCDESC) << 30);
+                Link->extPosition =
+                    UDFPhysLbaToPart(Vcb,
+                                     PartNum,
+                                     UDFExtentOffsetToLba(Vcb,
+                                                          AllocExtent->Mapping,
+                                                          ExtentOffset + BufferOffset +
+                                                              AllocDescSize + TailSize,
+                                                          NULL,
+                                                          NULL,
+                                                          NULL,
+                                                          NULL));
+                NextTagLocation = Link->extPosition;
+            }
+            else
+            {
+                PLONG_AD Link = (PLONG_AD)(*Buff + BufferOffset);
+                Link->extLength =
+                    SectorSize | (((uint32)EXTENT_NEXT_EXTENT_ALLOCDESC) << 30);
+                Link->extLocation.logicalBlockNum =
+                    UDFPhysLbaToPart(Vcb,
+                                     PartNum,
+                                     UDFExtentOffsetToLba(Vcb,
+                                                          AllocExtent->Mapping,
+                                                          ExtentOffset + BufferOffset +
+                                                              AllocDescSize + TailSize,
+                                                          NULL,
+                                                          NULL,
+                                                          NULL,
+                                                          NULL));
+                Link->extLocation.partitionReferenceNum = (uint16)PartNum;
+                NextTagLocation = Link->extLocation.logicalBlockNum;
+            }
+        }
+
+        if (Tag)
+        {
+            Tag->tagIdent = TID_ALLOC_EXTENT_DESC;
+            UDFSetUpTag(Vcb, Tag, (uint16)TagLength, TagLocation, 0);
+        }
+        if (!BytesRemaining)
+        {
+            NewLength = BufferOffset;
+            break;
+        }
+
+        TagLocation = NextTagLocation;
+        BufferOffset += TailSize + AllocDescSize;
+        PALLOC_EXT_DESC Next = (PALLOC_EXT_DESC)(*Buff + BufferOffset);
+        Next->lengthAllocDescs = Capacity;
+        Next->previousAllocExtLocation = 0;
+        Tag = (tag *)Next;
+        TagLength = sizeof(ALLOC_EXT_DESC) +
+                    ((Vcb->UdfRevision >= 0x0201) ? Capacity : 0);
+        TailSize = SectorSize - Capacity - sizeof(ALLOC_EXT_DESC);
+        BufferOffset += sizeof(ALLOC_EXT_DESC);
+    }
+
+    MyFreePool__(SavedAllocDescs);
+    return UDFResizeExtent(IrpContext, Vcb, PartNum, NewLength, TRUE, AllocExtent);
+#endif
+}
+
 /*
     This routine builds data for AllocDesc sequence for specified
     extent
@@ -1043,24 +1223,9 @@ UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
     uint32 i, j;
     uint32 len = 0;
     PEXTENT_MAP Extent = FileInfo->Dloc->DataLoc.Mapping;
-    PEXTENT_INFO AllocExtent = &(FileInfo->Dloc->AllocLoc);
     PSHORT_AD Alloc;
-    uint32 NewLen;
-    NTSTATUS status;
     uint32 ph_len = 0; // in general, this should be uint64,
                        // but we need its lower part only
-#ifdef UDF_ALLOW_FRAG_AD
-    uint32 ts, ac, len2;
-    uint32 LBS = Vcb->SectorSize;
-    uint32 LBSh = Vcb->SectorShift;
-    uint32 TagLen = 0;
-    tag *Tag = NULL;
-    PSHORT_AD saved_Alloc;
-    uint32 TagLoc;
-    uint32 BufOffs;
-    uint32 ExtOffs;
-    uint32 saved_NewLen;
-#endif //UDF_ALLOW_FRAG_AD
 
     ValidateFileInfo(FileInfo);
     ExtPrint(("UDFBuildShortAllocDescs: FE %x\n", FileInfo->Dloc->FELoc.Mapping[0].extLocation));
@@ -1092,137 +1257,18 @@ UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
         ExtPrint(("bShExt: cut tail -> %x\n", Alloc[i - 1].extLength & UDF_EXTENT_LENGTH_MASK));
     }
     Alloc[i].extLength = Alloc[i].extPosition = 0;
-    j = len * sizeof(SHORT_AD);               // required space
-    len = (InitSz & ~(sizeof(SHORT_AD) - 1)); // space available in 1st block
-
-    // Ok. Let's init AllocLoc
-    status = UDFInitAllocDescLocation(FileInfo);
-    if (!NT_SUCCESS(status))
-    {
-        BrutePoint();
-        MyFreePool__(Alloc);
-        return status;
-    }
-
-    if (j <= len)
-    {
-        // we needn't allocating additional blocks to store AllocDescs
-        AdPrint(("in-ICB AllocDescs, j=%x\n", j));
-        RtlCopyMemory(*Buff, (int8 *)Alloc, j);
-        NewLen = j;
-        MyFreePool__(Alloc);
-    }
-    else
-    {
-#ifndef UDF_ALLOW_FRAG_AD
-        AdPrint(("  DISK_FULL\n"));
-        return STATUS_DISK_FULL;
-#else  //UDF_ALLOW_FRAG_AD
-        AdPrint(("multi-block AllocDescs, j=%x\n", j));
-        BufOffs = 0;
-        TagLoc = 0;
-        // calculate the space available for SHORT_ADs in each block
-        ac = (LBS - (sizeof(ALLOC_EXT_DESC) + sizeof(SHORT_AD))) & ~(sizeof(SHORT_AD) - 1);
-        len2 = len;
-        // tail size
-        ts = InitSz - len2;
-        len -= sizeof(SHORT_AD);
-        // calculate actual AllocSequence length (in bytes)
-        NewLen = (((j - len + ac - 1) / ac) << LBSh) + InitSz + sizeof(SHORT_AD);
-        MyFreePool__(*Buff);
-        (*Buff) = (int8 *)MyAllocatePoolTag__(NonPagedPool, NewLen, MEM_SHAD_TAG);
-        if (!(*Buff))
-        {
-            status = STATUS_INSUFFICIENT_RESOURCES;
-            UDFPrint(("UDFResizeExtent() failed (%x)\n", status));
-            BrutePoint();
-            goto sh_alloc_err;
-        }
-        if (UDFGetExtentLength(AllocExtent->Mapping) < NewLen)
-        {
-            status = UDFResizeExtent(IrpContext, Vcb, PartNum, NewLen, TRUE, AllocExtent);
-            if (!NT_SUCCESS(status))
-            {
-                UDFPrint(("UDFResizeExtent(2) failed (%x)\n", status));
-                BrutePoint();
-            sh_alloc_err:
-                MyFreePool__(Alloc);
-                return status;
-            }
-        }
-        ExtOffs = AllocExtent->Offset;
-        RtlZeroMemory(*Buff, NewLen);
-        saved_NewLen = NewLen;
-        NewLen = 0; // recorded length
-        saved_Alloc = Alloc;
-        // fill buffer sector by sector (adding links at the end of each one)
-        while (TRUE)
-        {
-
-            // j - remained AllocDescs length (in bytes)
-            // len - bytes available for AllocDescs in current block
-            // ac - bytes available for AllocDescs in each block
-
-            // leave space for terminator or pointer to next part of sequence
-            if (j == len2)
-            {
-                // if we have only 1 SHORT_AD that we can fit in last sector
-                // we shall do it instead of recording link & allocating new block
-                len = len2;
-            }
-            ASSERT(saved_NewLen >= (BufOffs + len));
-            RtlCopyMemory((*Buff) + BufOffs, (int8 *)Alloc, len);
-            Alloc = (PSHORT_AD)((int8 *)Alloc + len);
-            j -= len;
-            BufOffs += len;
-            if (j)
-            {
-                len = ac;
-                if (j <= (len + sizeof(SHORT_AD)))
-                    len = j - sizeof(SHORT_AD);
-                len2 = len + sizeof(SHORT_AD);
-                ((PSHORT_AD)((*Buff) + BufOffs))->extLength =
-                    LBS | (((uint32)EXTENT_NEXT_EXTENT_ALLOCDESC) << 30);
-                ((PSHORT_AD)((*Buff) + BufOffs))->extPosition =
-                    UDFPhysLbaToPart(Vcb,
-                                     PartNum,
-                                     UDFExtentOffsetToLba(Vcb,
-                                                          AllocExtent->Mapping,
-                                                          ExtOffs + BufOffs + sizeof(SHORT_AD) + ts,
-                                                          NULL,
-                                                          NULL,
-                                                          NULL,
-                                                          NULL));
-            }
-            if (Tag)
-            {
-                // Set up Tag for AllocDesc
-                Tag->tagIdent = TID_ALLOC_EXTENT_DESC;
-                UDFSetUpTag(Vcb, Tag, (uint16)TagLen, TagLoc, 0);
-            }
-            if (!j)
-            {
-                // terminate loop
-                NewLen = BufOffs;
-                break;
-            }
-            TagLoc = ((PSHORT_AD)((*Buff) + BufOffs))->extPosition;
-            // reflect additional (link) block & LBlock tail (if any)
-            BufOffs += ts + sizeof(SHORT_AD);
-            // init AllocDesc
-            ((PALLOC_EXT_DESC)((*Buff) + BufOffs))->lengthAllocDescs = len2;
-            ((PALLOC_EXT_DESC)((*Buff) + BufOffs))->previousAllocExtLocation = 0;
-            Tag = (tag *)((*Buff) + BufOffs);
-            TagLen = sizeof(ALLOC_EXT_DESC) + ((Vcb->UdfRevision >= 0x0201) ? len2 : 0);
-            ;
-            ts = LBS - len2 - sizeof(ALLOC_EXT_DESC);
-            BufOffs += sizeof(ALLOC_EXT_DESC);
-        }
-        MyFreePool__(saved_Alloc);
-#endif //UDF_ALLOW_FRAG_AD
-    }
-    status = UDFResizeExtent(IrpContext, Vcb, PartNum, NewLen, TRUE, AllocExtent);
-    return status;
+    j = len * sizeof(SHORT_AD);
+    return UDFStoreAllocDescs(IrpContext,
+                              Vcb,
+                              PartNum,
+                              Buff,
+                              InitSz,
+                              FileInfo,
+                              Alloc,
+                              j,
+                              sizeof(SHORT_AD),
+                              MEM_SHAD_TAG,
+                              TRUE);
 } // end UDFBuildShortAllocDescs()
 
 /*
@@ -1240,23 +1286,9 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
     uint32 i, j;
     uint32 len = 0;
     PEXTENT_MAP Extent = FileInfo->Dloc->DataLoc.Mapping;
-    PEXTENT_INFO AllocExtent = &(FileInfo->Dloc->AllocLoc);
     PLONG_AD Alloc;
-    uint32 NewLen;
-    NTSTATUS status;
     uint32 ph_len = 0; // in general, this should be uint64,
                        // but we need its lower part only
-#ifdef UDF_ALLOW_FRAG_AD
-    uint32 ac, len2, ts;
-    uint32 TagLoc;
-    uint32 LBS = Vcb->SectorSize;
-    uint32 LBSh = Vcb->SectorShift;
-    uint32 BufOffs;
-    uint32 ExtOffs = AllocExtent->Offset;
-    PLONG_AD saved_Alloc;
-    uint32 TagLen = 0;
-    tag *Tag = NULL;
-#endif //UDF_ALLOW_FRAG_AD
 
     ValidateFileInfo(FileInfo);
     ExtPrint(("UDFBuildLongAllocDescs: FE %x\n", FileInfo->Dloc->FELoc.Mapping[0].extLocation));
@@ -1305,137 +1337,18 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
     }
 
     RtlZeroMemory(&(Alloc[i]), sizeof(LONG_AD));
-    j = len * sizeof(LONG_AD);               // required space
-    len = (InitSz & ~(sizeof(LONG_AD) - 1)); // space available in 1st block
-
-    // Ok. Let's init AllocLoc
-    status = UDFInitAllocDescLocation(FileInfo);
-    if (!NT_SUCCESS(status))
-    {
-        MyFreePool__(Alloc);
-        return status;
-    }
-
-    if (j <= len)
-    {
-        // we needn't allocating additional blocks to store AllocDescs
-        RtlCopyMemory(*Buff, (int8 *)Alloc, j);
-        NewLen = j;
-        MyFreePool__(Alloc);
-    }
-    else
-    {
-#ifndef UDF_ALLOW_FRAG_AD
-        AdPrint(("  DISK_FULL\n"));
-        return STATUS_DISK_FULL;
-#else  //UDF_ALLOW_FRAG_AD
-        BufOffs = 0;
-        TagLoc = 0;
-        // calculate the space available for LONG_ADs in each block
-        ac = (LBS - (sizeof(ALLOC_EXT_DESC) + sizeof(LONG_AD))) & ~(sizeof(LONG_AD) - 1);
-        len2 = len;
-        // tail size
-        ts = InitSz - len2;
-        len -= sizeof(LONG_AD);
-        // calculate actual AllocSequence length (in LBlocks)
-        NewLen = (((j - len + ac - 1) / ac) << LBSh) + InitSz + sizeof(LONG_AD);
-        MyFreePool__(*Buff);
-        (*Buff) = (int8 *)MyAllocatePoolTag__(NonPagedPool, NewLen, MEM_LNGAD_TAG);
-        if (!(*Buff))
-        {
-            status = STATUS_INSUFFICIENT_RESOURCES;
-            goto lad_alloc_err;
-        }
-        if (UDFGetExtentLength(AllocExtent->Mapping) < NewLen)
-        {
-            status = UDFResizeExtent(IrpContext, Vcb, PartNum, NewLen, TRUE, AllocExtent);
-            if (!NT_SUCCESS(status))
-            {
-            lad_alloc_err:
-                MyFreePool__(Alloc);
-                return status;
-            }
-        }
-        ExtOffs = AllocExtent->Offset;
-        RtlZeroMemory(*Buff, NewLen);
-        NewLen = 0; // recorded length
-        saved_Alloc = Alloc;
-        len2 = len + sizeof(LONG_AD);
-
-        // fill buffer sector by sector (adding links at the end of each one)
-        while (TRUE)
-        {
-            // j - remained AllocDescs length (in bytes)
-            // len - bytes available for in AllocDescs each block
-
-            // leave space for terminator or pointer to next part of sequence
-            if (j == len2)
-            {
-                // if we have only 1 LONG_AD that we can fit in last sector
-                // we shall do it instead of recording link & allocating new block
-                len = len2;
-            }
-
-            RtlCopyMemory((*Buff) + BufOffs, (int8 *)Alloc, len);
-            Alloc = (PLONG_AD)((int8 *)Alloc + len);
-            j -= len;
-            BufOffs += len;
-
-            if (j)
-            {
-                len = ac;
-                if (j <= (len + sizeof(LONG_AD)))
-                {
-                    len = j - sizeof(LONG_AD);
-                }
-                len2 = len + sizeof(LONG_AD);
-                ((PLONG_AD)((*Buff) + BufOffs))->extLength =
-                    LBS | (((uint32)EXTENT_NEXT_EXTENT_ALLOCDESC) << 30);
-                ((PLONG_AD)((*Buff) + BufOffs))->extLocation.logicalBlockNum =
-                    UDFPhysLbaToPart(Vcb,
-                                     PartNum,
-                                     UDFExtentOffsetToLba(Vcb,
-                                                          AllocExtent->Mapping,
-                                                          ExtOffs + BufOffs + sizeof(LONG_AD) + ts,
-                                                          NULL,
-                                                          NULL,
-                                                          NULL,
-                                                          NULL));
-                ((PLONG_AD)((*Buff) + BufOffs))->extLocation.partitionReferenceNum =
-                    (uint16)PartNum;
-            }
-
-            if (Tag)
-            {
-                // Set up Tag for AllocDesc
-                Tag->tagIdent = TID_ALLOC_EXTENT_DESC;
-                UDFSetUpTag(Vcb, Tag, (uint16)TagLen, TagLoc, 0);
-            }
-
-            if (!j)
-            {
-                // terminate loop
-                NewLen = BufOffs;
-                break;
-            }
-
-            TagLoc = ((PLONG_AD)((*Buff) + BufOffs))->extLocation.logicalBlockNum;
-            // reflect additional (link) block & LBlock tail (if any)
-            BufOffs += ts + sizeof(LONG_AD);
-
-            // init AllocDesc
-            ((PALLOC_EXT_DESC)((*Buff) + BufOffs))->lengthAllocDescs = len2;
-            ((PALLOC_EXT_DESC)((*Buff) + BufOffs))->previousAllocExtLocation = 0;
-            Tag = (tag *)((*Buff) + BufOffs);
-            TagLen = sizeof(ALLOC_EXT_DESC) + ((Vcb->UdfRevision >= 0x0201) ? len2 : 0);
-            ts = LBS - len2 - sizeof(ALLOC_EXT_DESC);
-            BufOffs += sizeof(ALLOC_EXT_DESC);
-        }
-        MyFreePool__(saved_Alloc);
-#endif //UDF_ALLOW_FRAG_AD
-    }
-    status = UDFResizeExtent(IrpContext, Vcb, PartNum, NewLen, TRUE, AllocExtent);
-    return status;
+    j = len * sizeof(LONG_AD);
+    return UDFStoreAllocDescs(IrpContext,
+                              Vcb,
+                              PartNum,
+                              Buff,
+                              InitSz,
+                              FileInfo,
+                              Alloc,
+                              j,
+                              sizeof(LONG_AD),
+                              MEM_LNGAD_TAG,
+                              FALSE);
 } // end UDFBuildLongAllocDescs()
 
 /*
