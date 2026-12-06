@@ -739,9 +739,6 @@ UDFIndexDirectory(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN OUT PUDF_FILE_INFO
             DirPrint(("  metadata\n"));
             DirNdx->FI_Flags |= UDF_FI_FLAG_FI_INTERNAL;
         }
-#if 0
-        UDFPrint(("%ws\n", DirNdx->FName.Buffer));
-#endif
         DirPrint(("%wZ\n", &DirNdx->FName));
         // remember FileEntry location...
         DirNdx->FileEntryLoc = FileId->icb.extLocation;
