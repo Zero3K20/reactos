@@ -863,11 +863,8 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
 
             UDFUnlockCallersBuffer(IrpContext, Irp, SystemBuffer);
 
-            if (FileSizesChanged)
-            {
-                ASize = UDFGetFileAllocationSize(Vcb, Fcb->FileInfo);
-                UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo, &ASize);
-            }
+            ASize = UDFGetFileAllocationSize(Vcb, Fcb->FileInfo);
+            UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo, &ASize);
 
             try_return(Status);
         }
