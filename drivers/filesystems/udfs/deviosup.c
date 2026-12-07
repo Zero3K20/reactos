@@ -500,12 +500,14 @@ UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
     uint32 Lba;
     uint32 StartIndex = 0, StartBlock = 0, Generation;
     KIRQL OldIrql;
+    BOOLEAN HaveCursor = FALSE;
 
     if (Cursor->Valid && Cursor->Mapping == Extent)
     {
         StartIndex = Cursor->Index;
         StartBlock = Cursor->First;
         Generation = Cursor->Generation;
+        HaveCursor = TRUE;
     }
     else
     {
@@ -515,11 +517,11 @@ UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
         {
             StartIndex = Dloc->DataExtentCursorIndex;
             StartBlock = Dloc->DataExtentCursorFirst;
+            HaveCursor = TRUE;
         }
         KeReleaseSpinLock(&Dloc->DataExtentCursorLock, OldIrql);
 
-        if (!StartIndex && !StartBlock &&
-            IrpContext->MajorFunction == IRP_MJ_WRITE && Vcb->Cow &&
+        if (!HaveCursor && IrpContext->MajorFunction == IRP_MJ_WRITE && Vcb->Cow &&
             Dloc->CowDataHintMapping == Extent &&
             Dloc->CowDataHintIndex <= Dloc->CowDataHintCount &&
             !(Extent[Dloc->CowDataHintCount].extLength & UDF_EXTENT_LENGTH_MASK))
