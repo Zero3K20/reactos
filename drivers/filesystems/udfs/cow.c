@@ -1784,11 +1784,19 @@ CowPrivateFreeTree(PUDF_COW_PRIVATE_RANGE Root)
 static PUDF_COW_PRIVATE_RANGE
 CowPrivateRemoveFromDloc(PUDF_DATALOC_INFO Dloc, uint32 First)
 {
-    PUDF_COW_PRIVATE_RANGE removed = NULL;
+    PUDF_COW_PRIVATE_RANGE removed = NULL, range;
 
     Dloc->CowDataPrivate = CowPrivateRemove(Dloc->CowDataPrivate, First, &removed);
     if (!removed)
-        return NULL;
+    {
+        /* Recover an age-queue-only node if the two indexes ever diverge. */
+        for (range = Dloc->CowDataPrivateOldest; range && range->First != First;
+             range = range->AgeNext)
+            ;
+        removed = range;
+        if (!removed)
+            return NULL;
+    }
 
     if (removed->AgePrevious)
         removed->AgePrevious->AgeNext = removed->AgeNext;
