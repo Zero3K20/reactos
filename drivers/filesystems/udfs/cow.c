@@ -1970,7 +1970,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         if (!haveHint)
         {
             mapCount++;
-            if (mapLength > MAXULONGLONG - bytes)
+            if (mapLength > MAXLONGLONG - bytes)
                 cacheable = FALSE;
             else
                 mapLength += bytes;
