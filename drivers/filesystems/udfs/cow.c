@@ -2104,11 +2104,19 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     UDFPackMapping(Vcb, &dloc->DataLoc);
     if (cacheable && dloc->DataLoc.Mapping == newMap)
     {
+        KIRQL OldIrql;
+
         dloc->CowDataHintMapping = newMap;
         dloc->CowDataHintCount = resultCount;
         dloc->CowDataHintIndex = resultHintIndex;
         dloc->CowDataHintFirst = resultHintFirst;
         dloc->CowDataHintLength = (int64)cacheLength;
+
+        KeAcquireSpinLock(&dloc->DataExtentCursorLock, &OldIrql);
+        dloc->DataExtentCursorMapping = newMap;
+        dloc->DataExtentCursorIndex = resultHintIndex;
+        dloc->DataExtentCursorFirst = resultHintFirst;
+        KeReleaseSpinLock(&dloc->DataExtentCursorLock, OldIrql);
     }
     else
     {
