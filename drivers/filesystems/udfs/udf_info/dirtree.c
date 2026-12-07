@@ -1629,6 +1629,7 @@ UDFStoreDloc(IN PVCB Vcb, IN PUDF_FILE_INFO fi, IN uint32 Lba)
     Vcb->DlocList[i].Lba = Lba;
     Vcb->DlocList[i].Dloc = Dloc;
     RtlZeroMemory(Dloc, sizeof(UDF_DATALOC_INFO));
+    KeInitializeSpinLock(&Dloc->DataExtentCursorLock);
     Dloc->CacheIndex = (ULONG)i + 1;
     UDFInsertDlocLbaIndex(Vcb, i);
     Vcb->DlocFreeHint = (ULONG)i + 1;

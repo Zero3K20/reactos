@@ -38,12 +38,22 @@
 //  Forward declarations
 // -----------------------------------------------------------------------
 
+typedef struct _UDF_EXTENT_CURSOR
+{
+    PEXTENT_MAP Mapping;
+    ULONG Index;
+    ULONG First;
+    ULONG Generation;
+    BOOLEAN Valid;
+} UDF_EXTENT_CURSOR, *PUDF_EXTENT_CURSOR;
+
 static BOOLEAN
 UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
                     _In_ PFCB Fcb,
                     _In_ LONGLONG FileOffset,
                     _Out_ PLONGLONG DiskOffset,
-                    _Out_ PULONG ByteCount);
+                    _Out_ PULONG ByteCount,
+                    _Inout_ PUDF_EXTENT_CURSOR Cursor);
 
 static BOOLEAN
 UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
@@ -57,7 +67,8 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
                   _Inout_ PIO_RUN IoRuns,
                   _Out_ PULONG RunCount,
                   _Out_ PULONG ThisByteCount,
-                  _Out_ PBOOLEAN SparseRuns);
+                  _Out_ PBOOLEAN SparseRuns,
+                  _Inout_ PUDF_EXTENT_CURSOR Cursor);
 
 static VOID
 UDFSingleAsync(_In_ PIRP_CONTEXT IrpContext, _In_ LONGLONG ByteOffset, _In_ ULONG ByteCount);
@@ -116,6 +127,7 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
     ULONG CleanupRunCount = 0;
     struct UDF_IO_RUN FirstLookup;
     PIO_RUN FirstLookupPtr = NULL;
+    UDF_EXTENT_CURSOR Cursor = {0};
 
     PVOID UserBuffer;
     ULONG UserBufferOffset = 0;
@@ -211,7 +223,12 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
         {
 
             BOOLEAN Recorded =
-                UDFLookupAllocation(IrpContext, Fcb, ScanOffset, &DiskOffset, &CurrentByteCount);
+                UDFLookupAllocation(IrpContext,
+                                    Fcb,
+                                    ScanOffset,
+                                    &DiskOffset,
+                                    &CurrentByteCount,
+                                    &Cursor);
 
             if (CurrentByteCount > ScanRemaining)
             {
@@ -262,6 +279,8 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
             {
                 return Status;
             }
+
+            Cursor.Valid = FALSE;
         }
     }
 
@@ -299,7 +318,8 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
                                           IoRuns,
                                           &CleanupRunCount,
                                           &ThisByteCount,
-                                          &SparseRuns);
+                                          &SparseRuns,
+                                          &Cursor);
             FirstLookupPtr = NULL;
 
             RunCount = CleanupRunCount;
@@ -465,7 +485,8 @@ UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
                     _In_ PFCB Fcb,
                     _In_ LONGLONG FileOffset,
                     _Out_ PLONGLONG DiskOffset,
-                    _Out_ PULONG ByteCount)
+                    _Out_ PULONG ByteCount,
+                    _Inout_ PUDF_EXTENT_CURSOR Cursor)
 {
     PVCB Vcb = Fcb->Vcb;
     PUDF_FILE_INFO FileInfo = Fcb->FileInfo;
@@ -477,32 +498,46 @@ UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
     SIZE_T AvailLength;
 
     uint32 Lba;
+    uint32 StartIndex = 0, StartBlock = 0, Generation;
+    KIRQL OldIrql;
 
-    if (IrpContext->MajorFunction == IRP_MJ_WRITE && Vcb->Cow &&
-        Dloc->CowDataHintMapping == Extent &&
-        Dloc->CowDataHintIndex <= Dloc->CowDataHintCount &&
-        !(Extent[Dloc->CowDataHintCount].extLength & UDF_EXTENT_LENGTH_MASK))
+    if (Cursor->Valid && Cursor->Mapping == Extent)
     {
-        Lba = UDFExtentOffsetToLbaFrom(Vcb,
-                                       Extent,
-                                       FileOffset,
-                                       Dloc->CowDataHintIndex,
-                                       Dloc->CowDataHintFirst,
-                                       &SectorOff,
-                                       &AvailLength,
-                                       &Flags,
-                                       &Index);
+        StartIndex = Cursor->Index;
+        StartBlock = Cursor->First;
+        Generation = Cursor->Generation;
     }
     else
     {
-        Lba = UDFExtentOffsetToLba(Vcb,
+        KeAcquireSpinLock(&Dloc->DataExtentCursorLock, &OldIrql);
+        Generation = Dloc->DataExtentCursorGeneration;
+        if (Dloc->DataExtentCursorMapping == Extent)
+        {
+            StartIndex = Dloc->DataExtentCursorIndex;
+            StartBlock = Dloc->DataExtentCursorFirst;
+        }
+        KeReleaseSpinLock(&Dloc->DataExtentCursorLock, OldIrql);
+
+        if (!StartIndex && !StartBlock &&
+            IrpContext->MajorFunction == IRP_MJ_WRITE && Vcb->Cow &&
+            Dloc->CowDataHintMapping == Extent &&
+            Dloc->CowDataHintIndex <= Dloc->CowDataHintCount &&
+            !(Extent[Dloc->CowDataHintCount].extLength & UDF_EXTENT_LENGTH_MASK))
+        {
+            StartIndex = Dloc->CowDataHintIndex;
+            StartBlock = Dloc->CowDataHintFirst;
+        }
+    }
+
+    Lba = UDFExtentOffsetToLbaFrom(Vcb,
                                    Extent,
                                    FileOffset,
+                                   StartIndex,
+                                   StartBlock,
                                    &SectorOff,
                                    &AvailLength,
                                    &Flags,
                                    &Index);
-    }
 
     if (Lba == LBA_OUT_OF_EXTENT)
     {
@@ -513,6 +548,24 @@ UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
         *ByteCount = 0;
         return FALSE;
     }
+
+    Cursor->Mapping = Extent;
+    Cursor->Index = Index;
+    Cursor->First = (uint32)(FileOffset >> Vcb->SectorShift) -
+                    (((Extent[Index].extLength & UDF_EXTENT_LENGTH_MASK) - AvailLength) >>
+                     Vcb->SectorShift);
+    Cursor->Generation = Generation;
+    Cursor->Valid = TRUE;
+
+    KeAcquireSpinLock(&Dloc->DataExtentCursorLock, &OldIrql);
+    if (Generation == Dloc->DataExtentCursorGeneration &&
+        Dloc->DataLoc.Mapping == Extent)
+    {
+        Dloc->DataExtentCursorMapping = Extent;
+        Dloc->DataExtentCursorIndex = Cursor->Index;
+        Dloc->DataExtentCursorFirst = Cursor->First;
+    }
+    KeReleaseSpinLock(&Dloc->DataExtentCursorLock, OldIrql);
 
     *ByteCount = (ULONG)AvailLength;
 
@@ -683,7 +736,8 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
                   _Inout_ PIO_RUN IoRuns,
                   _Out_ PULONG RunCount,
                   _Out_ PULONG ThisByteCount,
-                  _Out_ PBOOLEAN SparseRuns)
+                  _Out_ PBOOLEAN SparseRuns,
+                  _Inout_ PUDF_EXTENT_CURSOR Cursor)
 {
     PVCB Vcb = Fcb->Vcb;
 
@@ -736,7 +790,8 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
                                            Fcb,
                                            CurrentFileOffset,
                                            &DiskOffset,
-                                           &CurrentByteCount);
+                                           &CurrentByteCount,
+                                           Cursor);
         }
 
         //

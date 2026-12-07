@@ -2225,8 +2225,15 @@ UDFCowDataForgetPrivate(IN PUDF_DATALOC_INFO Dloc)
 VOID
 UDFCowDataHintInvalidate(IN PUDF_DATALOC_INFO Dloc)
 {
+    KIRQL OldIrql;
+
     Dloc->CowDataHintMapping = NULL;
     Dloc->CowDataHintLength = 0;
+
+    KeAcquireSpinLock(&Dloc->DataExtentCursorLock, &OldIrql);
+    Dloc->DataExtentCursorMapping = NULL;
+    Dloc->DataExtentCursorGeneration++;
+    KeReleaseSpinLock(&Dloc->DataExtentCursorLock, OldIrql);
 }
 
 /* The in-memory file is going away. A modified entry has been written by

@@ -363,6 +363,11 @@ typedef struct _UDF_DATALOC_INFO
     uint32 CowDataHintFirst;
     /* Exact byte length for CowDataHintMapping. */
     int64 CowDataHintLength;
+    KSPIN_LOCK DataExtentCursorLock;
+    PEXTENT_MAP DataExtentCursorMapping;
+    uint32 DataExtentCursorIndex;
+    uint32 DataExtentCursorFirst;
+    uint32 DataExtentCursorGeneration;
     volatile LONG CowDataGen;
     LONG CowDataGenBuilt;
 } UDF_DATALOC_INFO;
