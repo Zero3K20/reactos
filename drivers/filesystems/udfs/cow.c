@@ -1460,6 +1460,170 @@ CowDataEligible(PVCB Vcb, PFCB Fcb)
 }
 
 static BOOLEAN
+CowExpandRecordedRange(PVCB Vcb,
+                       PEXTENT_MAP Mapping,
+                       uint32 StartIndex,
+                       uint32 StartBlock,
+                       uint32 First,
+                       uint32 Count,
+                       uint32 UnitBlocks,
+                       uint32 *ExpandedFirst,
+                       uint32 *ExpandedCount)
+{
+    uint32 i, pos = StartBlock, end, expandedEnd;
+
+    if (First < pos)
+    {
+        StartIndex = 0;
+        pos = 0;
+    }
+    if (Count > MAXULONG - First)
+        return FALSE;
+    end = First + Count;
+    *ExpandedFirst = First & ~(UnitBlocks - 1);
+    if (end > MAXULONG - (UnitBlocks - 1))
+        return FALSE;
+    expandedEnd = (end + UnitBlocks - 1) & ~(UnitBlocks - 1);
+
+    for (i = StartIndex; Mapping[i].extLength & UDF_EXTENT_LENGTH_MASK; i++)
+    {
+        uint32 bytes = Mapping[i].extLength & UDF_EXTENT_LENGTH_MASK;
+        uint32 blocks = (bytes + Vcb->SectorSize - 1) >> Vcb->SectorShift;
+        uint32 extentEnd;
+
+        if (!blocks || blocks > MAXULONG - pos)
+            return FALSE;
+        extentEnd = pos + blocks;
+        if (*ExpandedFirst >= pos && expandedEnd <= extentEnd)
+        {
+            if ((Mapping[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED ||
+                (bytes & (Vcb->SectorSize - 1)) || !Mapping[i].extLocation ||
+                blocks - 1 > MAXULONG - Mapping[i].extLocation ||
+                CowInRuns(Vcb->Cow, Mapping[i].extLocation) ||
+                CowInRuns(Vcb->Cow, Mapping[i].extLocation + blocks - 1))
+                return FALSE;
+            *ExpandedCount = expandedEnd - *ExpandedFirst;
+            return TRUE;
+        }
+        pos = extentEnd;
+        if (pos >= expandedEnd)
+            break;
+    }
+    return FALSE;
+}
+
+/* Preserve the old contents of an expanded range before installing its map. */
+static NTSTATUS
+CowCopyRecordedRange(PIRP_CONTEXT IrpContext,
+                     PVCB Vcb,
+                     PEXTENT_MAP OldMap,
+                     uint32 OldCount,
+                     uint32 OldHintIndex,
+                     uint32 OldHintFirst,
+                     uint32 First,
+                     uint32 Count,
+                     PEXTENT_MAP NewMap)
+{
+    PVOID buffer;
+    uint32 i, pos, sourceStart, sourceBlocks, destination = 0, destinationUsed = 0;
+    uint32 remaining = Count;
+    uint32 unitBlocks = Vcb->SectorShift < 12 ? (1u << (12 - Vcb->SectorShift)) : 1;
+    ULONG bufferSize = unitBlocks << Vcb->SectorShift;
+    NTSTATUS status = STATUS_SUCCESS;
+
+    buffer = MyAllocatePool__(NonPagedPool, bufferSize);
+    if (!buffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    pos = OldHintFirst;
+    i = OldHintIndex;
+    if (First < pos)
+    {
+        pos = 0;
+        i = 0;
+    }
+    while (i < OldCount && (OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK))
+    {
+        uint32 bytes = OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK;
+        uint32 blocks = (bytes + Vcb->SectorSize - 1) >> Vcb->SectorShift;
+        uint32 extentEnd = pos + blocks;
+
+        if (First >= pos && First < extentEnd)
+            break;
+        pos = extentEnd;
+        i++;
+    }
+    if (i >= OldCount || (OldMap[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED ||
+        (OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK) & (Vcb->SectorSize - 1))
+    {
+        status = STATUS_FILE_CORRUPT_ERROR;
+        goto Exit;
+    }
+    sourceStart = pos;
+    sourceBlocks = (OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
+    if (First < sourceStart || Count > sourceBlocks - (First - sourceStart))
+    {
+        status = STATUS_FILE_CORRUPT_ERROR;
+        goto Exit;
+    }
+
+    pos = First;
+    while (remaining)
+    {
+        uint32 destinationBytes, destinationBlocks, chunk;
+        uint32 sourceLba, destinationLba;
+
+        destinationBytes = NewMap[destination].extLength & UDF_EXTENT_LENGTH_MASK;
+        destinationBlocks = (destinationBytes >> Vcb->SectorShift) - destinationUsed;
+        if (!destinationBlocks ||
+            (NewMap[destination].extLength >> 30) != EXTENT_NOT_RECORDED_ALLOCATED ||
+            !NewMap[destination].extLocation)
+        {
+            status = STATUS_FILE_CORRUPT_ERROR;
+            goto Exit;
+        }
+        chunk = min(remaining, min(sourceStart + sourceBlocks - pos,
+                                  min(destinationBlocks, unitBlocks)));
+        sourceLba = OldMap[i].extLocation + (pos - sourceStart);
+        destinationLba = NewMap[destination].extLocation + destinationUsed;
+        if (!chunk || chunk > MAXULONG - sourceLba || chunk > MAXULONG - destinationLba)
+        {
+            status = STATUS_FILE_CORRUPT_ERROR;
+            goto Exit;
+        }
+        status = UDFReadWriteSectorsDirect(IrpContext,
+                                           Vcb,
+                                           ((LONGLONG)sourceLba) << Vcb->SectorShift,
+                                           chunk << Vcb->SectorShift,
+                                           buffer,
+                                           FALSE);
+        if (!NT_SUCCESS(status))
+            goto Exit;
+        status = UDFReadWriteSectorsDirect(IrpContext,
+                                           Vcb,
+                                           ((LONGLONG)destinationLba) << Vcb->SectorShift,
+                                           chunk << Vcb->SectorShift,
+                                           buffer,
+                                           TRUE);
+        if (!NT_SUCCESS(status))
+            goto Exit;
+
+        pos += chunk;
+        remaining -= chunk;
+        destinationUsed += chunk;
+        if (destinationUsed == (destinationBytes >> Vcb->SectorShift))
+        {
+            destination++;
+            destinationUsed = 0;
+        }
+    }
+
+Exit:
+    MyFreePool__(buffer);
+    return status;
+}
+
+static BOOLEAN
 CowDataRangeIsPrivate(PVCB Vcb, PUDF_DATALOC_INFO Dloc, uint32 First, uint32 Count)
 {
     PUDF_COW_PRIVATE_RANGE *link = (PUDF_COW_PRIVATE_RANGE *)&Dloc->CowDataPrivate;
@@ -1505,6 +1669,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     uint32 first, count, need = 0, freedCount = 0, pos, i, ref, BSh = Vcb->SectorShift;
     uint32 mapCount, hintIndex, hintFirst, resultCount, resultHintIndex, resultHintFirst;
     uint32 cacheIndex, cacheFirst;
+    uint32 unitBlocks, expandedFirst, expandedCount, originalCount;
     NTSTATUS status;
     BOOLEAN haveHint, cacheable, cacheCursorSet;
 
@@ -1514,6 +1679,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     map = dloc->DataLoc.Mapping;
     first = (uint32)(Offset >> BSh);
     count = (Length + Vcb->SectorSize - 1) >> BSh;
+    originalCount = count;
     if (CowDataRangeIsPrivate(Vcb, dloc, first, count))
         return NULL;
 
@@ -1531,6 +1697,21 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         mapCount = 0;
         hintIndex = 0;
         hintFirst = 0;
+    }
+    unitBlocks = BSh < 12 ? (1u << (12 - BSh)) : 1;
+    if (count < unitBlocks &&
+        CowExpandRecordedRange(Vcb,
+                               map,
+                               hintIndex,
+                               hintFirst,
+                               first,
+                               count,
+                               unitBlocks,
+                               &expandedFirst,
+                               &expandedCount))
+    {
+        first = expandedFirst;
+        count = expandedCount;
     }
     cacheable = TRUE;
     if (first < hintFirst)
@@ -1623,6 +1804,25 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         return NULL;
     }
     node->Next = NULL;
+    if (count > originalCount)
+    {
+        status = CowCopyRecordedRange(IrpContext,
+                                      Vcb,
+                                      map,
+                                      mapCount,
+                                      hintIndex,
+                                      hintFirst,
+                                      first,
+                                      count,
+                                      alloc.Mapping);
+        if (!NT_SUCCESS(status))
+        {
+            UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
+            MyFreePool__(alloc.Mapping);
+            MyFreePool__(node);
+            return NULL;
+        }
+    }
     status = CowBuildRelocatedMap(map,
                                   mapCount,
                                   hintIndex,
