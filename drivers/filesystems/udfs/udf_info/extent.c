@@ -42,6 +42,7 @@ UDFExtentOffsetToLbaFromIndex(IN PVCB Vcb,
     uint32 i = StartBlock, BOffset; // block nums
 
     BOffset = (uint32)(Offset >> BSh);
+    Extent += StartIndex;
     if (BOffset < i)
     {
         /*
@@ -68,11 +69,6 @@ UDFExtentOffsetToLbaFromIndex(IN PVCB Vcb,
             j = i = 0;
         }
     }
-    else
-    {
-        Extent += StartIndex;
-    }
-
     // scan extent table for suitable range (frag)
     ExtPrint(("ExtLen %x\n", Extent->extLength));
     while (i + (d = (l = (Extent->extLength & UDF_EXTENT_LENGTH_MASK)) >> BSh) <= BOffset)
