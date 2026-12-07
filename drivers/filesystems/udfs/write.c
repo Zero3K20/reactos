@@ -814,13 +814,17 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 /* File data copy-on-write: put recorded data being
                  * overwritten in new blocks (cow.c). */
                 {
+                    NTSTATUS RelocateStatus = STATUS_SUCCESS;
                     PUDF_COW_FREE Replaced = Vcb->Cow ? UDFCowRelocateData(IrpContext,
                                                                            Vcb,
                                                                            Fcb,
                                                                            StartingOffset,
-                                                                           TruncatedLength)
+                                                                           TruncatedLength,
+                                                                           &RelocateStatus)
                                                       : NULL;
-                    Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength);
+                    Status = RelocateStatus;
+                    if (NT_SUCCESS(Status))
+                        Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength);
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
                     /* Keep replaced blocks allocated until the latest
                      * mapping is published. Batch ordinary writes; preserve

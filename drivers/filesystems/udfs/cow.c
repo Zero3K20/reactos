@@ -105,6 +105,25 @@ CowInRuns(PUDF_COW Cow, uint32 Lba)
     return FALSE;
 }
 
+static BOOLEAN
+CowRangeInRuns(PUDF_COW Cow, uint32 Lba, uint32 Blocks)
+{
+    uint32 i, r;
+    ULONGLONG end = (ULONGLONG)Lba + Blocks;
+
+    for (i = 0; i < Cow->MainRuns; i++)
+        for (r = 0; r < 2; r++)
+            if (Blocks && (ULONGLONG)Lba < (ULONGLONG)Cow->Main[i].Lba[r] + Cow->Main[i].Blocks &&
+                Cow->Main[i].Lba[r] < end)
+                return TRUE;
+    for (i = 0; Cow->Duplicated && i < Cow->MirrorRuns; i++)
+        for (r = 0; r < 2; r++)
+            if (Blocks && (ULONGLONG)Lba < (ULONGLONG)Cow->Mirror[i].Lba[r] + Cow->Mirror[i].Blocks &&
+                Cow->Mirror[i].Lba[r] < end)
+                return TRUE;
+    return FALSE;
+}
+
 static NTSTATUS
 CowRaw(PIRP_CONTEXT IrpContext, PVCB Vcb, uint32 Lba, uint32 Blocks, PVOID Buffer, BOOLEAN Write)
 {
@@ -1499,8 +1518,9 @@ CowExpandRecordedRange(PVCB Vcb,
             if ((Mapping[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED ||
                 (bytes & (Vcb->SectorSize - 1)) || !Mapping[i].extLocation ||
                 blocks - 1 > MAXULONG - Mapping[i].extLocation ||
-                CowInRuns(Vcb->Cow, Mapping[i].extLocation) ||
-                CowInRuns(Vcb->Cow, Mapping[i].extLocation + blocks - 1))
+                CowRangeInRuns(Vcb->Cow,
+                               Mapping[i].extLocation + (*ExpandedFirst - pos),
+                               expandedEnd - *ExpandedFirst))
                 return FALSE;
             *ExpandedCount = expandedEnd - *ExpandedFirst;
             return TRUE;
@@ -1561,7 +1581,8 @@ CowCopyRecordedRange(PIRP_CONTEXT IrpContext,
     }
     sourceStart = pos;
     sourceBlocks = (OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
-    if (First < sourceStart || Count > sourceBlocks - (First - sourceStart))
+    if (First < sourceStart || First - sourceStart > sourceBlocks ||
+        Count > sourceBlocks - (First - sourceStart))
     {
         status = STATUS_FILE_CORRUPT_ERROR;
         goto Exit;
@@ -1659,7 +1680,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN PFCB Fcb,
                    IN LONGLONG Offset,
-                   IN ULONG Length)
+                   IN ULONG Length,
+                   OUT NTSTATUS *RelocateStatus)
 {
     PUDF_DATALOC_INFO dloc;
     PEXTENT_MAP map, newMap = NULL;
@@ -1673,6 +1695,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     NTSTATUS status;
     BOOLEAN haveHint, cacheable, cacheCursorSet;
 
+    *RelocateStatus = STATUS_SUCCESS;
     if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
         return NULL;
     dloc = Fcb->FileInfo->Dloc;
@@ -1820,6 +1843,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
             MyFreePool__(alloc.Mapping);
             MyFreePool__(node);
+            *RelocateStatus = status;
             return NULL;
         }
     }
