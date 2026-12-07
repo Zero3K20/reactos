@@ -1259,6 +1259,48 @@ UDFGetBitmapLen(uint32 *Bitmap,
     return len;
 } // end UDFGetBitmapLen()
 
+static SIZE_T
+UDFGetFreeRunLength(IN PVCB Vcb, IN uint32 Start, IN uint32 Limit)
+{
+    if (Vcb->BitmapFcb)
+        return UDFGetCachedBitmapLen(Vcb, Start, Limit);
+    return UDFGetBitmapLen((uint32 *)Vcb->FSBM_Bitmap, Start, Limit);
+}
+
+static BOOLEAN
+UDFBitmapRangeIsFree(IN PVCB Vcb, IN uint32 Start, IN uint32 Count)
+{
+    uint32 pos = Start;
+    uint32 remaining = Count;
+
+    if (!Vcb->BitmapFcb)
+        return UDFGetFreeRunLength(Vcb, Start, Start + Count) == Count;
+
+    while (remaining)
+    {
+        uint32 local, available, chunk;
+
+        UDFPinBitmapPage(Vcb, pos);
+        local = pos - Vcb->BitmapPageStartLbn;
+        available = Vcb->BitmapPageBitCount - local;
+        if (!available)
+        {
+            UDFUnpinBitmapPage(Vcb);
+            return FALSE;
+        }
+        chunk = min(remaining, available);
+        if (!RtlAreBitsSet(&Vcb->BitmapRtl, local, chunk))
+        {
+            UDFUnpinBitmapPage(Vcb);
+            return FALSE;
+        }
+        UDFUnpinBitmapPage(Vcb);
+        pos += chunk;
+        remaining -= chunk;
+    }
+    return TRUE;
+}
+
 /*
  */
 SIZE_T
@@ -1276,6 +1318,8 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
     uint32 partRoot = Vcb->Partitions[0].PartitionRoot, lbnStart = SearchStartPSN - partRoot;
     uint32 lbnLim = ExclusiveSearchLimPSN - partRoot;
     uint32 hint = (AllocFlags & EXTENT_FLAG_FE_LOCALITY) ? Vcb->FeSectorHint : Vcb->SectorHint;
+    SIZE_T runLength;
+    uint32 runLimit, needBefore;
 
     UDF_CHECK_BITMAP_RESOURCE(Vcb);
 
@@ -1284,9 +1328,6 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
         LengthInBlocks = (UDF_EXTENT_LENGTH_MASK >> Vcb->SectorShift);
     }
 
-#define _bitmap_freebit(off)                                                                       \
-    (Vcb->BitmapFcb ? UDFIsBitmapBitFree(Vcb, hint - off)                                          \
-                    : UDFGetFreeBit((uint32 *)Vcb->FSBM_Bitmap, hint - off))
     /* The metadata-growth caller must traverse physical runs in increasing
      * order. Wrapping from SectorHint can select an unalignable later run,
      * then skip an earlier suitable run when it advances SearchStart. */
@@ -1294,14 +1335,25 @@ UDFFindMinSuitableExtent(IN PVCB Vcb,
     {
         hint = lbnStart;
     }
-    else if (hint > lbnStart && _bitmap_freebit(0))
+    else if (hint > lbnStart &&
+             (Vcb->BitmapFcb ? UDFIsBitmapBitFree(Vcb, hint)
+                             : UDFGetFreeBit((uint32 *)Vcb->FSBM_Bitmap, hint)))
     {
-        while (hint > lbnStart && _bitmap_freebit(1))
+        /* The old normalization walked backward one bit at a time to the
+         * start of the free run. After freeing a large range this could
+         * rescan millions of free bits for every relocation. Only inspect
+         * enough of the adjacent run to determine whether it can fit the
+         * requested allocation across the hint. */
+        runLimit = hint + min(LengthInBlocks, lbnLim - hint);
+        runLength = UDFGetFreeRunLength(Vcb, hint, runLimit);
+        if (runLength < LengthInBlocks)
         {
-            hint--;
+            needBefore = LengthInBlocks - (uint32)runLength;
+            if (needBefore <= hint - lbnStart &&
+                UDFBitmapRangeIsFree(Vcb, hint - needBefore, needBefore))
+                hint -= needBefore;
         }
     }
-#undef _bitmap_freebit
 
     for (pass = 0; pass < 2; pass++)
     {
