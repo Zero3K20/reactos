@@ -61,10 +61,14 @@ typedef struct _UDF_COW_FREE
 
 typedef struct _UDF_COW_PRIVATE_RANGE
 {
-    struct _UDF_COW_PRIVATE_RANGE *Next;
+    struct _UDF_COW_PRIVATE_RANGE *Left;
+    struct _UDF_COW_PRIVATE_RANGE *Right;
+    struct _UDF_COW_PRIVATE_RANGE *AgePrevious;
+    struct _UDF_COW_PRIVATE_RANGE *AgeNext;
     uint32 First;
     uint32 Count;
     ULONG Checkpoint;
+    ULONG Height;
 } UDF_COW_PRIVATE_RANGE, *PUDF_COW_PRIVATE_RANGE;
 
 typedef struct _UDF_COW

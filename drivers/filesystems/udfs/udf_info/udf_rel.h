@@ -353,6 +353,8 @@ typedef struct _UDF_DATALOC_INFO
 */
     struct _UDF_COW_FREE *CowDataFrees;
     struct _UDF_COW_PRIVATE_RANGE *CowDataPrivate;
+    struct _UDF_COW_PRIVATE_RANGE *CowDataPrivateOldest;
+    struct _UDF_COW_PRIVATE_RANGE *CowDataPrivateNewest;
     /* Cached only for this exact, fully recorded, sector-aligned data mapping. */
     PEXTENT_MAP CowDataHintMapping;
     uint32 CowDataHintCount;

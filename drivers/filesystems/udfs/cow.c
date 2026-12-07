@@ -1644,25 +1644,195 @@ Exit:
     return status;
 }
 
+static ULONG
+CowPrivateHeight(PUDF_COW_PRIVATE_RANGE Range)
+{
+    return Range ? Range->Height : 0;
+}
+
+static VOID
+CowPrivateUpdateHeight(PUDF_COW_PRIVATE_RANGE Range)
+{
+    Range->Height = max(CowPrivateHeight(Range->Left), CowPrivateHeight(Range->Right)) + 1;
+}
+
+static PUDF_COW_PRIVATE_RANGE
+CowPrivateRotateLeft(PUDF_COW_PRIVATE_RANGE Root)
+{
+    PUDF_COW_PRIVATE_RANGE right = Root->Right;
+
+    Root->Right = right->Left;
+    right->Left = Root;
+    CowPrivateUpdateHeight(Root);
+    CowPrivateUpdateHeight(right);
+    return right;
+}
+
+static PUDF_COW_PRIVATE_RANGE
+CowPrivateRotateRight(PUDF_COW_PRIVATE_RANGE Root)
+{
+    PUDF_COW_PRIVATE_RANGE left = Root->Left;
+
+    Root->Left = left->Right;
+    left->Right = Root;
+    CowPrivateUpdateHeight(Root);
+    CowPrivateUpdateHeight(left);
+    return left;
+}
+
+static PUDF_COW_PRIVATE_RANGE
+CowPrivateBalance(PUDF_COW_PRIVATE_RANGE Root)
+{
+    LONG balance;
+
+    CowPrivateUpdateHeight(Root);
+    balance = (LONG)CowPrivateHeight(Root->Left) - (LONG)CowPrivateHeight(Root->Right);
+    if (balance > 1)
+    {
+        if (CowPrivateHeight(Root->Left->Right) > CowPrivateHeight(Root->Left->Left))
+            Root->Left = CowPrivateRotateLeft(Root->Left);
+        return CowPrivateRotateRight(Root);
+    }
+    if (balance < -1)
+    {
+        if (CowPrivateHeight(Root->Right->Left) > CowPrivateHeight(Root->Right->Right))
+            Root->Right = CowPrivateRotateRight(Root->Right);
+        return CowPrivateRotateLeft(Root);
+    }
+    return Root;
+}
+
+static PUDF_COW_PRIVATE_RANGE
+CowPrivateInsert(PUDF_COW_PRIVATE_RANGE Root, PUDF_COW_PRIVATE_RANGE Range)
+{
+    if (!Root)
+        return Range;
+    if (Range->First < Root->First)
+        Root->Left = CowPrivateInsert(Root->Left, Range);
+    else
+        Root->Right = CowPrivateInsert(Root->Right, Range);
+    return CowPrivateBalance(Root);
+}
+
+static PUDF_COW_PRIVATE_RANGE
+CowPrivateDetachMin(PUDF_COW_PRIVATE_RANGE Root, PUDF_COW_PRIVATE_RANGE *Min)
+{
+    if (!Root->Left)
+    {
+        *Min = Root;
+        return Root->Right;
+    }
+    Root->Left = CowPrivateDetachMin(Root->Left, Min);
+    return CowPrivateBalance(Root);
+}
+
+static PUDF_COW_PRIVATE_RANGE
+CowPrivateRemove(PUDF_COW_PRIVATE_RANGE Root, uint32 First, PUDF_COW_PRIVATE_RANGE *Removed)
+{
+    PUDF_COW_PRIVATE_RANGE replacement;
+
+    if (!Root)
+        return NULL;
+    if (First < Root->First)
+        Root->Left = CowPrivateRemove(Root->Left, First, Removed);
+    else if (First > Root->First)
+        Root->Right = CowPrivateRemove(Root->Right, First, Removed);
+    else
+    {
+        *Removed = Root;
+        if (!Root->Right)
+            return Root->Left;
+        if (!Root->Left)
+            return Root->Right;
+        replacement = NULL;
+        Root->Right = CowPrivateDetachMin(Root->Right, &replacement);
+        replacement->Left = Root->Left;
+        replacement->Right = Root->Right;
+        Root = replacement;
+    }
+    return CowPrivateBalance(Root);
+}
+
+static PUDF_COW_PRIVATE_RANGE
+CowPrivateFindOverlap(PUDF_COW_PRIVATE_RANGE Root, uint32 First, ULONGLONG End)
+{
+    ULONGLONG rangeEnd;
+
+    while (Root)
+    {
+        rangeEnd = (ULONGLONG)Root->First + Root->Count;
+        if (rangeEnd <= First)
+            Root = Root->Right;
+        else if ((ULONGLONG)Root->First >= End)
+            Root = Root->Left;
+        else
+            return Root;
+    }
+    return NULL;
+}
+
+static VOID
+CowPrivateFreeTree(PUDF_COW_PRIVATE_RANGE Root)
+{
+    if (!Root)
+        return;
+    CowPrivateFreeTree(Root->Left);
+    CowPrivateFreeTree(Root->Right);
+    MyFreePool__(Root);
+}
+
+static PUDF_COW_PRIVATE_RANGE
+CowPrivateRemoveFromDloc(PUDF_DATALOC_INFO Dloc, uint32 First)
+{
+    PUDF_COW_PRIVATE_RANGE removed = NULL;
+
+    Dloc->CowDataPrivate = CowPrivateRemove(Dloc->CowDataPrivate, First, &removed);
+    if (!removed)
+        return NULL;
+
+    if (removed->AgePrevious)
+        removed->AgePrevious->AgeNext = removed->AgeNext;
+    else
+        Dloc->CowDataPrivateOldest = removed->AgeNext;
+    if (removed->AgeNext)
+        removed->AgeNext->AgePrevious = removed->AgePrevious;
+    else
+        Dloc->CowDataPrivateNewest = removed->AgePrevious;
+    return removed;
+}
+
+static VOID
+CowPrivatePruneExpired(PVCB Vcb, PUDF_DATALOC_INFO Dloc)
+{
+    PUDF_COW_PRIVATE_RANGE range;
+    ULONG checkpoints = Vcb->Cow->Checkpoints;
+    ULONG budget = 8;
+
+    while (budget-- && (range = Dloc->CowDataPrivateOldest) != NULL &&
+           checkpoints - range->Checkpoint >= 2)
+    {
+        range = CowPrivateRemoveFromDloc(Dloc, range->First);
+        if (range)
+            MyFreePool__(range);
+    }
+}
+
 static BOOLEAN
 CowDataRangeIsPrivate(PVCB Vcb, PUDF_DATALOC_INFO Dloc, uint32 First, uint32 Count)
 {
-    PUDF_COW_PRIVATE_RANGE *link = (PUDF_COW_PRIVATE_RANGE *)&Dloc->CowDataPrivate;
-    PUDF_COW_PRIVATE_RANGE range;
-    ULONG checkpoints = Vcb->Cow->Checkpoints;
+    PUDF_COW_PRIVATE_RANGE range, removed;
+    ULONGLONG end = (ULONGLONG)First + Count;
 
-    while ((range = *link) != NULL)
+    CowPrivatePruneExpired(Vcb, Dloc);
+    while ((range = CowPrivateFindOverlap(Dloc->CowDataPrivate, First, end)) != NULL)
     {
-        if (checkpoints - range->Checkpoint >= 2)
-        {
-            *link = range->Next;
-            MyFreePool__(range);
-            continue;
-        }
-        if (First >= range->First && First - range->First <= range->Count &&
-            Count <= range->Count - (First - range->First))
-            return TRUE;
-        link = &range->Next;
+        if (Vcb->Cow->Checkpoints - range->Checkpoint < 2)
+            return First >= range->First &&
+                   (ULONGLONG)First + Count <= (ULONGLONG)range->First + range->Count;
+
+        removed = CowPrivateRemoveFromDloc(Dloc, range->First);
+        if (removed)
+            MyFreePool__(removed);
     }
     return FALSE;
 }
@@ -1891,28 +2061,34 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         privateRange = (PUDF_COW_PRIVATE_RANGE)MyAllocatePool__(NonPagedPool, sizeof(*privateRange));
         if (privateRange)
         {
-            PUDF_COW_PRIVATE_RANGE *link = (PUDF_COW_PRIVATE_RANGE *)&dloc->CowDataPrivate;
-            PUDF_COW_PRIVATE_RANGE old;
-            uint32 end = first + count;
+            ULONGLONG end = (ULONGLONG)first + count;
 
-            while ((old = *link) != NULL)
-            {
-                uint32 oldEnd = old->First + old->Count;
-                if (old->First < end && first < oldEnd)
-                {
-                    *link = old->Next;
-                    MyFreePool__(old);
-                }
-                else
-                {
-                    link = &old->Next;
-                }
-            }
+            privateRange->Left = NULL;
+            privateRange->Right = NULL;
+            privateRange->AgePrevious = NULL;
+            privateRange->AgeNext = NULL;
             privateRange->First = first;
             privateRange->Count = count;
             privateRange->Checkpoint = Vcb->Cow->Checkpoints;
-            privateRange->Next = dloc->CowDataPrivate;
-            dloc->CowDataPrivate = privateRange;
+            privateRange->Height = 1;
+            for (;;)
+            {
+                PUDF_COW_PRIVATE_RANGE old, removed;
+
+                old = CowPrivateFindOverlap(dloc->CowDataPrivate, first, end);
+                if (!old)
+                    break;
+                removed = CowPrivateRemoveFromDloc(dloc, old->First);
+                if (removed)
+                    MyFreePool__(removed);
+            }
+            dloc->CowDataPrivate = CowPrivateInsert(dloc->CowDataPrivate, privateRange);
+            privateRange->AgePrevious = dloc->CowDataPrivateNewest;
+            if (dloc->CowDataPrivateNewest)
+                dloc->CowDataPrivateNewest->AgeNext = privateRange;
+            else
+                dloc->CowDataPrivateOldest = privateRange;
+            dloc->CowDataPrivateNewest = privateRange;
         }
     }
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
@@ -1982,14 +2158,10 @@ UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
 VOID
 UDFCowDataForgetPrivate(IN PUDF_DATALOC_INFO Dloc)
 {
-    PUDF_COW_PRIVATE_RANGE range, next;
-
-    for (range = Dloc->CowDataPrivate; range; range = next)
-    {
-        next = range->Next;
-        MyFreePool__(range);
-    }
+    CowPrivateFreeTree(Dloc->CowDataPrivate);
     Dloc->CowDataPrivate = NULL;
+    Dloc->CowDataPrivateOldest = NULL;
+    Dloc->CowDataPrivateNewest = NULL;
 }
 
 VOID
