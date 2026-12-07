@@ -1479,6 +1479,28 @@ CowDataEligible(PVCB Vcb, PFCB Fcb)
 }
 
 static BOOLEAN
+CowBacktrackExtent(PVCB Vcb,
+                   PEXTENT_MAP Mapping,
+                   uint32 *Index,
+                   uint32 *First,
+                   uint32 Target)
+{
+    uint32 bytes, blocks;
+
+    while (Target < *First && *Index)
+    {
+        --*Index;
+        bytes = Mapping[*Index].extLength & UDF_EXTENT_LENGTH_MASK;
+        blocks = (bytes + Vcb->SectorSize - 1) >> Vcb->SectorShift;
+        if (!blocks || blocks > *First)
+            return FALSE;
+        *First -= blocks;
+    }
+
+    return Target >= *First;
+}
+
+static BOOLEAN
 CowExpandRecordedRange(PVCB Vcb,
                        PEXTENT_MAP Mapping,
                        uint32 StartIndex,
@@ -1493,8 +1515,11 @@ CowExpandRecordedRange(PVCB Vcb,
 
     if (First < pos)
     {
-        StartIndex = 0;
-        pos = 0;
+        if (!CowBacktrackExtent(Vcb, Mapping, &StartIndex, &pos, First))
+        {
+            StartIndex = 0;
+            pos = 0;
+        }
     }
     if (Count > MAXULONG - First)
         return FALSE;
@@ -1559,8 +1584,11 @@ CowCopyRecordedRange(PIRP_CONTEXT IrpContext,
     i = OldHintIndex;
     if (First < pos)
     {
-        pos = 0;
-        i = 0;
+        if (!CowBacktrackExtent(Vcb, OldMap, &i, &pos, First))
+        {
+            pos = 0;
+            i = 0;
+        }
     }
     while (i < OldCount && (OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK))
     {
@@ -1869,6 +1897,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     uint32 first, count, need = 0, freedCount = 0, pos, i, ref, BSh = Vcb->SectorShift;
     uint32 mapCount, hintIndex, hintFirst, resultCount, resultHintIndex, resultHintFirst;
     uint32 cacheIndex, cacheFirst;
+    ULONGLONG mapLength = 0, cacheLength;
     uint32 unitBlocks, expandedFirst, expandedCount, originalCount;
     NTSTATUS status;
     BOOLEAN haveHint, cacheable, cacheCursorSet;
@@ -1892,12 +1921,14 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         mapCount = dloc->CowDataHintCount;
         hintIndex = dloc->CowDataHintIndex;
         hintFirst = dloc->CowDataHintFirst;
+        cacheLength = dloc->CowDataHintLength;
     }
     else
     {
         mapCount = 0;
         hintIndex = 0;
         hintFirst = 0;
+        cacheLength = 0;
     }
     unitBlocks = BSh < 12 ? (1u << (12 - BSh)) : 1;
     if (count < unitBlocks &&
@@ -1915,9 +1946,10 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         count = expandedCount;
     }
     cacheable = TRUE;
-    if (first < hintFirst)
+    if (haveHint && first < hintFirst &&
+        !CowBacktrackExtent(Vcb, map, &hintIndex, &hintFirst, first))
     {
-        /* Keep the cached map count, but restart the cursor at the beginning. */
+        /* An invalid cursor must fall back to the original full scan. */
         hintIndex = 0;
         hintFirst = 0;
     }
@@ -1936,7 +1968,13 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         uint32 blocks = (bytes + Vcb->SectorSize - 1) >> BSh;
         uint32 s = pos, e = pos + blocks;
         if (!haveHint)
+        {
             mapCount++;
+            if (mapLength > MAXULONGLONG - bytes)
+                cacheable = FALSE;
+            else
+                mapLength += bytes;
+        }
         pos = e;
         if (!cacheCursorSet && e > first)
         {
@@ -1970,10 +2008,21 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     }
     if (cacheable)
     {
+        if (!haveHint)
+        {
+            if (mapLength > MAXLONGLONG)
+                cacheable = FALSE;
+            else
+                cacheLength = mapLength;
+        }
+    }
+    if (cacheable)
+    {
         dloc->CowDataHintMapping = map;
         dloc->CowDataHintCount = mapCount;
         dloc->CowDataHintIndex = cacheIndex;
         dloc->CowDataHintFirst = cacheFirst;
+        dloc->CowDataHintLength = (int64)cacheLength;
     }
     else
     {
@@ -2059,6 +2108,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         dloc->CowDataHintCount = resultCount;
         dloc->CowDataHintIndex = resultHintIndex;
         dloc->CowDataHintFirst = resultHintFirst;
+        dloc->CowDataHintLength = (int64)cacheLength;
     }
     else
     {
@@ -2176,6 +2226,7 @@ VOID
 UDFCowDataHintInvalidate(IN PUDF_DATALOC_INFO Dloc)
 {
     Dloc->CowDataHintMapping = NULL;
+    Dloc->CowDataHintLength = 0;
 }
 
 /* The in-memory file is going away. A modified entry has been written by

@@ -361,6 +361,8 @@ typedef struct _UDF_DATALOC_INFO
     uint32 CowDataHintIndex;
     /* Logical block at the start of CowDataHintIndex. */
     uint32 CowDataHintFirst;
+    /* Exact byte length for CowDataHintMapping. */
+    int64 CowDataHintLength;
     volatile LONG CowDataGen;
     LONG CowDataGenBuilt;
 } UDF_DATALOC_INFO;

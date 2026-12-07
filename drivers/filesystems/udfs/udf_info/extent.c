@@ -44,8 +44,29 @@ UDFExtentOffsetToLbaFromIndex(IN PVCB Vcb,
     BOffset = (uint32)(Offset >> BSh);
     if (BOffset < i)
     {
-        Extent = FirstExtent;
-        j = i = 0;
+        /*
+         * The cached cursor is an extent boundary. Walk backward from it
+         * rather than rescanning the mapping prefix for random earlier I/O.
+         */
+        while (BOffset < i && j)
+        {
+            Extent--;
+            j--;
+            l = Extent->extLength & UDF_EXTENT_LENGTH_MASK;
+            d = l >> BSh;
+            if (!d || d > i)
+            {
+                Extent = FirstExtent;
+                j = i = 0;
+                break;
+            }
+            i -= d;
+        }
+        if (BOffset < i)
+        {
+            Extent = FirstExtent;
+            j = i = 0;
+        }
     }
     else
     {
