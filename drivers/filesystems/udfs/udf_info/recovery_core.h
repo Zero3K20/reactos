@@ -12,7 +12,11 @@
 /* First missing LBAs retained for diagnostics, not a repair limit. */
 #define UDFS_RECOVERY_MAX_REPAIR_BLOCKS 4U
 /* Bound nonpaged plan memory by bitmap sectors, not file count. */
-#define UDFS_RECOVERY_MAX_BITMAP_EDITS 128U
+/* Distinct bitmap sectors one repair may rewrite. A large install cut off
+ * by power loss can leave over a gigabyte referenced but free, hundreds of
+ * sectors even when contiguous. 4096 sectors cover 16M blocks; the plan
+ * stays near 4 MB. */
+#define UDFS_RECOVERY_MAX_BITMAP_EDITS 4096U
 
 typedef int (*UdfsRecoveryReadSector)(void *context, uint32_t lba,
                                       uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE]);
@@ -100,6 +104,18 @@ typedef struct _UDFS_RECOVERY_PROBE {
     uint16_t FailureObjectRef;
     /* recovery_core.c line of the first failed namespace check, 0 if none. */
     uint32_t FailureLine;
+    /* First directory entry that failed its header check: offset in the
+     * directory, directory size, and the first 16 bytes found there. */
+    uint32_t FailureFidOffset;
+    uint32_t FailureDirBytes;
+    uint8_t FailureFidHead[16];
+    uint8_t FailureFidRecorded;
+    /* For a file entry whose descriptor lengths do not fit: its CRC length,
+     * where its allocation descriptors start and their length. */
+    uint32_t FailureFeCrcLength;
+    uint32_t FailureFeAdStart;
+    uint32_t FailureFeAdLength;
+    uint8_t FailureFeRecorded;
     /* One bounded empty-directory pre-FID deletion transaction. */
     uint32_t DirectoryLinkFixParentLbn;
     uint32_t DirectoryLinkFixChildLbn;
@@ -143,6 +159,7 @@ typedef struct _UDFS_RECOVERY_SECTOR_EDIT {
  * caller establishes exclusive access, durable ordering and retry semantics. */
 typedef struct _UDFS_RECOVERY_REPAIR_PLAN {
     uint32_t BitmapEditCount;
+    uint32_t LastBitmapEdit;    /* lookup hint: blocks arrive in order */
     UDFS_RECOVERY_SECTOR_EDIT BitmapEdits[UDFS_RECOVERY_MAX_BITMAP_EDITS];
     uint32_t FeEditCount;
     UDFS_RECOVERY_SECTOR_EDIT FeEdits[2];

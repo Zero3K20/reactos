@@ -287,31 +287,41 @@ UDFTryDirectoryAppendInternal(PIRP_CONTEXT IrpContext, PVCB Vcb,
      * the previous tag mode until retag; it does not make a fully allocated
      * external append an overwrite. Drain payload before retag and FE/AD
      * publication, preserving that tag transition and all retry state. */
-    if (!Direct && Length >= sizeof(FILE_IDENT_DESC) &&
-        Length <= UDF_DIR_APPEND_CAPACITY && Buffer && Offset >= 0 &&
+    if (!Direct &&
+        Length >= sizeof(FILE_IDENT_DESC) &&
+        Length <= UDF_DIR_APPEND_CAPACITY &&
+        Buffer &&
+        Offset >= 0 &&
         (uint64)Offset <= MAXLONGLONG - (uint64)Length &&
         (Offset == dloc->DataLoc.Length ||
-         (!ReserveTombstone && UDFMayBufferUnpublishedFids(IrpContext, Vcb,
-                                   FileInfo, Offset, Length, Buffer))) &&
-        dloc->DirectoryCommitKnown && Offset >= dloc->DirectoryCommittedLength &&
+         (!ReserveTombstone &&
+          UDFMayBufferUnpublishedFids(IrpContext, Vcb, FileInfo, Offset,
+                                      Length, Buffer))) &&
+        dloc->DirectoryCommitKnown &&
+        Offset >= dloc->DirectoryCommittedLength &&
         (uint64)Offset + Length <= (uint64)allocated &&
-        dloc->DirIndex && !dloc->DataLoc.Offset &&
-        FileInfo->Fcb && dloc->CommonFcb == FileInfo->Fcb &&
+        dloc->DirIndex &&
+        !dloc->DataLoc.Offset &&
+        FileInfo->Fcb &&
+        dloc->CommonFcb == FileInfo->Fcb &&
         FlagOn(FileInfo->Fcb->FcbState, FCB_STATE_IN_FCB_TABLE) &&
-        Vcb->VcbCondition == VcbMounted && !Vcb->CDR_Mode &&
+        Vcb->VcbCondition == VcbMounted &&
+        !Vcb->CDR_Mode &&
         Vcb->SectorSize == 512 &&
         (Vcb->UdfRevision == 0x201 || Vcb->UdfRevision == 0x250) &&
         Vcb->TargetDeviceObject->DeviceType == FILE_DEVICE_DISK &&
         !FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD) &&
         (ReserveTombstone ||
-         (IrpContext->MajorFunction == IRP_MJ_CLEANUP && fileObject &&
+         (IrpContext->MajorFunction == IRP_MJ_CLEANUP &&
+          fileObject &&
           FlagOn(fileObject->Flags, FO_CACHE_SUPPORTED) &&
           !FlagOn(fileObject->Flags, FO_WRITE_THROUGH)) ||
          FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_METADATA_PUBLISH)) &&
         !FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH) &&
         ((PFILE_IDENT_DESC)Buffer)->descTag.tagIdent == TID_FILE_IDENT_DESC &&
         (ReserveTombstone ||
-         !(((PFILE_IDENT_DESC)Buffer)->fileCharacteristics & (FILE_DELETED | FILE_PARENT))) &&
+         !(((PFILE_IDENT_DESC)Buffer)->fileCharacteristics &
+           (FILE_DELETED | FILE_PARENT))) &&
         UDFDirectoryAppendAllocated(Vcb, dloc, Offset, Length)) {
         eligible = TRUE;
         UDF_DIR_STAT(Vcb,9);

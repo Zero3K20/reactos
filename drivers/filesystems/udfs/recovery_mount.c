@@ -1,5 +1,85 @@
 #include "udffs.h"
 #include "udf_info/recovery_core.h"
+#include <ntstrsafe.h>
+
+NTKERNELAPI BOOLEAN NTAPI InbvCheckDisplayOwnership(VOID);
+NTKERNELAPI VOID NTAPI InbvDisplayString(PCSTR String);
+
+/* Show a recovery step on the boot screen as well as in the debug log.
+ * It appears when the boot display is in text mode (for example /SOS);
+ * once the boot display is handed over it is skipped. */
+static VOID
+UdfsRecoveryBootMessage(PCSTR Message)
+{
+    if (KeGetCurrentIrql() == PASSIVE_LEVEL && InbvCheckDisplayOwnership())
+        InbvDisplayString(Message);
+}
+
+static const char*
+UdfsRecoveryStatusText(UDFS_RECOVERY_PROBE_STATUS Status)
+{
+    switch (Status) {
+    case UdfsRecoveryProbeValidLayout:  return "valid";
+    case UdfsRecoveryProbeInvalidInput: return "invalid input";
+    case UdfsRecoveryProbeIoError:      return "read error";
+    case UdfsRecoveryProbeNoMemory:     return "out of memory";
+    case UdfsRecoveryProbeCorrupt:      return "damaged structure";
+    case UdfsRecoveryProbeGraphMismatch:return "space bitmap does not match the files";
+    case UdfsRecoveryProbeLvidMismatch: return "integrity counters do not match";
+    case UdfsRecoveryProbeUnsupported:  return "layout not supported by recovery";
+    default:                            return "unknown";
+    }
+}
+
+/* Why recovery stopped, on the boot screen, then a pause so it can be read.
+ * Nothing can be read from the keyboard this early in boot, so instead of
+ * waiting for a key the message stays up for a few seconds. */
+static VOID
+UdfsRecoveryBootDetails(const UDFS_RECOVERY_PROBE* Probe,
+                        UDFS_RECOVERY_PROBE_STATUS Status, PCSTR Phase)
+{
+    CHAR line[200];
+    LARGE_INTEGER delay;
+
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL || !InbvCheckDisplayOwnership())
+        return;
+    RtlStringCbPrintfA(line, sizeof(line),
+        "UDF: %s stopped: %s (status %u, check line %lu)\r\n",
+        Phase, UdfsRecoveryStatusText(Status), (ULONG)Status,
+        (ULONG)Probe->FailureLine);
+    InbvDisplayString(line);
+    RtlStringCbPrintfA(line, sizeof(line),
+        "UDF: object %u:%lx, %lu files and %lu folders checked\r\n",
+        (ULONG)Probe->FailureObjectRef, (ULONG)Probe->FailureObjectLbn,
+        (ULONG)Probe->FilesVisited, (ULONG)Probe->DirectoriesVisited);
+    InbvDisplayString(line);
+    if (Probe->FailureFeRecorded) {
+        RtlStringCbPrintfA(line, sizeof(line),
+            "UDF: file entry CRC length %lu, descriptors at %lu, length %lu\r\n",
+            (ULONG)Probe->FailureFeCrcLength, (ULONG)Probe->FailureFeAdStart,
+            (ULONG)Probe->FailureFeAdLength);
+        InbvDisplayString(line);
+    }
+    if (Probe->FailureFidRecorded) {
+        const UCHAR* h = Probe->FailureFidHead;
+        RtlStringCbPrintfA(line, sizeof(line),
+            "UDF: bad folder entry at %lx of %lx: %02x %02x %02x %02x %02x %02x %02x %02x\r\n",
+            (ULONG)Probe->FailureFidOffset, (ULONG)Probe->FailureDirBytes,
+            h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        InbvDisplayString(line);
+    }
+    if (Status == UdfsRecoveryProbeGraphMismatch) {
+        RtlStringCbPrintfA(line, sizeof(line),
+            "UDF: unreferenced %lu/%lu, referenced but free %lu/%lu, shared %lu\r\n",
+            (ULONG)Probe->UnownedPhysicalBlocks, (ULONG)Probe->UnownedMetadataBlocks,
+            (ULONG)Probe->ReferencedFreePhysicalBlocks,
+            (ULONG)Probe->ReferencedFreeMetadataBlocks, (ULONG)Probe->OverlapBlocks);
+        InbvDisplayString(line);
+    }
+    InbvDisplayString("UDF: continuing in 5 seconds...\r\n");
+    delay.QuadPart = -5LL * 10 * 1000 * 1000;
+    KeDelayExecutionThread(KernelMode, FALSE, &delay);
+}
 
 typedef struct _UDFS_RECOVERY_MOUNT_IO {
     PDEVICE_OBJECT Target;
@@ -224,6 +304,7 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
         UDFPrint(("UDFS recovery: skipped, device is write protected\n"));
         return STATUS_SUCCESS;
     }
+    UdfsRecoveryBootMessage("UDF: volume was not shut down cleanly, checking it...\r\n");
     UdfsRecoveryPhaseBegin(&io, &phase);
     status = UdfsRecoveryProbeLayout(&reader, &before);
     UdfsRecoveryPhaseEnd(&io, &phase, "probe", status);
@@ -234,6 +315,23 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
               (ULONG)before.FilesVisited, (ULONG)before.DirectoriesVisited,
               (ULONG)before.PartitionBlocks, (ULONG)before.FailureObjectRef,
               (ULONG)before.FailureObjectLbn, (ULONG)before.FailureLine));
+    if (before.FailureFidRecorded)
+        UDFPrint(("UDFS recovery: bad entry at %lx of %lx: "
+                  "%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+                  (ULONG)before.FailureFidOffset, (ULONG)before.FailureDirBytes,
+                  before.FailureFidHead[0], before.FailureFidHead[1], before.FailureFidHead[2], before.FailureFidHead[3],
+                  before.FailureFidHead[4], before.FailureFidHead[5], before.FailureFidHead[6], before.FailureFidHead[7],
+                  before.FailureFidHead[8], before.FailureFidHead[9], before.FailureFidHead[10], before.FailureFidHead[11],
+                  before.FailureFidHead[12], before.FailureFidHead[13], before.FailureFidHead[14], before.FailureFidHead[15]));
+    if (status == UdfsRecoveryProbeGraphMismatch)
+        UDFPrint(("UDFS recovery: in use but unreferenced %lu/%lu, referenced but free %lu/%lu, "
+                  "shared %lu, dir fixes %lu/%lu/%lu (physical/metadata)\n",
+                  (ULONG)before.UnownedPhysicalBlocks, (ULONG)before.UnownedMetadataBlocks,
+                  (ULONG)before.ReferencedFreePhysicalBlocks,
+                  (ULONG)before.ReferencedFreeMetadataBlocks,
+                  (ULONG)before.OverlapBlocks, (ULONG)before.FidSplitCount,
+                  (ULONG)before.MirrorDirectorySplitCount,
+                  (ULONG)before.DirectoryLinkFixCount));
     /* The probe has not written anything yet. Incomplete validation keeps
      * the pre-existing dirty/read-only mount policy. */
     if (status == UdfsRecoveryProbeNoMemory ||
@@ -249,6 +347,12 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
          status != UdfsRecoveryProbeLvidMismatch)) {
         UDFPrint(("UDFS recovery: unsupported/corrupt state %u, existing mount policy\n",
                   (ULONG)status));
+        if (status == UdfsRecoveryProbeValidLayout) {
+            UdfsRecoveryBootMessage("UDF: no problems found.\r\n");
+        } else {
+            UdfsRecoveryBootMessage("UDF: the volume could not be checked; it is mounted as before.\r\n");
+            UdfsRecoveryBootDetails(&before, status, "the check");
+        }
         return STATUS_SUCCESS;
     }
 
@@ -267,12 +371,16 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
     UdfsRecoveryPhaseEnd(&io, &phase, "plan", status);
     if (status == UdfsRecoveryProbeUnsupported) {
         UDFPrint(("UDFS recovery: ownership class not repairable; read-only policy\n"));
+        UdfsRecoveryBootMessage("UDF: problems found that cannot be repaired; the volume is read-only.\r\n");
+        UdfsRecoveryBootDetails(&before, status, "the repair plan");
         UdfsRecoveryMountFree(&io, plan);
         return STATUS_SUCCESS;
     }
     if (status != UdfsRecoveryProbeValidLayout) {
         UDFPrint(("UDFS recovery: no complete plan %u; read-only policy\n",
                   (ULONG)status));
+        UdfsRecoveryBootMessage("UDF: problems found that cannot be repaired; the volume is read-only.\r\n");
+        UdfsRecoveryBootDetails(&before, status, "the repair plan");
         UdfsRecoveryMountFree(&io, plan);
         return STATUS_SUCCESS;
     }
@@ -286,15 +394,21 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
     } else {
         UDFPrint(("UDFS recovery: metadata-only repair; unflushed file contents are not recovered\n"));
     }
+    UdfsRecoveryBootMessage("UDF: repairing the volume...\r\n");
     UdfsRecoveryPhaseBegin(&io, &phase);
     status = UdfsRecoveryApplyRepair(&reader, plan, &after);
     UdfsRecoveryPhaseEnd(&io, &phase, "apply/reprobe", status);
     UdfsRecoveryMountFree(&io, plan);
     if (status != UdfsRecoveryProbeValidLayout) {
         UDFPrint(("UDFS recovery: apply/reprobe failed %u\n", (ULONG)status));
-        return status == UdfsRecoveryProbeNoMemory ?
-               STATUS_INSUFFICIENT_RESOURCES : STATUS_IO_DEVICE_ERROR;
+        /* Failing the mount here made the boot volume inaccessible (0x7B).
+         * The integrity record is still OPEN, so the next mount checks the
+         * volume again; meanwhile it is mounted as before. */
+        UdfsRecoveryBootMessage("UDF: the repair failed; the volume is mounted as before.\r\n");
+        UdfsRecoveryBootDetails(&after, status, "the repair");
+        return STATUS_SUCCESS;
     }
     UDFPrint(("UDFS recovery: checked bitmap/LVID commit complete\n"));
+    UdfsRecoveryBootMessage("UDF: the volume was repaired.\r\n");
     return STATUS_SUCCESS;
 }

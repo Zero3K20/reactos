@@ -123,39 +123,50 @@ UDFDecompressUnicode(
     uint32 unicodeIndex = 0;
     uint32 byteIndex = 1;
     PWCHAR buff;
-    uint8* _CS0 = CS0+1;
+    uint8* _CS0 = CS0 + 1;
 
-    if (!Length) goto return_empty_str;
+    if (!Length) {
+        goto return_empty_str;
+    }
+
     // First check for valid compID.
-    switch(compID) {
+    switch (compID) {
     case UDF_COMP_ID_8: {
+        buff = (PWCHAR)MyAllocatePoolTag__(UDF_FILENAME_MT,
+                                          Length * sizeof(WCHAR),
+                                          MEM_FNAME_TAG);
+        if (!buff) {
+            goto return_empty_str;
+        }
 
-        buff = (PWCHAR)MyAllocatePoolTag__(UDF_FILENAME_MT, (Length)*sizeof(WCHAR), MEM_FNAME_TAG);
-        if (!buff) goto return_empty_str;
         UName->Buffer = buff;
 
         // Loop through all the bytes.
         while (byteIndex < Length) {
-            (*buff) = (*_CS0);
+            *buff = *_CS0;
             _CS0++;
             byteIndex++;
             buff++;
         }
-        unicodeIndex = byteIndex-1;
+        unicodeIndex = byteIndex - 1;
         break;
     }
     case UDF_COMP_ID_16: {
+        buff = (PWCHAR)MyAllocatePoolTag__(UDF_FILENAME_MT,
+                                          (Length - 1) + sizeof(WCHAR),
+                                          MEM_FNAME16_TAG);
+        if (!buff) {
+            goto return_empty_str;
+        }
 
-        buff = (PWCHAR)MyAllocatePoolTag__(UDF_FILENAME_MT, (Length-1)+sizeof(WCHAR), MEM_FNAME16_TAG);
-        if (!buff) goto return_empty_str;
         UName->Buffer = buff;
 
         // Loop through all the bytes.
         while (byteIndex < Length) {
             // Move the first byte to the high bits of the unicode char.
-            *buff = ((*_CS0) << 8) | (*(_CS0+1));
-            _CS0+=2;
-            byteIndex+=2;
+            *buff = (*_CS0 << 8) | *(_CS0 + 1);
+            _CS0 += 2;
+            byteIndex += 2;
             unicodeIndex++;
             buff++;
             ASSERT(byteIndex <= Length);
@@ -170,7 +181,9 @@ return_empty_str:
         return;
     }
     }
-    UName->MaximumLength = (UName->Length = (((uint16)unicodeIndex)*sizeof(WCHAR))) + sizeof(WCHAR);
+
+    UName->MaximumLength =
+        (UName->Length = ((uint16)unicodeIndex * sizeof(WCHAR))) + sizeof(WCHAR);
     UName->Buffer[unicodeIndex] = 0;
     if (valueCRC) {
         *valueCRC = UDFCrc(CS0 + 1, Length - 1, 0);
@@ -332,20 +345,28 @@ UDFBuildFileEntry(
     NTSTATUS status;
     EntityID* eID;
     uint32 l;
-    EXTENT_INFO _FEExtInfo;
+    EXTENT_INFO _FEExtInfo = {0};
     uint16* lcp;
 
     ASSERT(PartNum < Vcb->PartitionMaps);
     ASSERT(!ExtAttrSz);
+
     // calculate the length required
     l = (Extended ? sizeof(EXTENDED_FILE_ENTRY) : sizeof(FILE_ENTRY)) + ExtAttrSz;
-    if (l > Vcb->SectorSize) return STATUS_INVALID_PARAMETER;
+    if (l > Vcb->SectorSize) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
     // allocate block for FE
-    if (!NT_SUCCESS(status = UDFAllocateFESpace(IrpContext, Vcb, DirInfo, PartNum, &_FEExtInfo, l) ))
+    if (!NT_SUCCESS(status = UDFAllocateFESpace(IrpContext, Vcb, DirInfo,
+                                                PartNum, &_FEExtInfo, l))) {
         return status;
+    }
+
     // Allocate buffer for full sector to avoid stale in-ICB data
     // when FE block is reused after FreeFESpace
     uint32 feAllocLen = max(l, Vcb->SectorSize);
+
     // remember FE location for future hard link creation
 #ifdef UDF_DBG
     // Must acquire DlocResource before calling UDFFindDloc to prevent race conditions
@@ -353,13 +374,16 @@ UDFBuildFileEntry(
     ASSERT(UDFFindDloc(Vcb, _FEExtInfo.Mapping[0].extLocation) == (-1));
     UDFReleaseResource(&Vcb->DlocResource);
 #endif
-    if (!NT_SUCCESS(status = UDFStoreDloc(Vcb, FileInfo, _FEExtInfo.Mapping[0].extLocation))) {
+    if (!NT_SUCCESS(status = UDFStoreDloc(
+            Vcb, FileInfo, _FEExtInfo.Mapping[0].extLocation))) {
         ASSERT(status != STATUS_SHARING_PAUSED);
         UDFFreeFESpace(Vcb, DirInfo, &_FEExtInfo); // free
         MyFreePool__(_FEExtInfo.Mapping);
         return status;
     }
-    FileEntry = (PFILE_ENTRY)MyAllocatePoolTag__(NonPagedPool, feAllocLen, MEM_FE_TAG);
+
+    FileEntry = (PFILE_ENTRY)MyAllocatePoolTag__(
+        NonPagedPool, feAllocLen, MEM_FE_TAG);
     if (!FileEntry) {
         UDFRemoveDloc(Vcb, FileInfo->Dloc);
         FileInfo->Dloc = NULL;
@@ -367,9 +391,11 @@ UDFBuildFileEntry(
         MyFreePool__(_FEExtInfo.Mapping);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+
     FileInfo->Dloc->FELoc = _FEExtInfo;
 
     RtlZeroMemory((int8*)FileEntry, feAllocLen);
+
     // set up in-memory FE structure
     FileEntry->icbTag.flags = AllocMode;
     FileEntry->icbTag.fileType = UDF_FILE_TYPE_REGULAR;
@@ -378,7 +404,8 @@ UDFBuildFileEntry(
     FileEntry->icbTag.strategyType = 4;
 //    FileEntry->icbTag.strategyParameter = 0;
     FileEntry->descTag.tagIdent = Extended ? TID_EXTENDED_FILE_ENTRY : TID_FILE_ENTRY;
-    FileEntry->descTag.tagLocation = UDFPhysLbaToPart(Vcb, PartNum, _FEExtInfo.Mapping[0].extLocation);
+    FileEntry->descTag.tagLocation =
+        UDFPhysLbaToPart(Vcb, PartNum, _FEExtInfo.Mapping[0].extLocation);
     FileEntry->uid = -1;
     FileEntry->gid = -1;
 
@@ -655,6 +682,7 @@ UDFGetFileSizeFromDirNdx(
  * of L_AD, which must be a whole number of descriptors. */
 static uint32
 UDFInFEAllocDescLen(
+    IN PVCB Vcb,
     IN PUDF_FILE_INFO FileInfo,
     IN uint16 IcbFlags
     )
@@ -664,7 +692,11 @@ UDFInFEAllocDescLen(
 
     if (!Dloc->AllocLoc.Length)
         return (uint32)(Dloc->DataLoc.Length);
-    Space = Dloc->AllocLoc.Mapping[0].extLength - Dloc->AllocLoc.Offset;
+    Space = min(Vcb->SectorSize,
+                Dloc->AllocLoc.Mapping[0].extLength & UDF_EXTENT_LENGTH_MASK);
+    if (Dloc->AllocLoc.Offset >= Space)
+        return (uint32)(Dloc->AllocLoc.Length);
+    Space -= Dloc->AllocLoc.Offset;
     if ((uint64)Dloc->AllocLoc.Length <= Space)
         return (uint32)(Dloc->AllocLoc.Length);
     switch (IcbFlags & ICB_FLAG_ALLOC_MASK) {
@@ -685,16 +717,14 @@ UDFSetAllocDescLen(
     uint16 Ident;
 
     ValidateFileInfo(FileInfo);
-    UNREFERENCED_PARAMETER(Vcb);
-
     FileInfo->Dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
     Ident = FileInfo->Dloc->FileEntry->tagIdent;
     if (Ident == TID_FILE_ENTRY) {
         PFILE_ENTRY fe = (PFILE_ENTRY)(FileInfo->Dloc->FileEntry);
-        fe->lengthAllocDescs = UDFInFEAllocDescLen(FileInfo, fe->icbTag.flags);
+        fe->lengthAllocDescs = UDFInFEAllocDescLen(Vcb, FileInfo, fe->icbTag.flags);
     } else if (Ident == TID_EXTENDED_FILE_ENTRY) {
         PEXTENDED_FILE_ENTRY fe = (PEXTENDED_FILE_ENTRY)(FileInfo->Dloc->FileEntry);
-        fe->lengthAllocDescs = UDFInFEAllocDescLen(FileInfo, fe->icbTag.flags);
+        fe->lengthAllocDescs = UDFInFEAllocDescLen(Vcb, FileInfo, fe->icbTag.flags);
     }
 } // end UDFSetAllocDescLen()
 
@@ -3410,6 +3440,8 @@ UDFReserveInitialFid(PIRP_CONTEXT IrpContext, PVCB Vcb,
         parent->Dloc->FELoc.Mapping[0].extLocation);
     if (parentPart >= Vcb->PartitionMaps)
         return STATUS_FILE_CORRUPT_ERROR;
+    if (FileInfo->FileIdentLen < sizeof(FILE_IDENT_DESC))
+        return STATUS_SUCCESS; // not a complete FID: immediate FE fallback
     tombstone = MyAllocatePool__(NonPagedPool, FileInfo->FileIdentLen);
     if (!tombstone)
         return STATUS_SUCCESS; // No new state accepted; immediate FE fallback.
@@ -4104,7 +4136,7 @@ UDFUpdateParentFID(
     SIZE_T WrittenBytes = 0;
 
     DirNdx = UDFDirIndex(DirInfo->Dloc->DirIndex, 1);
-    if (!DirNdx)
+    if (!DirNdx || DirNdx->Length < sizeof(FILE_IDENT_DESC))
         return STATUS_FILE_CORRUPT_ERROR;
 
     Buf = (int8*)MyAllocatePool__(NonPagedPool, DirNdx->Length);
@@ -4854,14 +4886,14 @@ UDFResizeFile__(PIRP_CONTEXT IrpContext, PVCB Vcb,
      * durable.  This resource is recursively exclusive for calls below. */
     status = UDFDrainNewFileData(IrpContext, Vcb, FileInfo);
     if (!NT_SUCCESS(status)) return status;
-    status = UDFOpenIntegrityForWrite(IrpContext, Vcb, FALSE);
-    if (!NT_SUCCESS(status)) return status;
     entries = UDFGetMappingLength(FileInfo->Dloc->DataLoc.Mapping) /
               sizeof(EXTENT_MAP) +
               UDFGetMappingLength(FileInfo->Dloc->AllocLoc.Mapping) /
               sizeof(EXTENT_MAP) + 4;
     if (entries > 65536 || entries > ((SIZE_T)-1) / sizeof(EXTENT_MAP))
         return STATUS_NOT_SUPPORTED;
+    status = UDFOpenIntegrityForWrite(IrpContext, Vcb, FALSE);
+    if (!NT_SUCCESS(status)) return status;
     released = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool,
                     entries * sizeof(EXTENT_MAP), MEM_EXTMAP_TAG);
     if (!released) return STATUS_INSUFFICIENT_RESOURCES;
@@ -4878,14 +4910,25 @@ UDFResizeFile__(PIRP_CONTEXT IrpContext, PVCB Vcb,
             txnInitialized = TRUE;
             status = UDFTruncatePrefree(IrpContext, Vcb, FileInfo, NewLength,
                                         &possiblyModified);
-            if (NT_SUCCESS(status)) {
-                possiblyModified = TRUE;
-                status = UDFBarrierFlushDevice(Vcb->TargetDeviceObject);
-            }
-            if (NT_SUCCESS(status)) {
-                Vcb->TruncateTxnOwner = PsGetCurrentThread();
+            if (status == STATUS_NOT_SUPPORTED && !possiblyModified) {
+                /* The ordered free only covers some layouts (no metadata
+                 * partition, ADs in the FE block, ...). For the others,
+                 * shrink the way every other release frees space instead of
+                 * failing the truncate: an overwrite-open of such a file
+                 * returned STATUS_NOT_SUPPORTED to the caller. */
                 status = UDFResizeFileUnordered__(IrpContext, Vcb,
                                                   FileInfo, NewLength);
+                possiblyModified = TRUE;
+            } else {
+                if (NT_SUCCESS(status)) {
+                    possiblyModified = TRUE;
+                    status = UDFBarrierFlushDevice(Vcb->TargetDeviceObject);
+                }
+                if (NT_SUCCESS(status)) {
+                    Vcb->TruncateTxnOwner = PsGetCurrentThread();
+                    status = UDFResizeFileUnordered__(IrpContext, Vcb,
+                                                      FileInfo, NewLength);
+                }
             }
         }
         if (NT_SUCCESS(status) && !NT_SUCCESS(Vcb->TruncateTxnError))
@@ -5025,15 +5068,26 @@ err_vat_15:
             status = STATUS_FILE_CORRUPT_ERROR;
             goto err_vat_15;
         }
+        if (len < sizeof(struct VirtualAllocationTable20)) {
+            status = STATUS_FILE_CORRUPT_ERROR;
+            goto err_vat_15;
+        }
         Buf = (struct VirtualAllocationTable20*)MyAllocatePool__(NonPagedPool, sizeof(struct VirtualAllocationTable20));
         if (!Buf) goto err_vat_15_2;
+        /* Read the header before using it (it used to be read from an
+         * uninitialized buffer, after freeing it). */
+        status = UDFReadFile__(IrpContext, Vcb, VatFileInfo, 0,
+                               sizeof(struct VirtualAllocationTable20), FALSE, (int8*)Buf);
+        if (!NT_SUCCESS(status) || Buf->lengthHeader < sizeof(struct VirtualAllocationTable20) ||
+            Buf->lengthHeader > len) {
+            MyFreePool__(Buf);
+            if (NT_SUCCESS(status))
+                status = STATUS_FILE_CORRUPT_ERROR;
+            goto err_vat_15;
+        }
         Offset = Buf->lengthHeader;
         to_read = len - Offset;
         hdrOffset = 0;
-        MyFreePool__(Buf);
-
-        //TODO: Read VirtualAllocationTable20
-        //TODO: fix Use-After-Free
 
         Vcb->minUDFReadRev  = Buf->minReadRevision;
         Vcb->minUDFWriteRev = Buf->minWriteRevision;
@@ -5041,6 +5095,7 @@ err_vat_15:
 
         Vcb->numFiles = Buf->numFIDSFiles;
         Vcb->numDirs  = Buf->numFIDSDirectories;
+        MyFreePool__(Buf);
 
     } else {
         // unknown (or wrong) VAT format
@@ -5986,14 +6041,13 @@ retry_flush_FE:
             return STATUS_SUCCESS;
         }
         status = UDFWriteFEBlock(IrpContext, Vcb, FileInfo, PartNum);
-
         if (!NT_SUCCESS(status)) {
             UDFPrint(("  FlushFE: UDFWriteExtent(2) failed (%x)\n", status));
             if (status == STATUS_DEVICE_DATA_ERROR) {
 relocate_FE:
                 UDFPrint(("  try to relocate\n"));
 
-                EXTENT_INFO _FEExtInfo;
+                EXTENT_INFO _FEExtInfo = {0};
                 // calculate the length required
 
                 // allocate block for FE
@@ -6036,6 +6090,8 @@ relocate_FE:
                     UDFPrint(("  retry flush...\n"));
                     goto retry_flush_FE;
                 }
+                if (_FEExtInfo.Mapping)
+                    MyFreePool__(_FEExtInfo.Mapping);
             }
             BrutePoint();
             return status;
@@ -6926,10 +6982,38 @@ UDFOpenStreamDir__(
 /*
     This routine records VAT & VAT Icb at the end of session
  */
+static NTSTATUS
+UDFRecordVATInternal(
+    IN PIRP_CONTEXT IrpContext,
+    IN PVCB Vcb,
+    OUT int8** OldOut,
+    OUT int8** NewOut
+    );
+
+/* Old and New, the previous and the new VAT image, used to leak on every
+ * path; the internal routine hands them back to be freed here. */
 NTSTATUS
 UDFRecordVAT(
     IN PIRP_CONTEXT IrpContext,
     IN PVCB Vcb
+    )
+{
+    int8* Old = NULL;
+    int8* New = NULL;
+    NTSTATUS status = UDFRecordVATInternal(IrpContext, Vcb, &Old, &New);
+    if (Old)
+        DbgFreePool(Old);
+    if (New)
+        DbgFreePool(New);
+    return status;
+}
+
+static NTSTATUS
+UDFRecordVATInternal(
+    IN PIRP_CONTEXT IrpContext,
+    IN PVCB Vcb,
+    OUT int8** OldOut,
+    OUT int8** NewOut
     )
 {
     uint32 Offset;
@@ -6985,11 +7069,11 @@ UDFRecordVAT(
         DbgFreePool(Vat);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+    *OldOut = Old;
     // read old one
     status = UDFReadFile__(IrpContext, Vcb, VatFileInfo, 0, OldLen, FALSE, Old);
     if (!NT_SUCCESS(status)) {
         DbgFreePool(Vat);
-        DbgFreePool(Old);
         return status;
     }
     // prepare some pointers
@@ -7005,10 +7089,12 @@ UDFRecordVAT(
             DbgFreePool(Vat);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
+        *NewOut = New;
         RtlCopyMemory(New+hdrOffsetNew, Old+hdrOffset, hdrLen);
-        ((struct VirtualAllocationTable15*)(New + hdrOffset))->previousVATICB =
+        /* The header was copied to its new place at hdrOffsetNew. */
+        ((struct VirtualAllocationTable15*)(New + hdrOffsetNew))->previousVATICB =
             VatFileInfo->Dloc->FELoc.Mapping[0].extLocation - root;
-        eID = &(((struct VirtualAllocationTable15*)(New + hdrOffset))->ident);
+        eID = &(((struct VirtualAllocationTable15*)(New + hdrOffsetNew))->ident);
 
         UDFSetEntityID_imp(eID, UDF_ID_ALLOC);
 
@@ -7029,6 +7115,7 @@ UDFRecordVAT(
             DbgFreePool(Vat);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
+        *NewOut = New;
         RtlCopyMemory(New+hdrOffsetNew, Old+hdrOffset, hdrLen);
         ((struct VirtualAllocationTable20*)New)->previousVatICBLoc =
             VatFileInfo->Dloc->FELoc.Mapping[0].extLocation - root;

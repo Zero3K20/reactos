@@ -97,6 +97,11 @@ Write64(uint8_t *p, uint64_t value)
     Write32(p + 4, (uint32_t)(value >> 32));
 }
 
+/* CRC length of the tag at the start of a sector buffer, never past it. */
+#define TagLength(sector) \
+    (Read16((sector) + 10) < UDFS_RECOVERY_SECTOR_SIZE - 16 ? \
+     (uint32_t)Read16((sector) + 10) : (uint32_t)(UDFS_RECOVERY_SECTOR_SIZE - 16))
+
 static uint16_t
 TagCrc(const uint8_t *p, uint32_t length)
 {
@@ -125,7 +130,8 @@ RetagLvid(uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE], uint32_t lba)
     uint32_t checksum = 0, i;
     uint16_t crc;
     Write32(sector + 12, lba);
-    crc = TagCrc(sector + 16, Read16(sector + 10));
+    /* The CRC length is from disk; never run past the sector. */
+    crc = TagCrc(sector + 16, TagLength(sector));
     Write16(sector + 8, crc);
     sector[4] = 0;
     for (i = 0; i < 16; ++i)
@@ -227,7 +233,7 @@ NormalizeOpenLvidTag(uint8_t sector[UDFS_RECOVERY_SECTOR_SIZE],
         return status;
     oldCrcLow = sector[8];
     oldCrcHigh = sector[9];
-    crc = TagCrc(sector + 16, Read16(sector + 10));
+    crc = TagCrc(sector + 16, TagLength(sector));
     sector[8] = (uint8_t)crc;
     sector[9] = (uint8_t)(crc >> 8);
     checksum = 0;
@@ -579,7 +585,7 @@ ReadFileExtents(const UDFS_RECOVERY_READER *reader,
         return UdfsRecoveryProbeValidLayout;
     }
 
-    for (offset = 0; offset < adLength; offset += 8) {
+    for (offset = 0; offset + 8 <= adLength; offset += 8) {
         uint32_t encoded = Read32(sector + start + offset);
         uint32_t bytes = encoded & 0x3fffffff;
         uint32_t blockLbn = Read32(sector + start + offset + 4);
@@ -1182,8 +1188,15 @@ GraphParseFileAds(RECOVERY_GRAPH *graph, const RECOVERY_GRAPH_ENTRY *file,
     length = Read32(fe + adOffset);
     if (start > UDFS_RECOVERY_SECTOR_SIZE ||
         length > UDFS_RECOVERY_SECTOR_SIZE - start ||
-        Read16(fe + 10) < start + length - 16)
+        Read16(fe + 10) < start + length - 16) {
+        if (!graph->Result->FailureFeRecorded) {
+            graph->Result->FailureFeRecorded = 1;
+            graph->Result->FailureFeCrcLength = Read16(fe + 10);
+            graph->Result->FailureFeAdStart = start;
+            graph->Result->FailureFeAdLength = length;
+        }
         return GRAPH_FAIL(UdfsRecoveryProbeCorrupt);
+    }
     *modeOut = mode;
     *inlineStart = start;
     *inlineLength = length;
@@ -1217,7 +1230,9 @@ GraphParseFileAds(RECOVERY_GRAPH *graph, const RECOVERY_GRAPH_ENTRY *file,
                     return GRAPH_FAIL(UdfsRecoveryProbeCorrupt);
             sourceLength -= tail;
         }
-        for (offset = sourceStart; offset < sourceStart + sourceLength;
+        for (offset = sourceStart;
+             offset + step <= sourceStart + sourceLength &&
+             offset + step <= UDFS_RECOVERY_SECTOR_SIZE;
              offset += step) {
             uint32_t encoded = Read32(source + offset);
             uint32_t bytes = encoded & 0x3fffffff;
@@ -1238,11 +1253,10 @@ GraphParseFileAds(RECOVERY_GRAPH *graph, const RECOVERY_GRAPH_ENTRY *file,
                     (keepExtents &&
                      dataExtents->Count == dataExtents->Capacity))
                     return GRAPH_FAIL(UdfsRecoveryProbeUnsupported);
-                /* An allocated but unrecorded AD owns its blocks.  It is
-                 * valid in an ordinary file, but cannot supply FID bytes. */
-                if (kind == 1 &&
-                    (file->Directory || file->StreamRole == 1 ||
-                     (bytes & (UDFS_RECOVERY_SECTOR_SIZE - 1))))
+                /* An allocated but unrecorded AD owns its blocks. It can
+                 * have a partial final block in a regular file, but cannot
+                 * supply FID bytes. */
+                if (kind == 1 && (file->Directory || file->StreamRole == 1))
                     return GRAPH_FAIL(UdfsRecoveryProbeUnsupported);
                 status = GraphOwn(graph, ref, lbn, bytes);
                 if (status != UdfsRecoveryProbeValidLayout) return GRAPH_FAIL(status);
@@ -1356,8 +1370,16 @@ GraphScanFids(RECOVERY_GRAPH *graph,
             (Read16(fid + 2) != 2 && Read16(fid + 2) != 3) ||
             Read16(fid + 16) != 1 || (attributes & ~0x1fU) ||
             crcLength < rawLength - 16 ||
-            crcLength > recordLength - 16)
+            crcLength > recordLength - 16) {
+            if (!graph->Result->FailureFidRecorded) {
+                graph->Result->FailureFidRecorded = 1;
+                graph->Result->FailureFidOffset = offset;
+                graph->Result->FailureDirBytes = length;
+                memcpy(graph->Result->FailureFidHead, fid,
+                       length - offset < 16 ? length - offset : 16);
+            }
             return GRAPH_FAIL(UdfsRecoveryProbeCorrupt);
+        }
         for (i = 0; i < 16; ++i)
             if (i != 4) checksum += fid[i];
         if ((uint8_t)checksum != fid[4] ||
@@ -1644,8 +1666,11 @@ PlanOwnedMetadataBlock(const UDFS_RECOVERY_READER *reader,
     status = MapExtentByte(result, bitmapFile, 24ULL + (lbn >> 3),
                             &lba, &offset);
     if (status != UdfsRecoveryProbeValidLayout) return status;
-    for (i = 0; i < plan->BitmapEditCount; ++i)
-        if (plan->BitmapEdits[i].Lba == lba) break;
+    i = plan->LastBitmapEdit;
+    if (i >= plan->BitmapEditCount || plan->BitmapEdits[i].Lba != lba)
+        for (i = 0; i < plan->BitmapEditCount; ++i)
+            if (plan->BitmapEdits[i].Lba == lba) break;
+    plan->LastBitmapEdit = i;
     if (i == plan->BitmapEditCount) {
         if (i == UDFS_RECOVERY_MAX_BITMAP_EDITS)
             return UdfsRecoveryProbeUnsupported;
@@ -1729,8 +1754,11 @@ PlanPhysicalBitmapBlock(const UDFS_RECOVERY_READER *reader,
     if (address >= reader->SectorCount) return UdfsRecoveryProbeCorrupt;
     lba = (uint32_t)address;
     offset = (uint32_t)(byteOffset % UDFS_RECOVERY_SECTOR_SIZE);
-    for (i = 0; i < plan->BitmapEditCount; ++i)
-        if (plan->BitmapEdits[i].Lba == lba) break;
+    i = plan->LastBitmapEdit;
+    if (i >= plan->BitmapEditCount || plan->BitmapEdits[i].Lba != lba)
+        for (i = 0; i < plan->BitmapEditCount; ++i)
+            if (plan->BitmapEdits[i].Lba == lba) break;
+    plan->LastBitmapEdit = i;
     if (i == plan->BitmapEditCount) {
         if (i == UDFS_RECOVERY_MAX_BITMAP_EDITS)
             return UdfsRecoveryProbeUnsupported;
@@ -1913,14 +1941,13 @@ GraphCheckFreeMetadataFes(RECOVERY_GRAPH *graph,
     uint32_t lbn, copy;
     UDFS_RECOVERY_PROBE *result = graph->Result;
     UDFS_RECOVERY_PROBE_STATUS status;
-    if (!result->MetadataDuplicated)
-        return UdfsRecoveryProbeUnsupported;
     for (lbn = 0; lbn < result->MetadataBlocks; ++lbn) {
         int freeBit;
         status = GraphMetadataBitIsFree(graph, lbn, &freeBit);
         if (status != UdfsRecoveryProbeValidLayout) return status;
         if (!freeBit) continue;
-        for (copy = 0; copy < 2; ++copy) {
+        /* Without a mirror only the main copy exists. */
+        for (copy = 0; copy < (result->MetadataDuplicated ? 2U : 1U); ++copy) {
             uint32_t lba, tag, adOffset;
             const RECOVERY_EXTENT_LIST *file =
                 copy ? mirrorFile : graph->Metadata;
@@ -2822,7 +2849,7 @@ UdfsRecoveryPeekIntegrity(const UDFS_RECOVERY_READER *reader,
         lvd[446] != 2 || lvd[447] != 64 ||
         RecoveryDifference(lvd + 451,
                            "*UDF Metadata Partition", 23) != 0 ||
-        lvd[504] != 1) {
+        (lvd[504] & ~1U)) {
         status = UdfsRecoveryProbeUnsupported;
         goto done;
     }
@@ -3165,7 +3192,7 @@ static int
 GraphCanRollbackPhysicalOrphans(const UDFS_RECOVERY_PROBE *probe)
 {
     return probe->Status == UdfsRecoveryProbeGraphMismatch &&
-        probe->LvidIntegrityType == 0 && probe->MetadataDuplicated &&
+        probe->LvidIntegrityType == 0 &&
         probe->BitmapContentsScanned && probe->OwnershipGraphScanned &&
         probe->FreeMetadataFeScanComplete &&
         probe->UnownedPhysicalBlocks && !probe->UnownedMetadataBlocks &&
@@ -3196,7 +3223,12 @@ GraphCanRollbackPhysicalOrphans(const UDFS_RECOVERY_PROBE *probe)
 static int
 GraphCanRecover(const UDFS_RECOVERY_PROBE *probe)
 {
-    return probe->LvidIntegrityType == 0 && probe->MetadataDuplicated &&
+    /* Without a metadata mirror there is no second copy to settle a split
+     * against, so only a volume that needs no split repair is recovered. */
+    return probe->LvidIntegrityType == 0 &&
+        (probe->MetadataDuplicated ||
+         (!probe->FidSplitCount && !probe->MirrorDirectorySplitCount &&
+          !probe->DirectoryLinkFixCount)) &&
         probe->BitmapContentsScanned && probe->OwnershipGraphScanned &&
         (!probe->FidSplitCount ||
          (probe->FidSplitCount == 1 &&
@@ -3220,9 +3252,14 @@ GraphCanRecover(const UDFS_RECOVERY_PROBE *probe)
             probe->ReferencedFreeMetadataBlocks == 1 &&
             probe->FirstReferencedFreeMetadataLbn ==
                 probe->DirectoryLinkFixChildLbn)))) &&
-        (!probe->UnownedPhysicalBlocks ||
-         GraphCanRollbackPhysicalOrphans(probe)) &&
-        !probe->UnownedMetadataBlocks && !probe->OverlapBlocks &&
+        /* Allocated blocks that nothing refers to are left by interrupted
+         * operations. The repair frees physical ones; metadata ones stay
+         * allocated. */
+        ((!probe->UnownedPhysicalBlocks && !probe->UnownedMetadataBlocks) ||
+         GraphCanRollbackPhysicalOrphans(probe) ||
+         (!probe->FidSplitCount && !probe->MirrorDirectorySplitCount &&
+          !probe->DirectoryLinkFixCount)) &&
+        !probe->OverlapBlocks &&
         probe->ReferencedFreeMirrorBlocksCompared ==
             probe->ReferencedFreeMetadataBlocks &&
         probe->LvidPhysicalFreeBlocks <= probe->PartitionBlocks &&
@@ -3583,10 +3620,10 @@ UdfsRecoveryPrepareRepair(const UDFS_RECOVERY_READER *reader,
         goto done;
     }
 
+    /* The plan frees every physical block nothing refers to. */
     newPhysicalFree = probe->PhysicalFreeBlocks -
                       probe->ReferencedFreePhysicalBlocks +
-                      (GraphCanRollbackPhysicalOrphans(probe) ?
-                       probe->UnownedPhysicalBlocks : 0);
+                      probe->UnownedPhysicalBlocks;
     newMetadataFree = probe->MetadataFreeBlocks -
                       probe->ReferencedFreeMetadataBlocks;
     nextUniqueId = probe->MaxUniqueId + 1;
@@ -3717,6 +3754,7 @@ UdfsRecoveryApplyRepair(const UDFS_RECOVERY_READER *reader,
     UDFS_RECOVERY_PROBE_STATUS status;
     uint32_t i, j;
     uint8_t repaired;
+    int keptMetadataOrphans;
 
     if (!reader || !reader->ReadSector || !reader->WriteSector ||
         !reader->Flush || !reader->Allocate || !reader->Free ||
@@ -4075,9 +4113,21 @@ UdfsRecoveryApplyRepair(const UDFS_RECOVERY_READER *reader,
      * new OPEN probe, including file/directory counts and the ID high-water
      * mark. Interrupted bitmap batches remain OPEN and can be replanned. */
     status = UdfsRecoveryProbeLayout(reader, after);
+    /* The plan leaves metadata blocks that nothing refers to allocated
+     * (GraphCanRecover), so the new probe still reports them as the only
+     * mismatch. That is the planned result, not a failed repair. */
+    keptMetadataOrphans =
+        status == UdfsRecoveryProbeGraphMismatch &&
+        after->OwnershipGraphScanned && after->UnownedMetadataBlocks &&
+        !after->UnownedPhysicalBlocks && !after->OverlapBlocks &&
+        !after->ReferencedFreePhysicalBlocks &&
+        !after->ReferencedFreeMetadataBlocks &&
+        !after->FidSplitCount && !after->MirrorDirectorySplitCount &&
+        !after->DirectoryLinkFixCount;
     if ((status != UdfsRecoveryProbeValidLayout &&
-         status != UdfsRecoveryProbeLvidMismatch) ||
-        !GraphCanRecover(after) || !after->CompleteOwnershipGraph ||
+         status != UdfsRecoveryProbeLvidMismatch && !keptMetadataOrphans) ||
+        !GraphCanRecover(after) ||
+        (!after->CompleteOwnershipGraph && !keptMetadataOrphans) ||
         after->PrevailingLvidLba != plan->LvidEdit.Lba ||
         after->PhysicalFreeBlocks != Read32(plan->LvidEdit.After + 80) ||
         after->MetadataFreeBlocks != Read32(plan->LvidEdit.After + 84) ||
@@ -4087,7 +4137,8 @@ UdfsRecoveryApplyRepair(const UDFS_RECOVERY_READER *reader,
         after->DirectoriesVisited != Read32(plan->LvidEdit.After + 132) ||
         after->MaxUniqueId >= Read64(plan->LvidEdit.After + 40))
         return status == UdfsRecoveryProbeValidLayout ||
-               status == UdfsRecoveryProbeLvidMismatch ?
+               status == UdfsRecoveryProbeLvidMismatch ||
+               keptMetadataOrphans ?
                UdfsRecoveryProbeCorrupt : status;
 
     if (plan->LegacyJournalBootstrap) {
@@ -4191,10 +4242,17 @@ UdfsRecoveryApplyRepair(const UDFS_RECOVERY_READER *reader,
         return UdfsRecoveryProbeIoError;
 
     status = UdfsRecoveryProbeLayout(reader, after);
-    if (status != UdfsRecoveryProbeValidLayout ||
-        !after->CompleteOwnershipGraph || !after->LvidCountersMatch ||
+    keptMetadataOrphans = keptMetadataOrphans &&
+        status == UdfsRecoveryProbeGraphMismatch &&
+        after->OwnershipGraphScanned && after->UnownedMetadataBlocks &&
+        !after->UnownedPhysicalBlocks && !after->OverlapBlocks &&
+        !after->ReferencedFreePhysicalBlocks &&
+        !after->ReferencedFreeMetadataBlocks;
+    if ((status != UdfsRecoveryProbeValidLayout && !keptMetadataOrphans) ||
+        (!after->CompleteOwnershipGraph && !keptMetadataOrphans) ||
+        !after->LvidCountersMatch ||
         after->LvidIntegrityType != 1 || after->WritableMountAuthorized)
-        return status == UdfsRecoveryProbeValidLayout ?
+        return status == UdfsRecoveryProbeValidLayout || keptMetadataOrphans ?
                UdfsRecoveryProbeCorrupt : status;
     return UdfsRecoveryProbeValidLayout;
 }
