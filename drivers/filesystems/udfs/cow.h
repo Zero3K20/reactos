@@ -33,8 +33,8 @@
  * leaves the old data in place until the file entry that points to the new
  * blocks is committed. The old blocks are released only after a file entry
  * built from the new mapping has been written, and then wait two
- * checkpoints like any other free. While that in-memory mapping is
- * unchanged, later writes to a fully relocated range reuse its private blocks.
+ * checkpoints like any other free. Until the next checkpoint commits the
+ * mapping, later writes to a fully relocated range reuse its private blocks.
  */
 
 #define UDF_COW_UNIT_BLOCKS 8     // 4 KB units with 512-byte blocks

@@ -569,6 +569,12 @@ CowCheckpointLocked(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
         status = CowCommit(IrpContext, Vcb, Cow, target);
     if (Cow->Region != target)
         return status; // nothing committed; the changes stay buffered
+    while (Cow->Private)
+    {
+        PUDF_COW_PRIVATE priv = Cow->Private;
+        Cow->Private = priv->Next;
+        MyFreePool__(priv);
+    }
     /* The old region now lags exactly by the units written from memory. */
     RtlZeroMemory(Cow->Stale, (Cow->Units + 7) / 8);
     for (u = 0; u < Cow->Units; u++)
