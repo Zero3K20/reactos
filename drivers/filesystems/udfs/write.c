@@ -827,32 +827,8 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                                       : NULL;
                     Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength);
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
-                    /* Record the new mapping now so the next checkpoint
-                     * carries it, rather than when the file is closed
-                     * (a file can stay open for the whole session). Only
-                     * when the main resource is ours or free: taking it
-                     * after the paging resource must not block. */
                     if (Replaced && NT_SUCCESS(Status))
-                    {
-                        PERESOURCE Main = &Fcb->FcbNonpaged->FcbResource;
-                        BOOLEAN Owned, Taken;
-                        KeEnterCriticalRegion();
-                        Owned = ExIsResourceAcquiredSharedLite(Main);
-                        Taken = !Owned && ExAcquireResourceExclusiveLite(Main, FALSE);
-                        if (Owned || Taken)
-                        {
-                            (VOID) UDFFlushFE(IrpContext,
-                                              Vcb,
-                                              Fcb->FileInfo,
-                                              UDFGetRefPartNumByPhysLba(Vcb,
-                                                                        Fcb->FileInfo->Dloc->FELoc
-                                                                            .Mapping[0]
-                                                                            .extLocation));
-                            if (Taken)
-                                ExReleaseResourceLite(Main);
-                        }
-                        KeLeaveCriticalRegion();
-                    }
+                        UDFCowMarkDataFeDirty(Vcb, Fcb);
                 }
                 IrpContext->IoContext = NULL;
                 NumberBytesWritten = (ULONG)Irp->IoStatus.Information;
@@ -941,6 +917,14 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
         if (VcbAcquired)
         {
             UDFReleaseVcb(IrpContext, Vcb);
+        }
+
+        if (NT_SUCCESS(Status) && Status != STATUS_PENDING && Vcb &&
+            FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH))
+        {
+            NTSTATUS cowStatus = UDFCowSync(IrpContext, Vcb);
+            if (!NT_SUCCESS(cowStatus))
+                Status = cowStatus;
         }
     }
     _SEH2_END; // end of "__finally" processing

@@ -324,6 +324,7 @@ struct FCB
     };
 
     LIST_ENTRY EofListHead;
+    LIST_ENTRY CowDirtyFcbLinks;
     ULONG NtReqFCBFlags;
 
     // UDF related data
@@ -663,6 +664,7 @@ struct VCB
     struct _UDF_COW *Cow;
     // guards UDF_DATALOC_INFO::CowDataFrees lists
     KSPIN_LOCK CowDataLock;
+    LIST_ENTRY CowDirtyFcbList;
 
     ERESOURCE DlocResource;
     ERESOURCE DlocResource2;

@@ -31,9 +31,10 @@
  * File data: an overwrite of recorded file data is written to newly
  * allocated blocks and the file's mapping is switched to them, so a crash
  * leaves the old data in place until the file entry that points to the new
- * blocks is committed. The old blocks are released only after a file entry
- * built from the new mapping has been written, and then wait two
- * checkpoints like any other free.
+ * blocks is committed. Modified file entries are queued and written once at
+ * a checkpoint. The old blocks are released only after a file entry built
+ * from the new mapping has been written, and then wait two checkpoints like
+ * any other free.
  */
 
 #define UDF_COW_UNIT_BLOCKS 8     // 4 KB units with 512-byte blocks
@@ -137,6 +138,12 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
 
 VOID
 UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old);
+
+VOID
+UDFCowMarkDataFeDirty(IN PVCB Vcb, IN struct FCB *Fcb);
+
+VOID
+UDFCowRemoveDirtyDataFe(IN PVCB Vcb, IN struct FCB *Fcb);
 
 VOID
 UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);

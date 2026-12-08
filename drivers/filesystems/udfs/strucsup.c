@@ -575,6 +575,7 @@ _Requires_lock_held_(_Global_critical_region_) VOID UDFTeardownStructures(
 
                 // remove references to OS-specific structures
                 // to let UDF_INFO release FI & Co
+                UDFCowRemoveDirtyDataFe(Vcb, CurrentFcb);
                 CurrentFcb->FileInfo->Fcb = NULL;
                 if (CurrentFcb->FileInfo->Dloc)
                 {
@@ -924,6 +925,7 @@ UDFInitializeFCB(IN PFCB Fcb,    // FCB structure to be initialized
     Fcb->Header.Resource = &Fcb->FcbNonpaged->FcbResource;
     Fcb->Header.PagingIoResource = &Fcb->FcbNonpaged->FcbPagingIoResource;
     InitializeListHead(&Fcb->EofListHead);
+    InitializeListHead(&Fcb->CowDirtyFcbLinks);
     FsRtlSetupAdvancedHeader(&Fcb->Header, &Fcb->FcbNonpaged->AdvancedFcbHeaderMutex);
     Fcb->FileLock = NULL;
 
@@ -1163,6 +1165,7 @@ UDFInitializeVCB(_In_ PIRP_CONTEXT IrpContext,
 
         // Initialize the list anchor (head) for some lists in this VCB.
         InitializeListHead(&Vcb->NextNotifyIRP);
+        InitializeListHead(&Vcb->CowDirtyFcbList);
 
         // Intilize FCB for this VCB
 

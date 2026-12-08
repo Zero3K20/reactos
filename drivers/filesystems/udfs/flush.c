@@ -303,7 +303,7 @@ UDFCommonFlush(PIRP_CONTEXT IrpContext, PIRP Irp)
             /* With copy-on-write, a flush is only durable once the buffered
              * metadata is committed. Done after the locks above are released
              * so the checkpoint can wait for other operations to finish. */
-            if (NT_SUCCESS(Status) && Vcb && Vcb->Cow)
+            if (NT_SUCCESS(Status) && Vcb)
             {
                 NTSTATUS cowStatus = UDFCowSync(IrpContext, Vcb);
                 if (!NT_SUCCESS(cowStatus))

@@ -9,6 +9,8 @@
 
 #define UDF_BUG_CHECK_ID UDF_FILE_UDF_INFO
 
+#define UDF_COW_BATCH_BYTES (256 * 1024)
+
 /* Locking: Vcb->CowResource is taken shared for metadata reads and
  * exclusive for metadata writes, checkpoints and start/stop. It is always
  * the innermost lock: it is taken inside the sector I/O layer, so nothing
@@ -38,34 +40,42 @@ CowStale(PUDF_COW Cow, uint32 Unit)
     return (Cow->Stale[Unit >> 3] >> (Unit & 7)) & 1;
 }
 
-/* Metadata block reached through home address Lba, or LBA_OUT_OF_EXTENT.
- * RunEnd receives the home address just past the containing extent. */
-static uint32
-CowHomeToLbn(PUDF_COW Cow, uint32 Lba, uint32 *RunEnd, BOOLEAN *Mirror)
+/* Find the metadata run at or following Lba. RunEnd receives the home
+ * address just past a containing extent. */
+static BOOLEAN
+CowNextHome(PUDF_COW Cow,
+            uint32 Lba,
+            uint32 *NextHome,
+            uint32 *Lbn,
+            uint32 *RunEnd,
+            BOOLEAN *Mirror)
 {
-    uint32 i;
+    PUDF_COW_RUN runs[2] = {Cow->Main, Cow->Mirror};
+    uint32 counts[2] = {Cow->MainRuns, Cow->Duplicated ? Cow->MirrorRuns : 0};
+    uint32 r, i, next = LBA_OUT_OF_EXTENT;
 
-    for (i = 0; i < Cow->MainRuns; i++)
+    for (r = 0; r < 2; r++)
     {
-        PUDF_COW_RUN r = &Cow->Main[i];
-        if (Lba >= r->Lba[0] && Lba - r->Lba[0] < r->Blocks)
+        for (i = 0; i < counts[r]; i++)
         {
-            *RunEnd = r->Lba[0] + r->Blocks;
-            *Mirror = FALSE;
-            return r->Lbn + (Lba - r->Lba[0]);
+            PUDF_COW_RUN run = &runs[r][i];
+            if (Lba >= run->Lba[0] && Lba - run->Lba[0] < run->Blocks)
+            {
+                *NextHome = Lba;
+                *RunEnd = run->Lba[0] + run->Blocks;
+                *Mirror = (BOOLEAN)(r != 0);
+                *Lbn = run->Lbn + (Lba - run->Lba[0]);
+                return TRUE;
+            }
+            if (run->Lba[0] > Lba && run->Lba[0] < next)
+                next = run->Lba[0];
         }
     }
-    for (i = 0; Cow->Duplicated && i < Cow->MirrorRuns; i++)
-    {
-        PUDF_COW_RUN r = &Cow->Mirror[i];
-        if (Lba >= r->Lba[0] && Lba - r->Lba[0] < r->Blocks)
-        {
-            *RunEnd = r->Lba[0] + r->Blocks;
-            *Mirror = TRUE;
-            return r->Lbn + (Lba - r->Lba[0]);
-        }
-    }
-    return LBA_OUT_OF_EXTENT;
+    *Lbn = LBA_OUT_OF_EXTENT;
+    *RunEnd = 0;
+    *Mirror = FALSE;
+    *NextHome = next;
+    return FALSE;
 }
 
 /* Physical address of metadata block Lbn in Region; Avail receives the
@@ -169,7 +179,26 @@ CowLoadUnit(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Unit, int8 *
                        FALSE);
 }
 
-/* Write one unit image to Region, main copy and (if separate) mirror. */
+/* Write a contiguous range of unit images to Region and its mirror. */
+static NTSTATUS
+CowStoreUnits(PIRP_CONTEXT IrpContext,
+              PVCB Vcb,
+              PUDF_COW Cow,
+              uint32 FirstUnit,
+              uint32 UnitCount,
+              uint8 Region,
+              int8 *Buffer)
+{
+    uint32 first = FirstUnit * Cow->UnitBlocks;
+    uint32 count = min(UnitCount * Cow->UnitBlocks, Cow->MetadataBlocks - first);
+    NTSTATUS status;
+
+    status = CowRegionIo(IrpContext, Vcb, Cow, FALSE, Region, first, count, Buffer, TRUE);
+    if (NT_SUCCESS(status) && Cow->Duplicated)
+        status = CowRegionIo(IrpContext, Vcb, Cow, TRUE, Region, first, count, Buffer, TRUE);
+    return status;
+}
+
 static NTSTATUS
 CowStoreUnit(PIRP_CONTEXT IrpContext,
              PVCB Vcb,
@@ -178,13 +207,7 @@ CowStoreUnit(PIRP_CONTEXT IrpContext,
              uint8 Region,
              int8 *Buffer)
 {
-    uint32 first = Unit * Cow->UnitBlocks, count = CowUnitCount(Cow, Unit);
-    NTSTATUS status;
-
-    status = CowRegionIo(IrpContext, Vcb, Cow, FALSE, Region, first, count, Buffer, TRUE);
-    if (NT_SUCCESS(status) && Cow->Duplicated)
-        status = CowRegionIo(IrpContext, Vcb, Cow, TRUE, Region, first, count, Buffer, TRUE);
-    return status;
+    return CowStoreUnits(IrpContext, Vcb, Cow, Unit, 1, Region, Buffer);
 }
 
 /* Rewrite a Metadata (Mirror) File entry so its allocation descriptors
@@ -297,7 +320,7 @@ UDFCowIo(IN PIRP_CONTEXT IrpContext,
 {
     PUDF_COW cow;
     NTSTATUS status = STATUS_SUCCESS;
-    uint32 lba, count, i, n, lbn, unit, offset, runEnd, end, dummy;
+    uint32 lba, count, i = 0, n, lbn, unit, offset, runEnd, end, nextHome;
     BOOLEAN mirror, touches = FALSE, kick;
     int8 *p;
 
@@ -310,8 +333,9 @@ UDFCowIo(IN PIRP_CONTEXT IrpContext,
     cow = Vcb->Cow;
     if (cow)
     {
-        for (i = 0; i < count && !touches; i++)
-            touches = CowHomeToLbn(cow, lba + i, &runEnd, &mirror) != LBA_OUT_OF_EXTENT;
+        BOOLEAN inRun =
+            CowNextHome(cow, lba, &nextHome, &lbn, &runEnd, &mirror);
+        touches = inRun || nextHome < lba + count;
     }
     if (!touches)
     {
@@ -319,17 +343,16 @@ UDFCowIo(IN PIRP_CONTEXT IrpContext,
         return FALSE;
     }
 
-    for (i = 0; i < count && NT_SUCCESS(status); i += n)
+    while (i < count && NT_SUCCESS(status))
     {
         p = (int8 *)Buffer + (((SIZE_T)i) << Vcb->SectorShift);
-        lbn = CowHomeToLbn(cow, lba + i, &runEnd, &mirror);
-        if (lbn == LBA_OUT_OF_EXTENT)
+        if (!CowNextHome(cow, lba + i, &nextHome, &lbn, &runEnd, &mirror))
         {
-            for (n = 1; i + n < count &&
-                        CowHomeToLbn(cow, lba + i + n, &dummy, &mirror) == LBA_OUT_OF_EXTENT;
-                 n++)
-                ;
+            n = nextHome == LBA_OUT_OF_EXTENT
+                    ? count - i
+                    : min(count - i, nextHome - (lba + i));
             status = CowRaw(IrpContext, Vcb, lba + i, n, p, IsWrite);
+            i += n;
             continue;
         }
         unit = lbn / cow->UnitBlocks;
@@ -342,6 +365,7 @@ UDFCowIo(IN PIRP_CONTEXT IrpContext,
             status = STATUS_FILE_CORRUPT_ERROR;
             break;
         }
+        n = min(n, runEnd - (lba + i));
         if (IsWrite)
         {
             if (!cow->Buffer[unit])
@@ -378,6 +402,7 @@ UDFCowIo(IN PIRP_CONTEXT IrpContext,
         {
             status = CowRegionIo(IrpContext, Vcb, cow, mirror, cow->Region, lbn, n, p, FALSE);
         }
+        i += n;
     }
 
     kick = IsWrite && (cow->DirtyUnits >= UDF_COW_DIRTY_KICK ||
@@ -524,6 +549,68 @@ CowJoin(PUDF_COW_FREE A, PUDF_COW_FREE B)
 }
 
 static NTSTATUS
+CowFlushDirtyFes(PIRP_CONTEXT IrpContext, PVCB Vcb)
+{
+    NTSTATUS status;
+    KIRQL irql;
+
+    /* FE writes use CowResource themselves, so drain before taking it. */
+    if (!ExIsResourceAcquiredExclusiveLite(&Vcb->VcbResource))
+        return STATUS_CANT_WAIT;
+
+    KeAcquireSpinLock(&Vcb->CowDataLock, &irql);
+    if (IsListEmpty(&Vcb->CowDirtyFcbList))
+    {
+        KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+        return STATUS_SUCCESS;
+    }
+    KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+    if (FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD))
+        return STATUS_MEDIA_WRITE_PROTECTED;
+
+    for (;;)
+    {
+        PLIST_ENTRY entry;
+        PFCB fcb;
+
+        KeAcquireSpinLock(&Vcb->CowDataLock, &irql);
+        if (IsListEmpty(&Vcb->CowDirtyFcbList))
+        {
+            KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+            return STATUS_SUCCESS;
+        }
+        entry = RemoveHeadList(&Vcb->CowDirtyFcbList);
+        InitializeListHead(entry);
+        KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+
+        fcb = CONTAINING_RECORD(entry, FCB, CowDirtyFcbLinks);
+        if (!fcb->FileInfo || !fcb->FileInfo->Dloc ||
+            !fcb->FileInfo->Dloc->FELoc.Mapping)
+        {
+            status = STATUS_FILE_CORRUPT_ERROR;
+        }
+        else
+        {
+            UDFAcquireFcbExclusive(IrpContext, fcb, TRUE);
+            status = UDFFlushFE(IrpContext,
+                                Vcb,
+                                fcb->FileInfo,
+                                UDFGetRefPartNumByPhysLba(
+                                    Vcb,
+                                    fcb->FileInfo->Dloc->FELoc.Mapping[0].extLocation));
+            UDFReleaseFcb(IrpContext, fcb);
+        }
+        if (!NT_SUCCESS(status))
+        {
+            KeAcquireSpinLock(&Vcb->CowDataLock, &irql);
+            InsertHeadList(&Vcb->CowDirtyFcbList, entry);
+            KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+            return status;
+        }
+    }
+}
+
+static NTSTATUS
 CowPrepareAlt(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow);
 
 /* Write all changed units to the other region and switch to it. */
@@ -532,7 +619,7 @@ CowCheckpointLocked(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
 {
     uint8 target = Cow->Region ^ 1;
     int8 *scratch;
-    uint32 u;
+    uint32 u, first, units, batchUnits;
     NTSTATUS status = STATUS_SUCCESS;
 
     if (!Cow->DirtyUnits)
@@ -545,21 +632,36 @@ CowCheckpointLocked(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
         if (!NT_SUCCESS(status))
             return status;
     }
-    scratch = (int8 *)MyAllocatePool__(NonPagedPool, Cow->UnitBytes);
+    batchUnits = max(1, UDF_COW_BATCH_BYTES / Cow->UnitBytes);
+    scratch = (int8 *)MyAllocatePool__(NonPagedPool, (SIZE_T)batchUnits * Cow->UnitBytes);
     if (!scratch)
         return STATUS_INSUFFICIENT_RESOURCES;
-    for (u = 0; u < Cow->Units && NT_SUCCESS(status); u++)
+    for (u = 0; u < Cow->Units && NT_SUCCESS(status);)
     {
-        int8 *image = Cow->Buffer[u];
-        if (!image && !CowStale(Cow, u))
-            continue;
-        if (!image)
+        if (!Cow->Buffer[u] && !CowStale(Cow, u))
         {
-            status = CowLoadUnit(IrpContext, Vcb, Cow, u, scratch);
-            image = scratch;
+            u++;
+            continue;
+        }
+
+        first = u;
+        units = 0;
+        while (u < Cow->Units && units < batchUnits &&
+               (Cow->Buffer[u] || CowStale(Cow, u)))
+        {
+            int8 *image = Cow->Buffer[u];
+            int8 *destination = scratch + ((SIZE_T)units * Cow->UnitBytes);
+            if (image)
+                RtlCopyMemory(destination, image, Cow->UnitBytes);
+            else
+                status = CowLoadUnit(IrpContext, Vcb, Cow, u, destination);
+            if (!NT_SUCCESS(status))
+                break;
+            u++;
+            units++;
         }
         if (NT_SUCCESS(status))
-            status = CowStoreUnit(IrpContext, Vcb, Cow, u, target, image);
+            status = CowStoreUnits(IrpContext, Vcb, Cow, first, units, target, scratch);
     }
     MyFreePool__(scratch);
     if (NT_SUCCESS(status))
@@ -585,10 +687,17 @@ CowCheckpointLocked(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
 NTSTATUS
 UDFCowCheckpoint(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN ApplyAllFrees)
 {
-    PUDF_COW cow = Vcb->Cow;
+    PUDF_COW cow;
     PUDF_COW_FREE ready;
     NTSTATUS status;
 
+    if (ExIsResourceAcquiredExclusiveLite(&Vcb->VcbResource))
+    {
+        status = CowFlushDirtyFes(IrpContext, Vcb);
+        if (!NT_SUCCESS(status))
+            return status;
+    }
+    cow = Vcb->Cow;
     if (!cow)
         return STATUS_SUCCESS;
     /* A free waits until the checkpoint after the one that follows it, so
@@ -698,15 +807,21 @@ UDFCowSync(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
     NTSTATUS status;
     BOOLEAN held = FALSE;
 
-    if (!Vcb->Cow)
-        return STATUS_SUCCESS;
     KeEnterCriticalRegion();
-    if (!ExIsResourceAcquiredSharedLite(&Vcb->VcbResource))
+    if (ExIsResourceAcquiredSharedLite(&Vcb->VcbResource) &&
+        !ExIsResourceAcquiredExclusiveLite(&Vcb->VcbResource))
     {
-        ExAcquireResourceExclusiveLite(&Vcb->VcbResource, TRUE);
-        held = TRUE;
+        status = STATUS_CANT_WAIT;
     }
-    status = UDFCowCheckpoint(IrpContext, Vcb, FALSE);
+    else
+    {
+        if (!ExIsResourceAcquiredExclusiveLite(&Vcb->VcbResource))
+        {
+            ExAcquireResourceExclusiveLite(&Vcb->VcbResource, TRUE);
+            held = TRUE;
+        }
+        status = UDFCowCheckpoint(IrpContext, Vcb, FALSE);
+    }
     if (held)
         ExReleaseResourceLite(&Vcb->VcbResource);
     KeLeaveCriticalRegion();
@@ -1420,7 +1535,9 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     PEXTENT_MAP map, newMap = NULL, freed = NULL;
     EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
-    uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
+    uint32 first, count, need = 0, pos = 0, i, n, ref, fastIndex = MAXULONG;
+    uint32 BSh = Vcb->SectorShift, fastLba = 0;
+    BOOLEAN inPlace = FALSE;
     NTSTATUS status;
 
     if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
@@ -1463,11 +1580,57 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             MyFreePool__(alloc.Mapping);
         return NULL; // no room for a copy: write in place
     }
-    status = CowBuildRelocatedMap(map, first, count, alloc.Mapping, BSh, &newMap, &freed);
+    /*
+     * A whole-extent overwrite with one equally sized replacement does not
+     * change the map shape. Keep the existing mapping allocation and only
+     * swap its physical address.
+     */
+    pos = 0;
+    for (i = 0; map[i].extLength & UDF_EXTENT_LENGTH_MASK; i++)
+    {
+        uint32 bytes = map[i].extLength & UDF_EXTENT_LENGTH_MASK;
+        uint32 blocks = (bytes + Vcb->SectorSize - 1) >> BSh;
+        if (pos == first && pos + blocks == first + count &&
+            (uint64)bytes == ((uint64)count << BSh) &&
+            (map[i].extLength >> 30) == EXTENT_RECORDED_ALLOCATED)
+        {
+            fastIndex = i;
+            break;
+        }
+        pos += blocks;
+    }
+    if (fastIndex != MAXULONG &&
+        (uint64)(alloc.Mapping[0].extLength & UDF_EXTENT_LENGTH_MASK) ==
+            ((uint64)count << BSh) &&
+        (alloc.Mapping[0].extLength >> 30) == EXTENT_RECORDED_ALLOCATED &&
+        alloc.Mapping[1].extLength == 0)
+    {
+        freed = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, 2 * sizeof(EXTENT_MAP));
+        if (freed)
+        {
+            freed[0] = map[fastIndex];
+            freed[1].extLocation = 0;
+            freed[1].extLength = 0;
+            fastLba = alloc.Mapping[0].extLocation;
+            newMap = map;
+            inPlace = TRUE;
+            status = STATUS_SUCCESS;
+        }
+        else
+            status = STATUS_INSUFFICIENT_RESOURCES;
+    }
+    else
+    {
+        status = CowBuildRelocatedMap(map, first, count, alloc.Mapping, BSh, &newMap, &freed);
+    }
     if (!NT_SUCCESS(status))
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
+        if (newMap && newMap != map)
+            MyFreePool__(newMap);
+        if (freed)
+            MyFreePool__(freed);
         return NULL;
     }
     for (n = 0; freed[n].extLength; n++)
@@ -1478,7 +1641,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
-        MyFreePool__(newMap);
+        if (newMap && newMap != map)
+            MyFreePool__(newMap);
         MyFreePool__(freed);
         return NULL;
     }
@@ -1489,9 +1653,14 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
 
     /* Switch the mapping; the new generation makes the next file entry
      * flush rebuild its allocation descriptors. */
+    if (inPlace)
+        map[fastIndex].extLocation = fastLba;
     dloc->DataLoc.Mapping = newMap;
-    MyFreePool__(map);
-    UDFPackMapping(Vcb, &dloc->DataLoc);
+    if (newMap != map)
+    {
+        MyFreePool__(map);
+        UDFPackMapping(Vcb, &dloc->DataLoc);
+    }
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
     dloc->DataLoc.Modified = TRUE;
     dloc->AllocLoc.Modified = TRUE;
@@ -1513,6 +1682,39 @@ UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old)
     Old->Next = Dloc->CowDataFrees;
     Dloc->CowDataFrees = Old;
     KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+}
+
+VOID
+UDFCowMarkDataFeDirty(IN PVCB Vcb, IN PFCB Fcb)
+{
+    KIRQL irql;
+
+    KeAcquireSpinLock(&Vcb->CowDataLock, &irql);
+    if (IsListEmpty(&Fcb->CowDirtyFcbLinks))
+        InsertTailList(&Vcb->CowDirtyFcbList, &Fcb->CowDirtyFcbLinks);
+    KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+}
+
+VOID
+UDFCowRemoveDirtyDataFe(IN PVCB Vcb, IN PFCB Fcb)
+{
+    KIRQL irql;
+
+    if (!Fcb)
+        return;
+    KeAcquireSpinLock(&Vcb->CowDataLock, &irql);
+    if (!IsListEmpty(&Fcb->CowDirtyFcbLinks))
+    {
+        RemoveEntryList(&Fcb->CowDirtyFcbLinks);
+        InitializeListHead(&Fcb->CowDirtyFcbLinks);
+    }
+    KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+}
+
+static VOID
+CowRemoveDirtyFcb(PVCB Vcb, PUDF_DATALOC_INFO Dloc)
+{
+    UDFCowRemoveDirtyDataFe(Vcb, Dloc->CommonFcb);
 }
 
 static VOID
@@ -1553,6 +1755,7 @@ CowReleaseDataFrees(PVCB Vcb, PUDF_DATALOC_INFO Dloc, BOOLEAN All)
 VOID
 UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
 {
+    CowRemoveDirtyFcb(Vcb, Dloc);
     CowReleaseDataFrees(Vcb, Dloc, FALSE);
 }
 
@@ -1561,5 +1764,6 @@ UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
 VOID
 UDFCowDataDlocGone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
 {
+    CowRemoveDirtyFcb(Vcb, Dloc);
     CowReleaseDataFrees(Vcb, Dloc, TRUE);
 }
