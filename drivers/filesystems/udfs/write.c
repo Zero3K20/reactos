@@ -919,7 +919,7 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
             UDFReleaseVcb(IrpContext, Vcb);
         }
 
-        if (NT_SUCCESS(Status) && Status != STATUS_PENDING && Vcb &&
+        if (NT_SUCCESS(Status) && Status != STATUS_PENDING && !PagingIo && Vcb &&
             FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH))
         {
             NTSTATUS cowStatus = UDFCowSync(IrpContext, Vcb);

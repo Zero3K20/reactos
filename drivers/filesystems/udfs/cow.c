@@ -583,7 +583,7 @@ CowFlushDirtyFes(PIRP_CONTEXT IrpContext, PVCB Vcb)
         InitializeListHead(entry);
         KeReleaseSpinLock(&Vcb->CowDataLock, irql);
 
-        fcb = CONTAINING_RECORD(entry, FCB, CowDirtyFcbLinks);
+        fcb = CONTAINING_RECORD(entry, struct FCB, CowDirtyFcbLinks);
         if (!fcb->FileInfo || !fcb->FileInfo->Dloc ||
             !fcb->FileInfo->Dloc->FELoc.Mapping)
         {
