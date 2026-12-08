@@ -2320,7 +2320,8 @@ UDFMarkAllocatedAsNotXXX(IN PVCB Vcb,
         // xxxxxx ->  RRRRRR
         Extent[i].extLocation =
             target_flags == EXTENT_NOT_RECORDED_ALLOCATED ? startLba : 0;
-        Extent[i].extLength = (Extent[i].extLength & UDF_EXTENT_LENGTH_MASK) | flags;
+        Extent[i].extLength =
+            (Extent[i].extLength & UDF_EXTENT_LENGTH_MASK) | (target_flags << 30);
         NewExtent = Extent;
         Extent = NULL;
         AdPrint(("Alloc->Not (1) NewExtent = Extent = %x\n", NewExtent));
