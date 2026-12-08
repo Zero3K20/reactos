@@ -2342,6 +2342,7 @@ UDFMarkAllocatedAsNotXXX(IN PVCB Vcb,
             RtlCopyMemory((int8 *)&(NewExtent[i + 3]),
                           (int8 *)&(Extent[i + 1]),
                           len = UDFGetMappingLength(&(Extent[i + 1])));
+            NewExtent[i].extLocation = Extent[i].extLocation;
             NewExtent[i].extLength = (BOffs - l) << BSh;
             NewExtent[i].extLength |= flags;
             NewExtent[i + 1].extLocation = 0;
@@ -2368,6 +2369,7 @@ UDFMarkAllocatedAsNotXXX(IN PVCB Vcb,
             RtlCopyMemory((int8 *)&(NewExtent[i + 2]),
                           (int8 *)&(Extent[i + 1]),
                           len = UDFGetMappingLength(&(Extent[i + 1])));
+            NewExtent[i].extLocation = Extent[i].extLocation;
             NewExtent[i].extLength = ((BOffs - l) << BSh) | flags;
             NewExtent[i + 1].extLocation =
                 target_flags == EXTENT_NOT_RECORDED_ALLOCATED ? startLba : 0;
