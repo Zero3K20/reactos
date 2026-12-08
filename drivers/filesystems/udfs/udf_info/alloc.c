@@ -459,6 +459,7 @@ UDFAllocAlignedMetadataRun(IN PIRP_CONTEXT IrpContext,
     LARGE_INTEGER phaseStart;
 
     ExtInfo->Mapping = NULL;
+    ExtInfo->MappedCapacity = 0;
     ExtInfo->Length = 0;
     ExtInfo->Offset = 0;
     if (PhysEnd <= PhysStart || Blocks > PhysEnd - PhysStart)
@@ -515,6 +516,7 @@ UDFAllocAlignedMetadataRun(IN PIRP_CONTEXT IrpContext,
             UDFMarkSpaceAsXXX(Vcb, 0, ExtInfo->Mapping, AS_DISCARDED);
             MyFreePool__(ExtInfo->Mapping);
             ExtInfo->Mapping = NULL;
+            ExtInfo->MappedCapacity = 0;
         }
         if (status != STATUS_DISK_FULL)
             break;
@@ -805,7 +807,9 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     RtlZeroMemory((int8 *)mirrorMap + mirrorMapBytes, sizeof(EXTENT_MAP));
 
     Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping = mainMap;
+    Vcb->MetadataFileInfo->Dloc->DataLoc.MappedCapacity = 0;
     Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping = mirrorMap;
+    Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.MappedCapacity = 0;
     Vcb->MetadataFileInfo->Dloc->DataLoc.Length =
         Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Length = ((int64)newBlocks) << Vcb->SectorShift;
     Vcb->MetadataFileInfo->Dloc->DataLoc.Modified = TRUE;
@@ -940,6 +944,7 @@ UDFAllocMetadataExtent(IN PIRP_CONTEXT IrpContext,
     EXTENT_AD extent;
 
     ExtInfo->Mapping = NULL;
+    ExtInfo->MappedCapacity = 0;
     ExtInfo->Offset = 0;
     ExtInfo->Length = 0;
 
@@ -982,6 +987,7 @@ retry_after_growth:
             extent.extLocation = phys;
             extent.extLength = (blocks << Vcb->SectorShift) | (EXTENT_NOT_RECORDED_ALLOCATED << 30);
             ExtInfo->Mapping = UDFExtentToMapping(&extent);
+            ExtInfo->MappedCapacity = 0;
             if (!ExtInfo->Mapping)
             {
                 UDFReleaseResource(&(Vcb->BitMapResource1));
@@ -2008,6 +2014,7 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
     uint32 MaxExtentLength = ALIGN_DOWN_BY(UDF_EXTENT_LENGTH_MASK, LBS);
     blen = (uint32)(((Length + LBS - 1) & ~((int64)LBS - 1)) >> BSh);
     ExtInfo->Mapping = NULL;
+    ExtInfo->MappedCapacity = 0;
     ExtInfo->Offset = 0;
 
     ASSERT(blen <= (uint32)(MaxExtentLength >> BSh));
@@ -2064,6 +2071,7 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
                 UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_DISCARDED); // free
                 MyFreePool__(ExtInfo->Mapping);
                 ExtInfo->Mapping = NULL;
+                ExtInfo->MappedCapacity = 0;
             }
             UDFReleaseResource(&(Vcb->BitMapResource1));
             ExtInfo->Length = 0; //UDFGetExtentLength(ExtInfo->Mapping);
@@ -2097,8 +2105,10 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
             // create new
 #ifdef UDF_TRACK_ALLOC_FREE_EXTENT
             ExtInfo->Mapping = UDFExtentToMapping_(&Ext, src, line);
+            ExtInfo->MappedCapacity = 0;
 #else  // UDF_TRACK_ALLOC_FREE_EXTENT
             ExtInfo->Mapping = UDFExtentToMapping(&Ext);
+            ExtInfo->MappedCapacity = 0;
 #endif // UDF_TRACK_ALLOC_FREE_EXTENT
             if (!ExtInfo->Mapping)
             {
@@ -2130,6 +2140,7 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
             }
             UDFMarkSpaceAsXXXNoProtect(Vcb, 0, Map, AS_USED); // used
             ExtInfo->Mapping = UDFMergeMappings(ExtInfo->Mapping, Map);
+            ExtInfo->MappedCapacity = 0;
             MyFreePool__(Map);
         }
         if (!ExtInfo->Mapping)

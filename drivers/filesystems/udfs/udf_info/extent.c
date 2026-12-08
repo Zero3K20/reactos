@@ -364,6 +364,7 @@ UDFShortAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
                 return NULL;
             }
             AllocLoc->Mapping = UDFMergeMappings(AllocLoc->Mapping, AllocMap);
+            AllocLoc->MappedCapacity = 0;
             if (!AllocLoc->Mapping ||
                 // read this frag
                 !NT_SUCCESS(UDFReadExtent(IrpContext,
@@ -664,6 +665,7 @@ UDFLongAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
                 if (!AllocMap)
                     goto fail;
                 AllocLoc->Mapping = UDFMergeMappings(AllocLoc->Mapping, AllocMap);
+                AllocLoc->MappedCapacity = 0;
                 if (!AllocLoc->Mapping || !NT_SUCCESS(UDFReadExtent(IrpContext,
                                                                     Vcb,
                                                                     &NextAllocLoc,
@@ -841,6 +843,7 @@ UDFExtAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
                 return NULL;
             }
             AllocLoc->Mapping = UDFMergeMappings(AllocLoc->Mapping, AllocMap);
+            AllocLoc->MappedCapacity = 0;
             if (!AllocLoc->Mapping ||
                 // read this frag
                 !NT_SUCCESS(UDFReadExtent(IrpContext,
@@ -1020,6 +1023,7 @@ UDFReadMappingFromXEntry(IN PIRP_CONTEXT IrpContext,
             if (AllocLoc->Mapping)
                 MyFreePool__(AllocLoc->Mapping);
             AllocLoc->Mapping = NULL;
+            AllocLoc->MappedCapacity = 0;
             break;
         }
     }
@@ -2027,6 +2031,7 @@ UDFMarkAllocatedAsRecorded(IN PVCB Vcb,
     MyFreePool__(Extent);
     ExtInfo->Modified = TRUE;
     ExtInfo->Mapping = NewExtent;
+    ExtInfo->MappedCapacity = 0;
     if (TryPack)
         UDFPackMapping(Vcb, ExtInfo);
 #ifdef UDF_DBG
@@ -2231,6 +2236,7 @@ UDFMarkNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,
     MyFreePool__(TmpExtInf.Mapping);
     ExtInfo->Modified = TRUE;
     ExtInfo->Mapping = NewExtent;
+    ExtInfo->MappedCapacity = 0;
 
     AdPrint(("Not->Alloc: ExtInfo %x, Extent %x\n", ExtInfo, ExtInfo->Mapping));
 
@@ -2389,6 +2395,7 @@ UDFMarkAllocatedAsNotXXX(IN PVCB Vcb,
 
     ExtInfo->Modified = TRUE;
     ExtInfo->Mapping = NewExtent;
+    ExtInfo->MappedCapacity = 0;
 
     AdPrint(("Alloc->Not: ExtInfo %x, Extent %x\n", ExtInfo, ExtInfo->Mapping));
 
@@ -2442,6 +2449,7 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
     {
         return STATUS_SUCCESS;
     }
+    ExtInfo->MappedCapacity = 0;
 
     UDFCheckSpaceAllocation(Vcb, 0, ExtInfo->Mapping, AS_USED); // check if used
     if (ExtInfo->Offset)
@@ -2473,6 +2481,7 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
         {
             AdPrint(("Resize found cached(1)\n"));
             ExtInfo->Mapping = UDFMergeMappings(ExtInfo->Mapping, TmpExtInf.Mapping);
+            ExtInfo->MappedCapacity = 0;
             MyFreePool__(TmpExtInf.Mapping);
         }
         if ((l = UDFGetExtentLength(ExtInfo->Mapping)) >= Length)
@@ -2542,6 +2551,7 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
                     TmpExtInf.Mapping[1].extLength = TmpExtInf.Mapping[1].extLocation = 0;
                 l = Length;
                 ExtInfo->Mapping = UDFMergeMappings(ExtInfo->Mapping, TmpExtInf.Mapping);
+                ExtInfo->MappedCapacity = 0;
                 MyFreePool__(TmpExtInf.Mapping);
             }
             else
@@ -2758,6 +2768,7 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
                     return status;
                 }
                 ExtInfo->Mapping = UDFMergeMappings(ExtInfo->Mapping, TmpExtInf.Mapping);
+                ExtInfo->MappedCapacity = 0;
                 MyFreePool__(TmpExtInf.Mapping);
             }
             UDFPackMapping(Vcb, ExtInfo);
@@ -3152,6 +3163,7 @@ void __fastcall UDFPackMapping(IN PVCB Vcb,
     AdPrint(("Pack ExtInfo %x, NewMap %x, OldMap %x\n", ExtInfo, NewMap, OldMap));
 
     ExtInfo->Mapping = NewMap;
+    ExtInfo->MappedCapacity = 0;
     MyFreePool__(OldMap);
 
     AdPrint(("Pack ExtInfo %x, Mapping %x\n", ExtInfo, ExtInfo->Mapping));
@@ -3198,6 +3210,7 @@ __fastcall UDFUnPackMapping(IN PVCB Vcb,
     RtlZeroMemory(&(NewMapping[j]), sizeof(EXTENT_MAP));
     MyFreePool__(Mapping);
     ExtInfo->Mapping = NewMapping;
+    ExtInfo->MappedCapacity = 0;
 
     return STATUS_SUCCESS;
 } // end UDFUnPackMapping()

@@ -535,6 +535,7 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
             RtlZeroMemory((int8 *)newMap + mapBytes, sizeof(EXTENT_MAP));
             MyFreePool__(dloc->DataLoc.Mapping);
             dloc->DataLoc.Mapping = newMap;
+            dloc->DataLoc.MappedCapacity = 0;
             newMap = NULL;
             dloc->DataLoc.Length = Offset + Length;
             UDFSetFileSize(Directory, dloc->DataLoc.Length);

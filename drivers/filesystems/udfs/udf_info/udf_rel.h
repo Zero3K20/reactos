@@ -57,6 +57,7 @@ typedef struct _EXTENT_INFO
 {
     uint32 Offset;
     PEXTENT_MAP Mapping;
+    uint32 MappedCapacity; // allocation size in EXTENT_MAP entries; zero if unknown
     int64 Length;     // user data
     BOOLEAN Modified; // mapping
     UCHAR Flags;

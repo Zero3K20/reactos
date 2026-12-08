@@ -455,6 +455,7 @@ UDFLoadExtInfo(IN PIRP_CONTEXT IrpContext,
                                                  (tag *)fe,
                                                  &FExtInfo->Offset,
                                                  AExtInfo);
+    FExtInfo->MappedCapacity = 0;
     if (!(FExtInfo->Mapping))
     {
         if (!(FExtInfo->Offset))
@@ -464,6 +465,7 @@ UDFLoadExtInfo(IN PIRP_CONTEXT IrpContext,
         if (TmpExt.extLocation == LBA_OUT_OF_EXTENT)
             return STATUS_FILE_CORRUPT_ERROR;
         FExtInfo->Mapping = UDFExtentToMapping(&TmpExt);
+        FExtInfo->MappedCapacity = 0;
     }
     if (fe->descTag.tagIdent == TID_FILE_ENTRY)
     {
@@ -4125,6 +4127,7 @@ UDFCreateFile__(IN PIRP_CONTEXT IrpContext,
         DirNdx->FileCharacteristics = FILE_DELETED;
         FileInfo->FileIdent->fileCharacteristics |= FILE_DELETED;
         FileInfo->Dloc->DataLoc.Mapping = UDFExtentToMapping(&(FileInfo->Dloc->FELoc.Mapping[0]));
+        FileInfo->Dloc->DataLoc.MappedCapacity = 0;
         if (!(FileInfo->Dloc->DataLoc.Mapping))
         {
             UDFFlushFI(IrpContext, Vcb, FileInfo, PartNum);
@@ -5429,6 +5432,7 @@ UDFResizeFileUnordered__(IN PIRP_CONTEXT IrpContext,
             }
             // init new data location descriptors
             FileInfo->Dloc->DataLoc.Mapping = NewMap;
+            FileInfo->Dloc->DataLoc.MappedCapacity = 0;
             RtlZeroMemory((int8 *)(FileInfo->Dloc->DataLoc.Mapping), 2 * sizeof(EXTENT_MAP));
             FileInfo->Dloc->DataLoc.Mapping[0] = FileInfo->Dloc->FELoc.Mapping[0];
             FileInfo->Dloc->DataLoc.Length = NewLength;
@@ -7658,6 +7662,7 @@ UDFCreateRootFile__(IN PIRP_CONTEXT IrpContext,
     RtlZeroMemory(&(FEicb.impUse), sizeof(FEicb.impUse));
 
     FileInfo->Dloc->DataLoc.Mapping = UDFExtentToMapping(&(FileInfo->Dloc->FELoc.Mapping[0]));
+    FileInfo->Dloc->DataLoc.MappedCapacity = 0;
     if (!(FileInfo->Dloc->DataLoc.Mapping))
         return STATUS_INSUFFICIENT_RESOURCES;
     FileInfo->Dloc->DataLoc.Length = 0;

@@ -108,6 +108,7 @@ UDFPrepareXSpaceBitmap(PIRP_CONTEXT IrpContext,
                 BrutePoint();
             }
             XSBMExtInfo->Mapping = UDFExtentToMapping(&TmpExt);
+            XSBMExtInfo->MappedCapacity = 0;
             XSBMExtInfo->Offset = 0;
             XSBMExtInfo->Length = *XSl;
             break;
@@ -157,6 +158,7 @@ UDFPrepareXSpaceBitmap(PIRP_CONTEXT IrpContext,
                 BrutePoint();
             }
             XSBMExtInfo->Mapping = UDFExtentToMapping(&TmpExt);
+            XSBMExtInfo->MappedCapacity = 0;
             XSBMExtInfo->Offset = 0;
             XSBMExtInfo->Length = *XSl;
             break;
@@ -195,6 +197,7 @@ UDFPrepareXSpaceBitmap(PIRP_CONTEXT IrpContext,
                 {
                     MyFreePool__(XSBMExtInfo->Mapping);
                     XSBMExtInfo->Mapping = NULL;
+                    XSBMExtInfo->MappedCapacity = 0;
                 }
 
                 DbgFreePool(*XSBM);
@@ -1416,6 +1419,7 @@ UDFUpdateNonAllocated(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         Ext.extLocation = psn;
         Map = UDFExtentToMapping(&Ext);
         DataLoc->Mapping = UDFMergeMappings(DataLoc->Mapping, Map);
+        DataLoc->MappedCapacity = 0;
     }
     UDFPackMapping(Vcb, DataLoc);
     DataLoc->Length = UDFGetExtentLength(DataLoc->Mapping);
