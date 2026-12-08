@@ -2268,6 +2268,7 @@ UDFMarkAllocatedAsNotXXX(IN PVCB Vcb,
     uint32 flags;
     uint32 target_flags =
         Deallocate ? EXTENT_NOT_RECORDED_NOT_ALLOCATED : EXTENT_NOT_RECORDED_ALLOCATED;
+    uint32 startLba;
     SIZE_T LBS = Vcb->SectorSize;
     EXTENT_MAP DeadMapping[2];
     // I don't know what else comment can be added here.
@@ -2312,11 +2313,13 @@ UDFMarkAllocatedAsNotXXX(IN PVCB Vcb,
     {
         l += (uint32)((Extent[j].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh);
     }
+    startLba = Extent[i].extLocation + (BOffs - l);
     flags <<= 30;
     if ((l == BOffs) && (((Extent[j].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh) == sLen))
     {
         // xxxxxx ->  RRRRRR
-        Extent[i].extLocation = 0;
+        Extent[i].extLocation =
+            target_flags == EXTENT_NOT_RECORDED_ALLOCATED ? startLba : 0;
         Extent[i].extLength = (Extent[i].extLength & UDF_EXTENT_LENGTH_MASK) | flags;
         NewExtent = Extent;
         Extent = NULL;
@@ -2345,9 +2348,10 @@ UDFMarkAllocatedAsNotXXX(IN PVCB Vcb,
             NewExtent[i + 1].extLength = aLen | (target_flags << 30);
             NewExtent[i + 2].extLength = (Extent[i].extLength & UDF_EXTENT_LENGTH_MASK) -
                                          (NewExtent[i].extLength & UDF_EXTENT_LENGTH_MASK) - aLen;
-            NewExtent[i + 2].extLocation =
-                Extent[i].extLocation + (NewExtent[i + 2].extLength >> BSh);
+            NewExtent[i + 2].extLocation = startLba + sLen;
             NewExtent[i + 2].extLength |= flags;
+            NewExtent[i + 1].extLocation =
+                target_flags == EXTENT_NOT_RECORDED_ALLOCATED ? startLba : 0;
             AdPrint(("Alloc->Not (2) new %x\n", NewExtent));
         }
         else
@@ -2365,7 +2369,8 @@ UDFMarkAllocatedAsNotXXX(IN PVCB Vcb,
                           (int8 *)&(Extent[i + 1]),
                           len = UDFGetMappingLength(&(Extent[i + 1])));
             NewExtent[i].extLength = ((BOffs - l) << BSh) | flags;
-            NewExtent[i + 1].extLocation = 0;
+            NewExtent[i + 1].extLocation =
+                target_flags == EXTENT_NOT_RECORDED_ALLOCATED ? startLba : 0;
             NewExtent[i + 1].extLength = aLen | (target_flags << 30);
             AdPrint(("Alloc->Not (3) new %x\n", NewExtent));
         }
@@ -2385,7 +2390,9 @@ UDFMarkAllocatedAsNotXXX(IN PVCB Vcb,
                       len = UDFGetMappingLength(&(Extent[i + 1])));
         NewExtent[i + 1].extLength = (Extent[i].extLength & UDF_EXTENT_LENGTH_MASK) - aLen;
         NewExtent[i + 1].extLength |= flags;
-        NewExtent[i].extLocation = 0;
+        NewExtent[i + 1].extLocation = startLba + sLen;
+        NewExtent[i].extLocation =
+            target_flags == EXTENT_NOT_RECORDED_ALLOCATED ? startLba : 0;
         NewExtent[i].extLength = aLen | (target_flags << 30);
         AdPrint(("Alloc->Not (4) new %x\n", NewExtent));
     }
