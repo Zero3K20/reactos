@@ -411,6 +411,7 @@ UDFCowDeferFree(IN PVCB Vcb, IN PEXTENT_MAP Map)
     RtlCopyMemory(node->Map, Map, (n + 1) * sizeof(EXTENT_MAP));
     node->Map[n].extLength = 0;
     node->Map[n].extLocation = 0;
+    node->Private = NULL;
     node->Next = cow->Pending;
     cow->Pending = node;
     return TRUE;
@@ -486,6 +487,8 @@ CowFreeList(PUDF_COW_FREE List)
     while (List)
     {
         PUDF_COW_FREE next = List->Next;
+        if (List->Private)
+            MyFreePool__(List->Private);
         MyFreePool__(List);
         List = next;
     }
@@ -729,6 +732,7 @@ static VOID
 CowFree(PUDF_COW Cow)
 {
     uint32 u;
+    PUDF_COW_PRIVATE priv, next;
 
     if (Cow->Buffer)
     {
@@ -743,6 +747,11 @@ CowFree(PUDF_COW Cow)
         MyFreePool__(Cow->AltMaps[u]);
     CowFreeList(Cow->Pending);
     CowFreeList(Cow->Waiting);
+    for (priv = Cow->Private; priv; priv = next)
+    {
+        next = priv->Next;
+        MyFreePool__(priv);
+    }
     MyFreePool__(Cow);
 }
 
@@ -1401,6 +1410,40 @@ CowDataEligible(PVCB Vcb, PFCB Fcb)
     return TRUE;
 }
 
+static BOOLEAN
+CowDataRangePrivate(PVCB Vcb, PUDF_DATALOC_INFO Dloc, PEXTENT_MAP Mapping, uint32 First, uint32 Count)
+{
+    PUDF_COW cow;
+    PUDF_COW_PRIVATE priv;
+    uint32 mappingCount;
+    SIZE_T mappingBytes;
+    BOOLEAN found = FALSE;
+
+    if (!Count || !Mapping)
+        return FALSE;
+    for (mappingCount = 0; Mapping[mappingCount].extLength & UDF_EXTENT_LENGTH_MASK; mappingCount++)
+        ;
+    mappingCount++;
+    mappingBytes = (SIZE_T)mappingCount * sizeof(EXTENT_MAP);
+
+    CowLock(Vcb, FALSE);
+    cow = Vcb->Cow;
+    for (priv = cow ? cow->Private : NULL; priv; priv = priv->Next)
+    {
+        if (priv->Dloc == Dloc && First >= priv->First &&
+            First - priv->First <= priv->Count &&
+            Count <= priv->Count - (First - priv->First) &&
+            priv->MappingCount == mappingCount &&
+            RtlCompareMemory(priv->Mapping, Mapping, mappingBytes) == mappingBytes)
+        {
+            found = TRUE;
+            break;
+        }
+    }
+    CowUnlock(Vcb);
+    return found;
+}
+
 /*
  * Called with the paging resource held exclusive, before a non-cached
  * write of [Offset, Offset + Length). Moves the recorded part of that range
@@ -1420,7 +1463,10 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     PEXTENT_MAP map, newMap = NULL, freed = NULL;
     EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
+    PUDF_COW_PRIVATE priv;
     uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
+    uint32 mappingCount;
+    SIZE_T privateBytes;
     NTSTATUS status;
 
     if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
@@ -1429,6 +1475,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     map = dloc->DataLoc.Mapping;
     first = (uint32)(Offset >> BSh);
     count = (Length + Vcb->SectorSize - 1) >> BSh;
+    if (CowDataRangePrivate(Vcb, dloc, map, first, count))
+        return NULL;
 
     /* How much recorded data the range covers; data kept inside the
      * metadata area (old layouts) is left alone. */
@@ -1482,8 +1530,27 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         MyFreePool__(freed);
         return NULL;
     }
+    priv = NULL;
+    if (need)
+    {
+        for (mappingCount = 0; newMap[mappingCount].extLength & UDF_EXTENT_LENGTH_MASK; mappingCount++)
+            ;
+        mappingCount++;
+        privateBytes = sizeof(UDF_COW_PRIVATE) + (SIZE_T)(mappingCount - 1) * sizeof(EXTENT_MAP);
+        priv = (PUDF_COW_PRIVATE)MyAllocatePool__(NonPagedPool, privateBytes);
+        if (priv)
+        {
+            priv->Dloc = dloc;
+            priv->First = first;
+            priv->Count = count;
+            priv->MappingCount = mappingCount;
+            RtlCopyMemory(priv->Mapping, newMap, (SIZE_T)mappingCount * sizeof(EXTENT_MAP));
+            priv->Next = NULL;
+        }
+    }
     RtlCopyMemory(node->Map, freed, (n + 1) * sizeof(EXTENT_MAP));
     node->Next = NULL;
+    node->Private = priv;
     MyFreePool__(freed);
     MyFreePool__(alloc.Mapping);
 
@@ -1506,9 +1573,27 @@ VOID
 UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old)
 {
     KIRQL irql;
+    PUDF_COW cow;
 
     if (!Old)
         return;
+    if (Old->Private)
+    {
+        CowLock(Vcb, TRUE);
+        cow = Vcb->Cow;
+        if (cow)
+        {
+            Old->Private->Next = cow->Private;
+            cow->Private = Old->Private;
+            Old->Private = NULL;
+        }
+        CowUnlock(Vcb);
+        if (Old->Private)
+        {
+            MyFreePool__(Old->Private);
+            Old->Private = NULL;
+        }
+    }
     KeAcquireSpinLock(&Vcb->CowDataLock, &irql);
     Old->Next = Dloc->CowDataFrees;
     Dloc->CowDataFrees = Old;
@@ -1556,10 +1641,36 @@ UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
     CowReleaseDataFrees(Vcb, Dloc, FALSE);
 }
 
+static VOID
+CowRemovePrivateRanges(PVCB Vcb, PUDF_DATALOC_INFO Dloc)
+{
+    PUDF_COW cow;
+    PUDF_COW_PRIVATE *link, priv;
+
+    CowLock(Vcb, TRUE);
+    cow = Vcb->Cow;
+    if (cow)
+    {
+        for (link = &cow->Private; *link;)
+        {
+            priv = *link;
+            if (priv->Dloc == Dloc)
+            {
+                *link = priv->Next;
+                MyFreePool__(priv);
+            }
+            else
+                link = &priv->Next;
+        }
+    }
+    CowUnlock(Vcb);
+}
+
 /* The in-memory file is going away. A modified entry has been written by
  * now (or the file was deleted), so nothing points to these blocks. */
 VOID
 UDFCowDataDlocGone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
 {
+    CowRemovePrivateRanges(Vcb, Dloc);
     CowReleaseDataFrees(Vcb, Dloc, TRUE);
 }

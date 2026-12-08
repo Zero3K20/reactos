@@ -33,7 +33,8 @@
  * leaves the old data in place until the file entry that points to the new
  * blocks is committed. The old blocks are released only after a file entry
  * built from the new mapping has been written, and then wait two
- * checkpoints like any other free.
+ * checkpoints like any other free. While that in-memory mapping is
+ * unchanged, later writes to a fully relocated range reuse its private blocks.
  */
 
 #define UDF_COW_UNIT_BLOCKS 8     // 4 KB units with 512-byte blocks
@@ -54,8 +55,19 @@ typedef struct _UDF_COW_FREE
 {
     struct _UDF_COW_FREE *Next;
     LONG Gen;          // file data: mapping generation that dropped them
+    struct _UDF_COW_PRIVATE *Private;
     EXTENT_MAP Map[1]; // terminated copy of a released mapping
 } UDF_COW_FREE, *PUDF_COW_FREE;
+
+typedef struct _UDF_COW_PRIVATE
+{
+    struct _UDF_COW_PRIVATE *Next;
+    struct _UDF_DATALOC_INFO *Dloc;
+    uint32 First;
+    uint32 Count;
+    uint32 MappingCount;
+    EXTENT_MAP Mapping[1]; // mapping snapshot including its terminator
+} UDF_COW_PRIVATE, *PUDF_COW_PRIVATE;
 
 typedef struct _UDF_COW
 {
@@ -79,6 +91,7 @@ typedef struct _UDF_COW
     // ones detached at the previous checkpoint. Guarded by BitMapResource1.
     PUDF_COW_FREE Pending;
     PUDF_COW_FREE Waiting;
+    PUDF_COW_PRIVATE Private;
     PETHREAD ApplyThread;
     BOOLEAN TrimUnsupported;
     BOOLEAN BitmapUsable; // the partition has an on-disk space bitmap
