@@ -1530,7 +1530,17 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         MyFreePool__(freed);
         return NULL;
     }
-    priv = NULL;
+    RtlCopyMemory(node->Map, freed, (n + 1) * sizeof(EXTENT_MAP));
+    node->Next = NULL;
+    node->Private = NULL;
+    MyFreePool__(freed);
+    MyFreePool__(alloc.Mapping);
+
+    /* Switch the mapping; the new generation makes the next file entry
+     * flush rebuild its allocation descriptors. */
+    dloc->DataLoc.Mapping = newMap;
+    MyFreePool__(map);
+    UDFPackMapping(Vcb, &dloc->DataLoc);
     if (need)
     {
         for (mappingCount = 0; newMap[mappingCount].extLength & UDF_EXTENT_LENGTH_MASK; mappingCount++)
@@ -1546,19 +1556,9 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             priv->MappingCount = mappingCount;
             RtlCopyMemory(priv->Mapping, newMap, (SIZE_T)mappingCount * sizeof(EXTENT_MAP));
             priv->Next = NULL;
+            node->Private = priv;
         }
     }
-    RtlCopyMemory(node->Map, freed, (n + 1) * sizeof(EXTENT_MAP));
-    node->Next = NULL;
-    node->Private = priv;
-    MyFreePool__(freed);
-    MyFreePool__(alloc.Mapping);
-
-    /* Switch the mapping; the new generation makes the next file entry
-     * flush rebuild its allocation descriptors. */
-    dloc->DataLoc.Mapping = newMap;
-    MyFreePool__(map);
-    UDFPackMapping(Vcb, &dloc->DataLoc);
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
     dloc->DataLoc.Modified = TRUE;
     dloc->AllocLoc.Modified = TRUE;
