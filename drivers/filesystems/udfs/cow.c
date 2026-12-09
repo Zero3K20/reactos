@@ -198,7 +198,7 @@ CowWriteFe(PIRP_CONTEXT IrpContext,
            uint8 Region)
 {
     PUDF_DATALOC_INFO dloc = FileInfo->Dloc;
-    uint32 feLen = dloc->FileEntryLen, lba = dloc->FELoc.Mapping[0].extLocation;
+    uint32 feLen = dloc->FileEntryLen, lba = UDFFeExtentAt(&dloc->FELoc, 0)->extLocation;
     uint32 physRef = Vcb->MetadataPhysRef, adSize, i;
     uint16 allocMode = ((PFILE_ENTRY)dloc->FileEntry)->icbTag.flags & ICB_FLAG_ALLOC_MASK;
     int8 *sector;
@@ -814,7 +814,8 @@ CowBuildRuns(PVCB Vcb, PUDF_FILE_INFO FileInfo, PUDF_COW_RUN Runs, uint32 *Count
     uint16 allocMode = ((PFILE_ENTRY)FileInfo->Dloc->FileEntry)->icbTag.flags & ICB_FLAG_ALLOC_MASK;
     uint32 adSize, i, lbn = 0;
 
-    if (!UDFDataExtentHasMapping(&FileInfo->Dloc->DataLoc) || !FileInfo->Dloc->FELoc.Mapping ||
+    if (!UDFDataExtentHasMapping(&FileInfo->Dloc->DataLoc) ||
+        !UDFFeExtentHasMapping(&FileInfo->Dloc->FELoc) ||
         (allocMode != ICB_FLAG_AD_SHORT && allocMode != ICB_FLAG_AD_LONG))
         return FALSE;
     adSize = allocMode == ICB_FLAG_AD_SHORT ? sizeof(SHORT_AD) : sizeof(LONG_AD);

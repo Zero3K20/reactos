@@ -1075,7 +1075,8 @@ UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
     Extent = UDFDataExtentToMapping(&FileInfo->Dloc->DataLoc);
     if (!Extent)
         return STATUS_INSUFFICIENT_RESOURCES;
-    ExtPrint(("UDFBuildShortAllocDescs: FE %x\n", FileInfo->Dloc->FELoc.Mapping[0].extLocation));
+    ExtPrint(("UDFBuildShortAllocDescs: FE %x\n",
+              UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation));
     // calculate length
     for (len = 0; (i = (Extent[len].extLength & UDF_EXTENT_LENGTH_MASK)); len++, ph_len += i)
     {
@@ -1113,8 +1114,8 @@ UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
     {
         // allocation descriptors are located in the same sector as FileEntry
         // (at least their 1st part), just after it
-        status = UDFAllocExtentSetMapping(&FileInfo->Dloc->AllocLoc,
-                                          FileInfo->Dloc->FELoc.Mapping);
+        status = UDFDataExtentCloneMapping(&FileInfo->Dloc->AllocLoc,
+                                           &FileInfo->Dloc->FELoc);
         if (!NT_SUCCESS(status))
         {
             BrutePoint();
@@ -1288,7 +1289,8 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
     Extent = UDFDataExtentToMapping(&FileInfo->Dloc->DataLoc);
     if (!Extent)
         return STATUS_INSUFFICIENT_RESOURCES;
-    ExtPrint(("UDFBuildLongAllocDescs: FE %x\n", FileInfo->Dloc->FELoc.Mapping[0].extLocation));
+    ExtPrint(("UDFBuildLongAllocDescs: FE %x\n",
+              UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation));
 
     // calculate length
     for (len = 0; (i = (Extent[len].extLength & UDF_EXTENT_LENGTH_MASK)); len++, ph_len += i)
@@ -1342,8 +1344,8 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
     // Ok. Let's init AllocLoc
     if (!UDFAllocExtentHasMapping(&FileInfo->Dloc->AllocLoc))
     {
-        status = UDFAllocExtentSetMapping(&FileInfo->Dloc->AllocLoc,
-                                          FileInfo->Dloc->FELoc.Mapping);
+        status = UDFDataExtentCloneMapping(&FileInfo->Dloc->AllocLoc,
+                                           &FileInfo->Dloc->FELoc);
         if (!NT_SUCCESS(status))
         {
             MyFreePool__(Alloc);
@@ -1538,7 +1540,7 @@ UDFBuildExtAllocDescs(IN PIRP_CONTEXT IrpContext,
     len = InitSz;
     if (!UDFAllocExtentHasMapping(AllocExtent))
     {
-        status = UDFAllocExtentSetMapping(AllocExtent, FileInfo->Dloc->FELoc.Mapping);
+        status = UDFDataExtentCloneMapping(AllocExtent, &FileInfo->Dloc->FELoc);
         if (!NT_SUCCESS(status))
             goto cleanup;
         AllocExtent->Offset = FileInfo->Dloc->FileEntryLen;
@@ -1738,21 +1740,17 @@ UDFBuildExtAllocDescs(
     len = InitSz;            // space available in 1st block
 
     // Ok. Let's init AllocLoc
-    if (!(FileInfo->Dloc->AllocLoc.Mapping)) {
-        FileInfo->Dloc->AllocLoc.Mapping =
-            (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, 2 * sizeof(EXTENT_MAP));
-        if (!(FileInfo->Dloc->AllocLoc.Mapping)) {
-            MyFreePool__(Alloc);
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
+    if (!UDFAllocExtentHasMapping(&FileInfo->Dloc->AllocLoc)) {
         // allocation descriptors are located in the same sector as FileEntry
         // (at least their 1st part), just after it
-        FileInfo->Dloc->AllocLoc.Mapping[0] = FileInfo->Dloc->FELoc.Mapping[0];
+        status = UDFDataExtentCloneMapping(&FileInfo->Dloc->AllocLoc,
+                                           &FileInfo->Dloc->FELoc);
+        if (!NT_SUCCESS(status)) {
+            MyFreePool__(Alloc);
+            return status;
+        }
         FileInfo->Dloc->AllocLoc.Offset = FileInfo->Dloc->FileEntryLen;
         FileInfo->Dloc->AllocLoc.Length = 0;
-        // set terminator
-        FileInfo->Dloc->AllocLoc.Mapping[1].extLength =
-        FileInfo->Dloc->AllocLoc.Mapping[1].extLocation = 0;
     }
 
     if (j <= len) {
@@ -2088,6 +2086,23 @@ UDFFreeFESpace(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PEXTENT_INFO FEExtInfo
     FEExtInfo->Mapping[0].extLocation = 0;
     FEExtInfo->Mapping[0].extLength = (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
 } // end UDFFreeFESpace()
+
+void
+UDFFreeDlocFESpace(IN PVCB Vcb,
+                   IN PUDF_FILE_INFO DirInfo,
+                   IN PUDF_DATA_EXTENT_INFO FEExtInfo)
+{
+    PEXTENT_AD Extent;
+
+    UNREFERENCED_PARAMETER(DirInfo);
+    if (!UDFDataExtentHasMapping(FEExtInfo))
+        return;
+
+    UDFMarkDataExtentSpace(Vcb, 0, FEExtInfo, AS_DISCARDED);
+    Extent = UDFDataExtentAt(FEExtInfo, 0);
+    Extent->extLocation = 0;
+    Extent->extLength = (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
+} // end UDFFreeDlocFESpace()
 
 /*
     This routine rebuilds mapping on write attempts to Alloc-Not-Rec area.
@@ -3240,7 +3255,7 @@ UDFFreeFileAllocation(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PUDF_FILE_INFO 
         // in-ICB data
         if (UDFDataExtentHasMapping(&FileInfo->Dloc->DataLoc))
         {
-            ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation ==
+            ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation ==
                    UDFDataExtentAt(&FileInfo->Dloc->DataLoc, 0)->extLocation);
             UDFMarkDataExtentSpaceFrom(Vcb,
                                        FileInfo->Dloc,
@@ -3251,7 +3266,7 @@ UDFFreeFileAllocation(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PUDF_FILE_INFO 
         }
         if (UDFAllocExtentHasMapping(&FileInfo->Dloc->AllocLoc))
         {
-            ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation ==
+            ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation ==
                    UDFAllocExtentAt(&FileInfo->Dloc->AllocLoc, 0)->extLocation);
             UDFMarkDataExtentSpaceFrom(Vcb,
                                        FileInfo->Dloc,
@@ -3260,13 +3275,13 @@ UDFFreeFileAllocation(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PUDF_FILE_INFO 
                                        AS_DISCARDED);
             UDFAllocExtentDestroy(&FileInfo->Dloc->AllocLoc);
         }
-        UDFFreeFESpace(Vcb, DirInfo, &(FileInfo->Dloc->FELoc));
+        UDFFreeDlocFESpace(Vcb, DirInfo, &(FileInfo->Dloc->FELoc));
     }
     else
     {
         if (UDFAllocExtentHasMapping(&FileInfo->Dloc->AllocLoc))
         {
-            ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation ==
+            ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation ==
                    UDFAllocExtentAt(&FileInfo->Dloc->AllocLoc, 0)->extLocation);
             UDFMarkDataExtentSpaceFrom(Vcb,
                                        FileInfo->Dloc,
@@ -3275,7 +3290,7 @@ UDFFreeFileAllocation(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PUDF_FILE_INFO 
                                        AS_DISCARDED);
             UDFAllocExtentDestroy(&FileInfo->Dloc->AllocLoc);
         }
-        UDFFreeFESpace(Vcb, DirInfo, &(FileInfo->Dloc->FELoc));
+        UDFFreeDlocFESpace(Vcb, DirInfo, &(FileInfo->Dloc->FELoc));
         UDFMarkDataExtentSpace(Vcb,
                                FileInfo->Dloc,
                                &FileInfo->Dloc->DataLoc,

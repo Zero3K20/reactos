@@ -472,7 +472,7 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
         (Offset < allocated &&
          !UDFDirectoryAppendAllocated(Vcb, dloc, Offset, (SIZE_T)(allocated - Offset))))
         return STATUS_SUCCESS;
-    part = UDFGetRefPartNumByPhysLba(Vcb, dloc->FELoc.Mapping[0].extLocation);
+    part = UDFGetRefPartNumByPhysLba(Vcb, UDFFeExtentAt(&dloc->FELoc, 0)->extLocation);
     if (part >= Vcb->PartitionMaps)
         return STATUS_FILE_CORRUPT_ERROR;
     if (!cache && !(cache = UDFAllocateDirectoryAppend(Vcb, dloc)))
@@ -678,7 +678,8 @@ UDFReserveDirectoryFid(PIRP_CONTEXT IrpContext,
          * that full FE succeeds may mapping/retag follow the existing path.
          * The current new FID is beyond the old length and is not published. */
         {
-            uint32 part = UDFGetRefPartNumByPhysLba(Vcb, dloc->FELoc.Mapping[0].extLocation);
+            uint32 part =
+                UDFGetRefPartNumByPhysLba(Vcb, UDFFeExtentAt(&dloc->FELoc, 0)->extLocation);
             if (part >= Vcb->PartitionMaps)
                 return STATUS_FILE_CORRUPT_ERROR;
             status = UDFFlushFE(IrpContext, Vcb, Directory, part);
@@ -854,7 +855,7 @@ UDFDirectoryFECheckpointOwner(PUDF_FILE_INFO FileInfo)
     PFCB fcb;
     PUDF_DATALOC_INFO dloc;
     return FileInfo && (dloc = FileInfo->Dloc) && (fcb = FileInfo->Fcb) && dloc->DirIndex &&
-           dloc->FileEntry && dloc->FELoc.Mapping &&
+           dloc->FileEntry && UDFFeExtentHasMapping(&dloc->FELoc) &&
            UDFDataExtentHasMapping(&dloc->DataLoc) &&
            FileInfo->Index >= 2 && FileInfo->ParentFile && FileInfo->NextLinkedFile == FileInfo &&
            fcb->FileInfo == FileInfo && dloc->CommonFcb == fcb && fcb->FcbReference > 0 &&
@@ -959,7 +960,7 @@ UDFDirectoryFEWriteCompleted(PVCB Vcb, PUDF_FILE_INFO FileInfo, uint32 WriteLeng
         RtlZeroMemory(checkpoint, sizeof(*checkpoint));
         dloc->DirectoryFECheckpoint = checkpoint; // canonical Main resource held
     }
-    checkpoint->Lba = dloc->FELoc.Mapping[0].extLocation;
+    checkpoint->Lba = UDFFeExtentAt(&dloc->FELoc, 0)->extLocation;
     checkpoint->HeaderLength = dloc->FileEntryLen;
     checkpoint->DataOffset = dloc->DataLoc.Offset;
     checkpoint->DataLength = dloc->DataLoc.Length;
@@ -1004,7 +1005,7 @@ UDFCanDeferDirectoryAttributesCleanup(PIRP_CONTEXT IrpContext,
         dloc->DataLoc.Length != checkpoint->DataLength ||
         dloc->DataLoc.Offset != checkpoint->DataOffset ||
         dloc->FileEntryLen != checkpoint->HeaderLength ||
-        dloc->FELoc.Mapping[0].extLocation != checkpoint->Lba || dloc->DataLoc.Modified ||
+        UDFFeExtentAt(&dloc->FELoc, 0)->extLocation != checkpoint->Lba || dloc->DataLoc.Modified ||
         dloc->AllocLoc.Modified || dloc->FELoc.Modified || dloc->AllocLoc.Length < 0 ||
         (uint64)dloc->AllocLoc.Offset + (uint64)dloc->AllocLoc.Length > 512 ||
         (!!FlagOn(dloc->DirIndex->DIFlags, UDF_DI_FLAG_INIT_IN_ICB) != !!dloc->DataLoc.Offset) ||

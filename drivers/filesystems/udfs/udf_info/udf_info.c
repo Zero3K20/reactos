@@ -342,8 +342,9 @@ UDFBuildFileEntry(IN PIRP_CONTEXT IrpContext,
     PFILE_ENTRY FileEntry;
     NTSTATUS status;
     EntityID *eID;
-    uint32 l;
+    uint32 l, feLba;
     EXTENT_INFO _FEExtInfo = {0};
+    UDF_DATA_EXTENT_INFO feLoc = {0};
     uint16 *lcp;
 
     ASSERT(PartNum < Vcb->PartitionMaps);
@@ -361,6 +362,18 @@ UDFBuildFileEntry(IN PIRP_CONTEXT IrpContext,
     {
         return status;
     }
+    feLba = _FEExtInfo.Mapping[0].extLocation;
+    status = UDFDataExtentSetMapping(&feLoc, _FEExtInfo.Mapping);
+    if (!NT_SUCCESS(status))
+    {
+        UDFFreeFESpace(Vcb, DirInfo, &_FEExtInfo);
+        MyFreePool__(_FEExtInfo.Mapping);
+        return status;
+    }
+    feLoc.Offset = _FEExtInfo.Offset;
+    feLoc.Length = _FEExtInfo.Length;
+    feLoc.Modified = _FEExtInfo.Modified;
+    feLoc.Flags = _FEExtInfo.Flags;
 
     // Allocate buffer for full sector to avoid stale in-ICB data
     // when FE block is reused after FreeFESpace
@@ -370,14 +383,15 @@ UDFBuildFileEntry(IN PIRP_CONTEXT IrpContext,
 #ifdef UDF_DBG
     // Must acquire DlocResource before calling UDFFindDloc to prevent race conditions
     UDFAcquireResourceExclusive(&Vcb->DlocResource, TRUE);
-    ASSERT(UDFFindDloc(Vcb, _FEExtInfo.Mapping[0].extLocation) == (-1));
+    ASSERT(UDFFindDloc(Vcb, feLba) == (-1));
     UDFReleaseResource(&Vcb->DlocResource);
 #endif
-    if (!NT_SUCCESS(status = UDFStoreDloc(Vcb, FileInfo, _FEExtInfo.Mapping[0].extLocation)))
+    if (!NT_SUCCESS(status = UDFStoreDloc(Vcb, FileInfo, feLba)))
     {
         ASSERT(status != STATUS_SHARING_PAUSED);
         UDFFreeFESpace(Vcb, DirInfo, &_FEExtInfo); // free
         MyFreePool__(_FEExtInfo.Mapping);
+        UDFDataExtentDestroy(&feLoc);
         return status;
     }
 
@@ -388,10 +402,12 @@ UDFBuildFileEntry(IN PIRP_CONTEXT IrpContext,
         FileInfo->Dloc = NULL;
         UDFFreeFESpace(Vcb, DirInfo, &_FEExtInfo); // free
         MyFreePool__(_FEExtInfo.Mapping);
+        UDFDataExtentDestroy(&feLoc);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    FileInfo->Dloc->FELoc = _FEExtInfo;
+    FileInfo->Dloc->FELoc = feLoc;
+    MyFreePool__(_FEExtInfo.Mapping);
 
     RtlZeroMemory((int8 *)FileEntry, feAllocLen);
 
@@ -404,7 +420,7 @@ UDFBuildFileEntry(IN PIRP_CONTEXT IrpContext,
     //    FileEntry->icbTag.strategyParameter = 0;
     FileEntry->descTag.tagIdent = Extended ? TID_EXTENDED_FILE_ENTRY : TID_FILE_ENTRY;
     FileEntry->descTag.tagLocation =
-        UDFPhysLbaToPart(Vcb, PartNum, _FEExtInfo.Mapping[0].extLocation);
+        UDFPhysLbaToPart(Vcb, PartNum, feLba);
     FileEntry->uid = -1;
     FileEntry->gid = -1;
 
@@ -973,9 +989,9 @@ UDFSetFileUID(IN PUDF_FILE_INFO FileInfo, IN ULONGLONG UniqueId)
     ValidateFileInfo(FileInfo);
 
     /*
-     * UID = FileInfo->Dloc->FELoc.Mapping[0].extLocation |
+     * UID = UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation |
      *       (FileInfo->ParentFile ?
-     *        (((int64)(FileInfo->ParentFile->Dloc->FELoc.Mapping[0].extLocation)) << 32) : 0);
+     *        (((int64)(UDFFeExtentAt(&FileInfo->ParentFile->Dloc->FELoc, 0)->extLocation)) << 32) : 0);
      */
 
     FileInfo->Dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
@@ -1136,8 +1152,8 @@ UDFWriteFile__(IN PIRP_CONTEXT IrpContext,
     //    ASSERT(FileInfo->RefCount >= 1);
 
     Dloc = FileInfo->Dloc;
-    ASSERT(Dloc->FELoc.Mapping[0].extLocation);
-    uint32 PartNum = UDFGetRefPartNumByPhysLba(Vcb, Dloc->FELoc.Mapping[0].extLocation);
+    ASSERT(UDFFeExtentAt(&Dloc->FELoc, 0)->extLocation);
+    uint32 PartNum = UDFGetRefPartNumByPhysLba(Vcb, UDFFeExtentAt(&Dloc->FELoc, 0)->extLocation);
     uint32 DataPartNum = PartNum;
     if (Vcb->MetadataFileInfo && PartNum == Vcb->MetadataRef && !UDFIsADirectory(FileInfo))
         DataPartNum = Vcb->MetadataPhysRef;
@@ -1159,7 +1175,7 @@ UDFWriteFile__(IN PIRP_CONTEXT IrpContext,
     }
 
     AdPrint(("UDFWriteFile__ FE %x, FileInfo %x, ExtInfo %x, Mapping %x\n",
-             Dloc->FELoc.Mapping[0].extLocation,
+             UDFFeExtentAt(&Dloc->FELoc, 0)->extLocation,
              FileInfo,
              &(Dloc->DataLoc),
              Dloc->DataLoc.Mapping.Root));
@@ -1471,8 +1487,8 @@ UDFBuildDeletePrefree(PVCB Vcb,
         Vcb->Partitions[0].UspaceBitmap >= Vcb->Partitions[0].PartitionLen)
         return STATUS_NOT_SUPPORTED;
     partRoot = Vcb->Partitions[0].PartitionRoot;
-    feMap = dloc->FELoc.Mapping;
-    if (!feMap || feMap[0].extLength != 512 || (feMap[1].extLength & UDF_EXTENT_LENGTH_MASK))
+    feMap = UDFFeExtentAt(&dloc->FELoc, 0);
+    if (!UDFFeExtentHasMapping(&dloc->FELoc) || !feMap || feMap->extLength != 512)
         return STATUS_NOT_SUPPORTED;
     feLba = feMap[0].extLocation;
     embedded = dloc->DataLoc.Offset != 0;
@@ -1793,14 +1809,14 @@ UDFTryPreparedEmptyDirectoryUnlink(PIRP_CONTEXT IrpContext,
         UDFIsAStreamDir(FileInfo) || UDFHasAStreamDir(FileInfo) || !FileInfo->FileIdent ||
         !(dloc = FileInfo->Dloc) || dloc->CommonFcb != FileInfo->Fcb || !dloc->DirIndex ||
         !UDFIsDirEmpty(dloc->DirIndex) || UDFGetFileLinkCount(FileInfo) != 1 ||
-        !dloc->DataLoc.Offset || dloc->DataLoc.Length != 40 || !dloc->FELoc.Mapping ||
-        dloc->FELoc.Mapping[0].extLength != 512 ||
-        (dloc->FELoc.Mapping[1].extLength & UDF_EXTENT_LENGTH_MASK) ||
+        !dloc->DataLoc.Offset || dloc->DataLoc.Length != 40 ||
+        !UDFFeExtentHasMapping(&dloc->FELoc) ||
+        UDFFeExtentAt(&dloc->FELoc, 0)->extLength != 512 ||
         (dloc->FE_Flags & UDF_FE_FLAG_FE_MODIFIED) || dloc->DataLoc.Modified ||
         dloc->AllocLoc.Modified || dloc->FELoc.Modified || !(parent = FileInfo->ParentFile) ||
-        !parent->Dloc || !parent->Dloc->FileEntry || !parent->Dloc->FELoc.Mapping ||
-        parent->Dloc->FELoc.Mapping[0].extLength != 512 ||
-        (parent->Dloc->FELoc.Mapping[1].extLength & UDF_EXTENT_LENGTH_MASK) ||
+        !parent->Dloc || !parent->Dloc->FileEntry ||
+        !UDFFeExtentHasMapping(&parent->Dloc->FELoc) ||
+        UDFFeExtentAt(&parent->Dloc->FELoc, 0)->extLength != 512 ||
         parent->Dloc->DataLoc.Offset ||
         !UDFDataExtentHasMapping(&parent->Dloc->DataLoc) ||
         !(parentIndex = parent->Dloc->DirIndex) || FileInfo->Index < 2 ||
@@ -1816,8 +1832,8 @@ UDFTryPreparedEmptyDirectoryUnlink(PIRP_CONTEXT IrpContext,
         UDFGetFileLinkCount(parent) < 2 || UDFGetFileLinkCount(parent) == UDF_INVALID_LINK_COUNT)
         return STATUS_NOT_SUPPORTED;
 
-    childFeLba = dloc->FELoc.Mapping[0].extLocation;
-    parentFeLba = parent->Dloc->FELoc.Mapping[0].extLocation;
+    childFeLba = UDFFeExtentAt(&dloc->FELoc, 0)->extLocation;
+    parentFeLba = UDFFeExtentAt(&parent->Dloc->FELoc, 0)->extLocation;
     childPart = UDFGetRefPartNumByPhysLba(Vcb, childFeLba);
     parentPart = UDFGetRefPartNumByPhysLba(Vcb, parentFeLba);
     fidLba = UDFDataExtentOffsetToLba(Vcb,
@@ -2343,7 +2359,8 @@ UDFUnlinkFile__(IN PIRP_CONTEXT IrpContext,
                 Vcb->VcbCondition == VcbMounted &&
                 Vcb->FsDeviceType == FILE_DEVICE_DISK_FILE_SYSTEM &&
                 !(Vcb->VcbState & VCB_STATE_REMOVABLE_MEDIA) &&
-                ((PartNum = UDFGetRefPartNumByPhysLba(Vcb, Dloc->FELoc.Mapping[0].extLocation)) !=
+                ((PartNum = UDFGetRefPartNumByPhysLba(
+                      Vcb, UDFFeExtentAt(&Dloc->FELoc, 0)->extLocation)) !=
                  (uint32)-1))
             {
                 /* A supported final-link delete pre-frees its exact on-disk
@@ -2455,7 +2472,7 @@ UDFUnlinkFile__(IN PIRP_CONTEXT IrpContext,
                     _SEH2_END;
                     if (NT_SUCCESS(status))
                         UDFPrint(("UDFS unlink prefree: FE %x, ranges %u\n",
-                                  Dloc->FELoc.Mapping[0].extLocation,
+                                  UDFFeExtentAt(&Dloc->FELoc, 0)->extLocation,
                                   Dloc->DeletePrefree->RangeCount));
                 }
                 else if (status == STATUS_NOT_SUPPORTED)
@@ -2901,7 +2918,9 @@ UDFOpenFile__(IN PIRP_CONTEXT IrpContext,
                                        ? FileInfo->Dloc->DataLoc.Offset
                                        : FileInfo->Dloc->AllocLoc.Offset;
     //    FileInfo->Dloc->FELoc.Offset = 0;
-    FileInfo->Dloc->FELoc.Mapping = UDFExtentToMapping(&FEExt);
+    status = UDFDataExtentAppend(&FileInfo->Dloc->FELoc, &FEExt);
+    if (!NT_SUCCESS(status))
+        return status;
     FileInfo->Dloc->FileEntryLen = (uint32)(FileInfo->Dloc->FELoc.Length);
     // we get here immediately when opened link encountered
 init_tree_entry:
@@ -3101,7 +3120,9 @@ UDFOpenFileInfoFromDirContext(IN PIRP_CONTEXT IrpContext,
     FileInfo->Dloc->FELoc.Length = (FileInfo->Dloc->DataLoc.Offset)
                                        ? FileInfo->Dloc->DataLoc.Offset
                                        : FileInfo->Dloc->AllocLoc.Offset;
-    FileInfo->Dloc->FELoc.Mapping = UDFExtentToMapping(&FEExt);
+    status = UDFDataExtentAppend(&FileInfo->Dloc->FELoc, &FEExt);
+    if (!NT_SUCCESS(status))
+        return status;
     FileInfo->Dloc->FileEntryLen = (uint32)(FileInfo->Dloc->FELoc.Length);
     // we get here immediately when opened link encountered
 init_tree_entry:
@@ -3195,9 +3216,9 @@ UDFOpenRootFile__(IN PIRP_CONTEXT IrpContext,
     FEExt.extLocation = UDFPartLbaToPhys(Vcb, &(FELoc.extLocation));
     if (FEExt.extLocation == LBA_OUT_OF_EXTENT)
         return STATUS_FILE_CORRUPT_ERROR;
-    FileInfo->Dloc->FELoc.Mapping = UDFExtentToMapping(&FEExt);
-    if (!(FileInfo->Dloc->FELoc.Mapping))
-        return STATUS_INSUFFICIENT_RESOURCES;
+    status = UDFDataExtentAppend(&FileInfo->Dloc->FELoc, &FEExt);
+    if (!NT_SUCCESS(status))
+        return status;
     // build mappings for AllocDescs
     if (!UDFAllocExtentHasMapping(&FileInfo->Dloc->AllocLoc))
     {
@@ -3505,8 +3526,7 @@ UDFCleanUpFile__(IN PVCB Vcb, IN PUDF_FILE_INFO FileInfo)
 #ifndef UDF_TRACK_ONDISK_ALLOCATION
             UDFDataExtentDestroy(&Dloc->DataLoc);
             UDFAllocExtentDestroy(&Dloc->AllocLoc);
-            if (Dloc->FELoc.Mapping)
-                MyFreePool__(Dloc->FELoc.Mapping);
+            UDFDataExtentDestroy(&Dloc->FELoc);
             if (Dloc->FileEntry)
             {
                 // plain file
@@ -3549,8 +3569,7 @@ UDFCleanUpFile__(IN PVCB Vcb, IN PUDF_FILE_INFO FileInfo)
 
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
             UDFAllocExtentDestroy(&Dloc->AllocLoc);
-            if (Dloc->FELoc.Mapping)
-                MyFreePool__(Dloc->FELoc.Mapping);
+            UDFDataExtentDestroy(&Dloc->FELoc);
             if (Dloc->FileEntry)
             {
                 // plain file
@@ -3744,7 +3763,7 @@ UDFMayDeferInitialFE(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo,
            FileInfo->FileIdent->fileCharacteristics == index->FileCharacteristics &&
            FileInfo->FileIdent->icb.extLocation.partitionReferenceNum == PartNum &&
            FileInfo->FileIdent->icb.extLocation.logicalBlockNum ==
-               UDFPhysLbaToPart(Vcb, PartNum, dloc->FELoc.Mapping[0].extLocation);
+               UDFPhysLbaToPart(Vcb, PartNum, UDFFeExtentAt(&dloc->FELoc, 0)->extLocation);
 }
 
 static NTSTATUS
@@ -3772,7 +3791,8 @@ UDFReserveInitialFid(PIRP_CONTEXT IrpContext,
                                    NULL,
                                    NULL,
                                    NULL);
-    parentPart = UDFGetRefPartNumByPhysLba(Vcb, parent->Dloc->FELoc.Mapping[0].extLocation);
+    parentPart = UDFGetRefPartNumByPhysLba(
+        Vcb, UDFFeExtentAt(&parent->Dloc->FELoc, 0)->extLocation);
     if (parentPart >= Vcb->PartitionMaps)
         return STATUS_FILE_CORRUPT_ERROR;
     if (FileInfo->FileIdentLen < sizeof(FILE_IDENT_DESC))
@@ -3852,8 +3872,9 @@ UDFCreateFile__(IN PIRP_CONTEXT IrpContext,
     ValidateFileInfo(DirInfo);
     *_FileInfo = NULL;
 
-    ASSERT(DirInfo->Dloc->FELoc.Mapping[0].extLocation);
-    uint32 PartNum = UDFGetRefPartNumByPhysLba(Vcb, DirInfo->Dloc->FELoc.Mapping[0].extLocation);
+    ASSERT(UDFFeExtentAt(&DirInfo->Dloc->FELoc, 0)->extLocation);
+    uint32 PartNum =
+        UDFGetRefPartNumByPhysLba(Vcb, UDFFeExtentAt(&DirInfo->Dloc->FELoc, 0)->extLocation);
     if (!hDirNdx)
         return STATUS_NOT_A_DIRECTORY;
     i = 0;
@@ -3993,9 +4014,10 @@ UDFCreateFile__(IN PIRP_CONTEXT IrpContext,
         }
         FEAllocated = TRUE;
         FEicb.extLength = LBS;
-        ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+        ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
         FEicb.extLocation.logicalBlockNum =
-            UDFPhysLbaToPart(Vcb, PartNum, FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+            UDFPhysLbaToPart(
+                Vcb, PartNum, UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
         FEicb.extLocation.partitionReferenceNum = (uint16)PartNum;
         RtlZeroMemory(&(FEicb.impUse), sizeof(FEicb.impUse));
 
@@ -4152,8 +4174,8 @@ UDFCreateFile__(IN PIRP_CONTEXT IrpContext,
         // mark file as 'deleted' for now
         DirNdx->FileCharacteristics = FILE_DELETED;
         FileInfo->FileIdent->fileCharacteristics |= FILE_DELETED;
-        if (!NT_SUCCESS(UDFDataExtentSetMapping(&FileInfo->Dloc->DataLoc,
-                                                FileInfo->Dloc->FELoc.Mapping)))
+        if (!NT_SUCCESS(UDFDataExtentCloneMapping(&FileInfo->Dloc->DataLoc,
+                                                  &FileInfo->Dloc->FELoc)))
         {
             UDFFlushFI(IrpContext, Vcb, FileInfo, PartNum);
             try_return(status = STATUS_INSUFFICIENT_RESOURCES);
@@ -4173,7 +4195,7 @@ UDFCreateFile__(IN PIRP_CONTEXT IrpContext,
                            Vcb->DefaultAttr);
         UDFDataExtentAt(&FileInfo->Dloc->DataLoc, 0)->extLength &= UDF_EXTENT_LENGTH_MASK;
         FileInfo->Dloc->DataLoc.Modified = TRUE;
-        FileInfo->Dloc->FELoc.Mapping[0].extLength &= UDF_EXTENT_LENGTH_MASK;
+        UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLength &= UDF_EXTENT_LENGTH_MASK;
         /* UDFBuildFileEntry zeroes its sector-sized buffer.  UDFFlushFE below
            writes the complete in-ICB FE sector, including its zero tail, so
            a separate zero-sector write here is immediately overwritten. */
@@ -4186,17 +4208,17 @@ UDFCreateFile__(IN PIRP_CONTEXT IrpContext,
 #ifdef UDF_CHECK_DISK_ALLOCATION
         if (/*FileInfo->Fcb &&*/
             (Vcb->BitmapFcb ? UDFIsBitmapBitFree(Vcb,
-                                                 FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+                                                 UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation -
                                                      Vcb->Partitions[0].PartitionRoot)
                             : UDFGetFreeBit(((uint32 *)(Vcb->FSBM_Bitmap)),
-                                            FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+                                            UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation -
                                                 Vcb->Partitions[0].PartitionRoot)))
         {
 
             if (!FileInfo->FileIdent || !(FileInfo->FileIdent->fileCharacteristics & FILE_DELETED))
             {
                 AdPrint(("Flushing to Discarded block %x\n",
-                         FileInfo->Dloc->FELoc.Mapping[0].extLocation));
+                         UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation));
                 BrutePoint();
             }
         }
@@ -4258,7 +4280,7 @@ UDFCreateFile__(IN PIRP_CONTEXT IrpContext,
             if (FEAllocated && FileInfo->Dloc)
             {
                 // Free FE space first (needs Dloc->FELoc), then remove Dloc entry
-                UDFFreeFESpace(Vcb, DirInfo, &(FileInfo->Dloc->FELoc));
+                UDFFreeDlocFESpace(Vcb, DirInfo, &(FileInfo->Dloc->FELoc));
                 UDFRemoveDloc(Vcb, FileInfo->Dloc);
                 FileInfo->Dloc = NULL;
             }
@@ -4451,7 +4473,8 @@ UDFCloseFile__Internal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PUDF_FILE_INF
     if (!FileInfo->Dloc)
         return STATUS_SUCCESS;
 
-    if (FileInfo->RefCount || FileInfo->OpenCount || !(FileInfo->Dloc->FELoc.Mapping))
+    if (FileInfo->RefCount || FileInfo->OpenCount ||
+        !UDFFeExtentHasMapping(&FileInfo->Dloc->FELoc))
         return STATUS_SUCCESS;
     if (UDFDeferNewFileMetadata(IrpContext, Vcb, FileInfo))
         return STATUS_SUCCESS;
@@ -4463,14 +4486,16 @@ UDFCloseFile__Internal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PUDF_FILE_INF
     status = UDFFlushDirectoryAppend(IrpContext, Vcb, FileInfo);
     if (!NT_SUCCESS(status))
         return status;
-    //    ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
-    PartNum = UDFGetRefPartNumByPhysLba(Vcb, FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+    //    ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
+    PartNum = UDFGetRefPartNumByPhysLba(
+        Vcb, UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
     if (PartNum == (uint32)-1)
     {
         UDFPrint(("  Is DELETED ?\n"));
         if (DirInfo)
         {
-            PartNum = UDFGetRefPartNumByPhysLba(Vcb, DirInfo->Dloc->FELoc.Mapping[0].extLocation);
+            PartNum = UDFGetRefPartNumByPhysLba(
+                Vcb, UDFFeExtentAt(&DirInfo->Dloc->FELoc, 0)->extLocation);
         }
         else
         {
@@ -4480,14 +4505,14 @@ UDFCloseFile__Internal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PUDF_FILE_INF
 #ifdef UDF_CHECK_DISK_ALLOCATION
     if (FileInfo->Fcb &&
         (Vcb->BitmapFcb ? UDFIsBitmapBitFree(Vcb,
-                                             FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+                                             UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation -
                                                  Vcb->Partitions[0].PartitionRoot)
                         : UDFGetFreeBit(((uint32 *)(Vcb->FSBM_Bitmap)),
-                                        FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+                                        UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation -
                                             Vcb->Partitions[0].PartitionRoot)))
     {
 
-        //ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+        //ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
         if (UDFIsAStreamDir(FileInfo))
         {
             if (!UDFIsSDirDeleted(FileInfo))
@@ -4505,28 +4530,26 @@ UDFCloseFile__Internal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PUDF_FILE_INF
             }
             if (FileInfo->FileIdent && !(FileInfo->FileIdent->fileCharacteristics & FILE_DELETED))
                 AdPrint(("  Not DELETED\n"));
-            ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+            ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
             AdPrint(
-                ("Flushing to Discarded block %x\n", FileInfo->Dloc->FELoc.Mapping[0].extLocation));
+                ("Flushing to Discarded block %x\n",
+                 UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation));
             BrutePoint();
         }
         else
         {
             UDFCheckDataExtentSpace(Vcb, 0, &FileInfo->Dloc->DataLoc, AS_FREE);
-            UDFCheckSpaceAllocation(Vcb,
-                                    0,
-                                    FileInfo->Dloc->FELoc.Mapping,
-                                    AS_FREE); // check if free
+            UDFCheckDataExtentSpace(Vcb, 0, &FileInfo->Dloc->FELoc, AS_FREE);
         }
     }
     else
     {
-        if (!FileInfo->Dloc->FELoc.Mapping[0].extLocation ||
+        if (!UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation ||
             (Vcb->BitmapFcb ? UDFIsBitmapBitFree(Vcb,
-                                                 FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+                                                 UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation -
                                                      Vcb->Partitions[0].PartitionRoot)
                             : UDFGetFreeBit(((uint32 *)(Vcb->FSBM_Bitmap)),
-                                            FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+                                            UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation -
                                                 Vcb->Partitions[0].PartitionRoot)))
         {
             UDFCheckDataExtentSpace(Vcb, 0, &FileInfo->Dloc->DataLoc, AS_FREE);
@@ -4579,15 +4602,15 @@ UDFCloseFile__Internal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PUDF_FILE_INF
         return status;
     }
 #ifdef UDF_DBG
-    //    ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+    //    ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
     if ((FileInfo->Dloc->FileEntry->descVersion != 2) &&
         (FileInfo->Dloc->FileEntry->descVersion != 3))
     {
         ASSERT((Vcb->BitmapFcb ? UDFIsBitmapBitFree(Vcb,
-                                                    FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+                                                    UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation -
                                                         Vcb->Partitions[0].PartitionRoot)
                                : UDFGetFreeBit(((uint32 *)(Vcb->FSBM_Bitmap)),
-                                               FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+                                               UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation -
                                                    Vcb->Partitions[0].PartitionRoot)));
     }
 #endif // UDF_DBG
@@ -4634,7 +4657,7 @@ UDFUpdateParentFID(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PUDF_FILE_INFO Di
         goto cleanup;
     }
 
-    ParentLBA = DirInfo->ParentFile->Dloc->FELoc.Mapping[0].extLocation;
+    ParentLBA = UDFFeExtentAt(&DirInfo->ParentFile->Dloc->FELoc, 0)->extLocation;
     ASSERT(ParentLBA);
     PartNum = UDFGetRefPartNumByPhysLba(Vcb, ParentLBA);
     fid->icb.extLength = Vcb->SectorSize;
@@ -4891,11 +4914,12 @@ RenameRetry:
     // drop all unnecessary info from FileInfo & flush FI
 
     DirNdx1->FileInfo = NULL;
-    ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+    ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
     UDFFlushFI(IrpContext,
                Vcb,
                FileInfo,
-               UDFGetRefPartNumByPhysLba(Vcb, FileInfo->Dloc->FELoc.Mapping[0].extLocation));
+               UDFGetRefPartNumByPhysLba(
+                   Vcb, UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation));
     InterlockedExchangeAdd((PLONG) & (DirInfo1->OpenCount), -((LONG)(FileInfo->RefCount)));
     // PHASE 2
     // copy all necessary info from FileInfo to FileInfo2
@@ -4954,9 +4978,9 @@ RenameRetry:
     // drop all unnecessary info from FileInfo2
 
     // Skip if UDFUnlinkFile__ already freed the FE via free allocation path
-    if (FileInfo2->Dloc->FELoc.Mapping[0].extLocation)
+    if (UDFFeExtentAt(&FileInfo2->Dloc->FELoc, 0)->extLocation)
     {
-        UDFFreeFESpace(Vcb, DirInfo2, &(FileInfo2->Dloc->FELoc));
+        UDFFreeDlocFESpace(Vcb, DirInfo2, &(FileInfo2->Dloc->FELoc));
     }
     UDFUnlinkDloc(Vcb, FileInfo2->Dloc);
     UDFDecFileLinkCount(FileInfo2);
@@ -5028,14 +5052,19 @@ UDFRecordDirectory__(IN PIRP_CONTEXT IrpContext,
     status = UDFDataExtentClone(&FileInfo.Dloc->DataLoc, &DirInfo->Dloc->DataLoc);
     if (!NT_SUCCESS(status))
         return status;
-    FileInfo.Dloc->FELoc = DirInfo->Dloc->FELoc;
+    status = UDFDataExtentClone(&FileInfo.Dloc->FELoc, &DirInfo->Dloc->FELoc);
+    if (!NT_SUCCESS(status))
+    {
+        UDFDataExtentDestroy(&FileInfo.Dloc->DataLoc);
+        return status;
+    }
     FileInfo.ParentFile = DirInfo;
     // prepare FileIdent for 'parent Dir'
-    lba = DirInfo->Dloc->FELoc.Mapping[0].extLocation;
+    lba = UDFFeExtentAt(&DirInfo->Dloc->FELoc, 0)->extLocation;
     ASSERT(lba);
     PartNum = UDFGetRefPartNumByPhysLba(Vcb, lba);
     TagLoc = UDFPhysLbaToPart(Vcb, PartNum, lba);
-    ParentLBA = DirInfo->ParentFile->Dloc->FELoc.Mapping[0].extLocation;
+    ParentLBA = UDFFeExtentAt(&DirInfo->ParentFile->Dloc->FELoc, 0)->extLocation;
     ASSERT(ParentLBA);
     PartNum = UDFGetRefPartNumByPhysLba(Vcb, ParentLBA);
     FEicb.extLength = Vcb->SectorSize;
@@ -5244,7 +5273,7 @@ UDFTruncatePrefree(PIRP_CONTEXT IrpContext,
         (FileInfo->Dloc->DataLoc.Flags & EXTENT_FLAG_PREALLOCATED))
         return STATUS_NOT_SUPPORTED;
     partNum = 0;
-    feLba = FileInfo->Dloc->FELoc.Mapping[0].extLocation;
+    feLba = UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation;
     bitmapLba = Vcb->Partitions[partNum].PartitionRoot + Vcb->Partitions[partNum].UspaceBitmap;
     sector = (int8 *)MyAllocatePool__(NonPagedPool, Vcb->SectorSize);
     if (!sector)
@@ -5420,7 +5449,7 @@ UDFResizeFileUnordered__(IN PIRP_CONTEXT IrpContext,
             }
             RtlZeroMemory(&NewDataLoc, sizeof(NewDataLoc));
             UDFExtentTreeInitialize(&NewDataLoc.Mapping);
-            NewMap[0] = FileInfo->Dloc->FELoc.Mapping[0];
+            NewMap[0] = *UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0);
             NewMap[1].extLength = NewMap[1].extLocation = 0;
             mapStatus = UDFDataExtentSetMapping(&NewDataLoc, NewMap);
             MyFreePool__(NewMap);
@@ -5435,9 +5464,10 @@ UDFResizeFileUnordered__(IN PIRP_CONTEXT IrpContext,
             NewDataLoc.Modified = TRUE;
 
             // free old location...
-            if (OldMap[0].extLocation != FileInfo->Dloc->FELoc.Mapping[0].extLocation)
+            if (OldMap[0].extLocation !=
+                UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation)
             {
-                ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+                ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
             mark_data_map_0:
                 UDFMarkSpaceAsXXX(Vcb,
                                   FileInfo->Dloc,
@@ -5525,8 +5555,9 @@ UDFResizeFileUnordered__(IN PIRP_CONTEXT IrpContext,
     else
     {
         // resize extent
-        ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
-        PartNum = UDFGetRefPartNumByPhysLba(Vcb, FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+        ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
+        PartNum = UDFGetRefPartNumByPhysLba(
+            Vcb, UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
         if (Vcb->MetadataFileInfo && PartNum == Vcb->MetadataRef && !UDFIsADirectory(FileInfo))
             PartNum = Vcb->MetadataPhysRef;
         status =
@@ -5639,7 +5670,8 @@ UDFResizeFile__(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, int6
             status = Vcb->TruncateTxnError;
         if (NT_SUCCESS(status))
         {
-            partNum = UDFGetRefPartNumByPhysLba(Vcb, FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+            partNum = UDFGetRefPartNumByPhysLba(
+                Vcb, UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
             if (partNum == (uint32)-1)
                 status = STATUS_FILE_CORRUPT_ERROR;
             else
@@ -6355,7 +6387,7 @@ UDFGetFileAllocationSize(
     ValidateFileInfo(FileInfo);
 
     return UDFDataExtentLength(&FileInfo->Dloc->DataLoc);// +
-//           UDFGetExtentLength(FileInfo->Dloc->FELoc.Mapping) +
+//           UDFDataExtentLength(&FileInfo->Dloc->FELoc) +
 //           UDFGetExtentLength(FileInfo->Dloc->AllocLoc.Mapping) - Vcb->BlockSize;
 }*/
 
@@ -6426,7 +6458,7 @@ UDFAllocDescsStartInFEBlock(IN PVCB Vcb, IN PUDF_FILE_INFO FileInfo)
     return UDFAllocExtentHasMapping(&FileInfo->Dloc->AllocLoc) &&
            (AllocMode != ICB_FLAG_AD_IN_ICB) &&
            (UDFAllocExtentAt(&FileInfo->Dloc->AllocLoc, 0)->extLocation ==
-            FileInfo->Dloc->FELoc.Mapping[0].extLocation) &&
+            UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation) &&
            (FileInfo->Dloc->AllocLoc.Offset == FileInfo->Dloc->FileEntryLen) &&
            (FileInfo->Dloc->AllocLoc.Offset < Vcb->SectorSize);
 }
@@ -6471,7 +6503,7 @@ UDFSerializeFEBlock(IN PVCB Vcb, IN PUDF_FILE_INFO FileInfo, IN uint32 PartNum)
     uint16 AllocMode;
     uint32 TailLen, WriteLen;
     int64 InfoLen;
-    uint32 lba = Dloc->FELoc.Mapping[0].extLocation;
+    uint32 lba = UDFFeExtentAt(&Dloc->FELoc, 0)->extLocation;
 
     UDFSetAllocDescLen(Vcb, FileInfo);
     UDFSetRecordedBlocks(Vcb, FileInfo);
@@ -6517,6 +6549,7 @@ static NTSTATUS
 UDFWriteFEBlock(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, uint32 PartNum)
 {
     PUDF_DATALOC_INFO Dloc = FileInfo->Dloc;
+    EXTENT_INFO FeIo = {0};
     uint32 WriteLen;
     SIZE_T WrittenBytes = 0;
     NTSTATUS status = UDFFlushDirectoryAppend(IrpContext, Vcb, FileInfo);
@@ -6526,17 +6559,26 @@ UDFWriteFEBlock(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, uint
         return status;
     }
     WriteLen = UDFSerializeFEBlock(Vcb, FileInfo, PartNum);
+    /* UDFWriteExtent is a legacy serialization boundary and needs a flat snapshot. */
+    FeIo.Mapping = UDFFeExtentToMapping(&Dloc->FELoc);
+    if (!FeIo.Mapping)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    FeIo.Offset = Dloc->FELoc.Offset;
+    FeIo.Length = Dloc->FELoc.Length;
+    FeIo.Modified = Dloc->FELoc.Modified;
+    FeIo.Flags = Dloc->FELoc.Flags;
     /* A failed or short write may have replaced part of the old sector.
      * It must never leave an eligible old attribute-only checkpoint. */
     UDFDirectoryFEWriteStarting(Dloc);
     status = UDFWriteExtent(IrpContext,
                             Vcb,
-                            &Dloc->FELoc,
+                            &FeIo,
                             0,
                             WriteLen,
                             FALSE,
                             (int8 *)Dloc->FileEntry,
                             &WrittenBytes);
+    MyFreePool__(FeIo.Mapping);
     if (NT_SUCCESS(status) && WrittenBytes != WriteLen)
         status = STATUS_IO_DEVICE_ERROR;
     if (NT_SUCCESS(status))
@@ -6571,7 +6613,8 @@ UDFWriteFileData(IN PIRP_CONTEXT IrpContext,
          ICB_FLAG_AD_IN_ICB) ||
         (Dloc->DataLoc.Offset != Dloc->FileEntryLen) ||
         (Offset + (int64)Length > Dloc->DataLoc.Length) ||
-        ((PartNum = UDFGetRefPartNumByPhysLba(Vcb, Dloc->FELoc.Mapping[0].extLocation)) ==
+        ((PartNum = UDFGetRefPartNumByPhysLba(
+              Vcb, UDFFeExtentAt(&Dloc->FELoc, 0)->extLocation)) ==
          (uint32)-1))
         return UDFWriteDataExtent(IrpContext,
                                   Vcb,
@@ -6661,7 +6704,7 @@ UDFFlushFEInternal(IN PIRP_CONTEXT IrpContext,
        !UDFIsDeleted(UDFDirIndex(DirInfo->Dloc->DirIndex, FileInfo->Index)) ) {
         BrutePoint();
     }*/
-    //    ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+    //    ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
     if (FileInfo->Dloc->FELoc.Offset)
     {
         BrutePoint();
@@ -6677,7 +6720,7 @@ retry_flush_FE:
     status = UDFFlushDirectoryAppend(IrpContext, Vcb, FileInfo);
     if (!NT_SUCCESS(status))
         return status;
-    UDFPrint(("  FlushFE: %x\n", FileInfo->Dloc->FELoc.Mapping[0].extLocation));
+    UDFPrint(("  FlushFE: %x\n", UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation));
 
     /* Retagging is meaningful only for directories.  It returns
      * STATUS_NOT_A_DIRECTORY for an ordinary file, and a real I/O failure
@@ -6790,20 +6833,20 @@ retry_flush_FE:
     }
     /*
      * if (FileInfo->Fcb &&
-     *     ((FileInfo->Dloc->FELoc.Mapping[0].extLocation > Vcb->SessionEndLba) ||
+     *     ((UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation > Vcb->SessionEndLba) ||
      *      (Vcb->BitmapFcb ?
-     *       UDFIsBitmapBitFree(Vcb, FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+     *       UDFIsBitmapBitFree(Vcb, UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation -
      *                          Vcb->Partitions[0].PartitionRoot) :
      *       UDFGetFreeBit(((uint32 *)(Vcb->FSBM_Bitmap)),
-     *                     FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+     *                     UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation -
      *                     Vcb->Partitions[0].PartitionRoot))))
      * {
      *     BrutePoint();
      * }
      */
-    /*    if (FileInfo->Dloc->FELoc.Mapping[0].extLocation) {
+    /*    if (UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation) {
         ASSERT( FileInfo->Dloc->FileEntry->tagLocation ==
-               (FileInfo->Dloc->FELoc.Mapping[0].extLocation - 0x580));
+               (UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation - 0x580));
     }*/
     if ((FileInfo->Dloc->FE_Flags & UDF_FE_FLAG_FE_MODIFIED) || FileInfo->Dloc->FELoc.Modified)
     {
@@ -6818,7 +6861,7 @@ retry_flush_FE:
         // flush FileEntry
 
         // if FE is located in remapped block, place it to reliable space
-        lba = FileInfo->Dloc->FELoc.Mapping[0].extLocation;
+        lba = UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation;
         if (Vcb->BSBM_Bitmap)
         {
             if (UDFGetBadBit((uint32 *)(Vcb->BSBM_Bitmap), lba - Vcb->Partitions[0].PartitionRoot))
@@ -6865,6 +6908,8 @@ retry_flush_FE:
                 UDFPrint(("  try to relocate\n"));
 
                 EXTENT_INFO _FEExtInfo = {0};
+                UDF_DATA_EXTENT_INFO newFeLoc = {0};
+                uint32 newLba;
                 // calculate the length required
 
                 // allocate block for FE
@@ -6877,49 +6922,62 @@ retry_flush_FE:
                 {
                     UDFPrint(("  relocate %x -> %x\n", lba, _FEExtInfo.Mapping[0].extLocation));
 
-                    UDFMarkSpaceAsXXX(Vcb, 0, FileInfo->Dloc->FELoc.Mapping, AS_BAD);
-
-                    UDFRelocateDloc(Vcb, FileInfo->Dloc, _FEExtInfo.Mapping[0].extLocation);
-                    MyFreePool__(FileInfo->Dloc->FELoc.Mapping);
-                    FileInfo->Dloc->FELoc.Mapping = _FEExtInfo.Mapping;
-
-                    FileInfo->Dloc->FELoc.Modified = TRUE;
-                    FileInfo->Dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
-
-                    AllocMode = ((PFILE_ENTRY)(FileInfo->Dloc->FileEntry))->icbTag.flags &
-                                ICB_FLAG_ALLOC_MASK;
-                    if (AllocMode == ICB_FLAG_AD_IN_ICB)
+                    status = UDFDataExtentAppend(&newFeLoc, &_FEExtInfo.Mapping[0]);
+                    if (!NT_SUCCESS(status))
                     {
-                        UDFPrint(("  IN-ICB data lost\n"));
-                        UDFDataExtentAt(&FileInfo->Dloc->DataLoc, 0)->extLocation =
-                            _FEExtInfo.Mapping[0].extLocation;
-                        FileInfo->Dloc->DataLoc.Modified = TRUE;
+                        UDFFreeFESpace(Vcb, FileInfo->ParentFile, &_FEExtInfo);
+                        MyFreePool__(_FEExtInfo.Mapping);
+                        _FEExtInfo.Mapping = NULL;
                     }
                     else
                     {
-                        UDFAllocExtentAt(&FileInfo->Dloc->AllocLoc, 0)->extLocation =
-                            _FEExtInfo.Mapping[0].extLocation;
-                        FileInfo->Dloc->AllocLoc.Modified = TRUE;
-                    }
+                        newFeLoc.Offset = _FEExtInfo.Offset;
+                        newFeLoc.Length = _FEExtInfo.Length;
+                        newFeLoc.Modified = _FEExtInfo.Modified;
+                        newFeLoc.Flags = _FEExtInfo.Flags;
+                        newLba = _FEExtInfo.Mapping[0].extLocation;
 
-                    if (FileInfo->Index >= 2)
-                    {
-                        PDIR_INDEX_ITEM DirNdx;
-                        DirNdx = UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo), FileInfo->Index);
-                        if (DirNdx)
+                        UDFMarkDataExtentSpace(Vcb, 0, &FileInfo->Dloc->FELoc, AS_BAD);
+                        UDFRelocateDloc(Vcb, FileInfo->Dloc, newLba);
+                        UDFDataExtentDestroy(&FileInfo->Dloc->FELoc);
+                        FileInfo->Dloc->FELoc = newFeLoc;
+                        MyFreePool__(_FEExtInfo.Mapping);
+                        _FEExtInfo.Mapping = NULL;
+
+                        FileInfo->Dloc->FELoc.Modified = TRUE;
+                        FileInfo->Dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
+
+                        AllocMode = ((PFILE_ENTRY)(FileInfo->Dloc->FileEntry))->icbTag.flags &
+                                    ICB_FLAG_ALLOC_MASK;
+                        if (AllocMode == ICB_FLAG_AD_IN_ICB)
                         {
-                            UDFPrint(("  update reference in FI\n"));
-                            DirNdx->FileEntryLoc.logicalBlockNum =
-                                FileInfo->FileIdent->icb.extLocation.logicalBlockNum =
-                                    UDFPhysLbaToPart(Vcb,
-                                                     PartNum,
-                                                     _FEExtInfo.Mapping[0].extLocation);
-                            DirNdx->FI_Flags |= UDF_FI_FLAG_FI_MODIFIED;
+                            UDFPrint(("  IN-ICB data lost\n"));
+                            UDFDataExtentAt(&FileInfo->Dloc->DataLoc, 0)->extLocation = newLba;
+                            FileInfo->Dloc->DataLoc.Modified = TRUE;
                         }
+                        else
+                        {
+                            UDFAllocExtentAt(&FileInfo->Dloc->AllocLoc, 0)->extLocation = newLba;
+                            FileInfo->Dloc->AllocLoc.Modified = TRUE;
+                        }
+
+                        if (FileInfo->Index >= 2)
+                        {
+                            PDIR_INDEX_ITEM DirNdx;
+                            DirNdx =
+                                UDFDirIndex(UDFGetDirIndexByFileInfo(FileInfo), FileInfo->Index);
+                            if (DirNdx)
+                            {
+                                UDFPrint(("  update reference in FI\n"));
+                                DirNdx->FileEntryLoc.logicalBlockNum =
+                                    FileInfo->FileIdent->icb.extLocation.logicalBlockNum =
+                                        UDFPhysLbaToPart(Vcb, PartNum, newLba);
+                                DirNdx->FI_Flags |= UDF_FI_FLAG_FI_MODIFIED;
+                            }
+                        }
+                        UDFPrint(("  retry flush...\n"));
+                        goto retry_flush_FE;
                     }
-                    // this will update
-                    UDFPrint(("  retry flush...\n"));
-                    goto retry_flush_FE;
                 }
                 if (_FEExtInfo.Mapping)
                     MyFreePool__(_FEExtInfo.Mapping);
@@ -6980,7 +7038,7 @@ UDFFlushFI(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN PUDF_FILE_INFO FileInfo, 
 // use WrittenBytes variable to store LBA of FI to be recorded
 #define lba WrittenBytes
 
-    //    ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+    //    ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
     // some files has no FI
     if (!DirInfo || UDFIsAStreamDir(FileInfo))
         return STATUS_SUCCESS;
@@ -7120,8 +7178,9 @@ UDFFlushFile__Internal(IN PIRP_CONTEXT IrpContext,
     status = UDFFlushDirectoryAppend(IrpContext, Vcb, FileInfo);
     if (!NT_SUCCESS(status))
         return status;
-    ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
-    PartNum = UDFGetRefPartNumByPhysLba(Vcb, FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+    ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
+    PartNum = UDFGetRefPartNumByPhysLba(
+        Vcb, UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
     if (PartNum == (uint32)-1)
     {
         UDFPrint(("  Is DELETED ?\n"));
@@ -7129,7 +7188,8 @@ UDFFlushFile__Internal(IN PIRP_CONTEXT IrpContext,
         {
             PartNum =
                 UDFGetRefPartNumByPhysLba(Vcb,
-                                          FileInfo->ParentFile->Dloc->FELoc.Mapping[0].extLocation);
+                                          UDFFeExtentAt(&FileInfo->ParentFile->Dloc->FELoc,
+                                                        0)->extLocation);
         }
         else
         {
@@ -7139,10 +7199,10 @@ UDFFlushFile__Internal(IN PIRP_CONTEXT IrpContext,
 #ifdef UDF_CHECK_DISK_ALLOCATION
     if (FileInfo->Fcb &&
         (Vcb->BitmapFcb ? UDFIsBitmapBitFree(Vcb,
-                                             FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+                                             UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation -
                                                  Vcb->Partitions[0].PartitionRoot)
                         : UDFGetFreeBit(((uint32 *)(Vcb->FSBM_Bitmap)),
-                                        FileInfo->Dloc->FELoc.Mapping[0].extLocation -
+                                        UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation -
                                             Vcb->Partitions[0].PartitionRoot)))
     {
 
@@ -7162,7 +7222,8 @@ UDFFlushFile__Internal(IN PIRP_CONTEXT IrpContext,
             if (FileInfo->FileIdent && !(FileInfo->FileIdent->fileCharacteristics & FILE_DELETED))
                 AdPrint(("  Not DELETED\n"));
             AdPrint(
-                ("Flushing to Discarded block %x\n", FileInfo->Dloc->FELoc.Mapping[0].extLocation));
+                ("Flushing to Discarded block %x\n",
+                 UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation));
             BrutePoint();
         }
     }
@@ -7664,7 +7725,7 @@ HLinkRetry:
     // PHASE 3
     // drop all unnecessary info from FileInfo2
 
-    UDFFreeFESpace(Vcb, DirInfo2, &(FileInfo2->Dloc->FELoc));
+    UDFFreeDlocFESpace(Vcb, DirInfo2, &(FileInfo2->Dloc->FELoc));
     UDFRemoveDloc(Vcb, FileInfo2->Dloc);
 
     // PHASE 4
@@ -7732,12 +7793,13 @@ UDFCreateRootFile__(IN PIRP_CONTEXT IrpContext,
         return status;
     FEicb.extLength = Vcb->SectorSize;
     FEicb.extLocation.logicalBlockNum =
-        UDFPhysLbaToPart(Vcb, PartNum, FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+        UDFPhysLbaToPart(
+            Vcb, PartNum, UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
     FEicb.extLocation.partitionReferenceNum = (uint16)PartNum;
     RtlZeroMemory(&(FEicb.impUse), sizeof(FEicb.impUse));
 
-    if (!NT_SUCCESS(UDFDataExtentSetMapping(&FileInfo->Dloc->DataLoc,
-                                            FileInfo->Dloc->FELoc.Mapping)))
+    if (!NT_SUCCESS(UDFDataExtentCloneMapping(&FileInfo->Dloc->DataLoc,
+                                              &FileInfo->Dloc->FELoc)))
         return STATUS_INSUFFICIENT_RESOURCES;
     FileInfo->Dloc->DataLoc.Length = 0;
     FileInfo->Dloc->DataLoc.Offset = FileInfo->Dloc->FileEntryLen;
@@ -7748,12 +7810,13 @@ UDFCreateRootFile__(IN PIRP_CONTEXT IrpContext,
     UDFUpdateCreateTime(Vcb, FileInfo);
     // zero sector for FileEntry
     UDFDataExtentAt(&FileInfo->Dloc->DataLoc, 0)->extLength &= UDF_EXTENT_LENGTH_MASK;
-    FileInfo->Dloc->FELoc.Mapping[0].extLength &= UDF_EXTENT_LENGTH_MASK;
+    UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLength &= UDF_EXTENT_LENGTH_MASK;
     status =
         UDFWriteData(IrpContext,
                      Vcb,
                      TRUE,
-                     ((int64)(FileInfo->Dloc->FELoc.Mapping[0].extLocation)) << Vcb->SectorShift,
+                     ((int64)(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation))
+                         << Vcb->SectorShift,
                      Vcb->SectorSize,
                      FALSE,
                      Vcb->ZBuffer,
@@ -7801,7 +7864,8 @@ UDFCreateStreamDir__(IN PIRP_CONTEXT IrpContext,
             return status;
     }
 
-    uint32 PartNum = UDFGetRefPartNumByPhysLba(Vcb, FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+    uint32 PartNum = UDFGetRefPartNumByPhysLba(
+        Vcb, UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
     // create stream directory file
     if (!NT_SUCCESS(status = UDFCreateRootFile__(IrpContext, Vcb, PartNum, 0, 0, TRUE, &SDirInfo)))
         return status;
@@ -7836,7 +7900,8 @@ UDFCreateStreamDir__(IN PIRP_CONTEXT IrpContext,
         ->streamDirectoryICB.extLocation.partitionReferenceNum = (uint16)PartNum;
     ((PEXTENDED_FILE_ENTRY)(FileInfo->Dloc->FileEntry))
         ->streamDirectoryICB.extLocation.logicalBlockNum =
-        UDFPhysLbaToPart(Vcb, PartNum, SDirInfo->Dloc->FELoc.Mapping[0].extLocation);
+        UDFPhysLbaToPart(
+            Vcb, PartNum, UDFFeExtentAt(&SDirInfo->Dloc->FELoc, 0)->extLocation);
 
     if (SDirInfo->Dloc->FileEntry->tagIdent == TID_FILE_ENTRY)
     {
@@ -8055,7 +8120,7 @@ UDFRecordVATInternal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT int8 **OldOut,
         RtlCopyMemory(New + hdrOffsetNew, Old + hdrOffset, hdrLen);
         /* The header was copied to its new place at hdrOffsetNew. */
         ((struct VirtualAllocationTable15 *)(New + hdrOffsetNew))->previousVATICB =
-            VatFileInfo->Dloc->FELoc.Mapping[0].extLocation - root;
+            UDFFeExtentAt(&VatFileInfo->Dloc->FELoc, 0)->extLocation - root;
         eID = &(((struct VirtualAllocationTable15 *)(New + hdrOffsetNew))->ident);
 
         UDFSetEntityID_imp(eID, UDF_ID_ALLOC);
@@ -8083,7 +8148,7 @@ UDFRecordVATInternal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT int8 **OldOut,
         *NewOut = New;
         RtlCopyMemory(New + hdrOffsetNew, Old + hdrOffset, hdrLen);
         ((struct VirtualAllocationTable20 *)New)->previousVatICBLoc =
-            VatFileInfo->Dloc->FELoc.Mapping[0].extLocation - root;
+            UDFFeExtentAt(&VatFileInfo->Dloc->FELoc, 0)->extLocation - root;
 
         Buf = (struct VirtualAllocationTable20 *)New;
 
@@ -8158,7 +8223,7 @@ UDFRecordVATInternal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT int8 **OldOut,
             Vcb->Vat = (uint32 *)(New + Offset);
             Vcb->Vat = NULL;
         }
-        VatFileInfo->Dloc->FELoc.Mapping[0].extLocation = Vcb->NWA + PacketOffset;
+        UDFFeExtentAt(&VatFileInfo->Dloc->FELoc, 0)->extLocation = Vcb->NWA + PacketOffset;
         UDFDataExtentAt(&VatFileInfo->Dloc->DataLoc, 0)->extLocation = Vcb->NWA + PacketOffset;
         VatFileInfo->Dloc->FELoc.Modified = TRUE;
         // setup descTag
@@ -8317,12 +8382,13 @@ UDFRecordVATInternal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT int8 **OldOut,
     }
     // now we'll place FE & built-in data to the last sector of
     // the last packet will be recorded
-    VatFileInfo->Dloc->FELoc.Mapping[0].extLocation =
+    UDFFeExtentAt(&VatFileInfo->Dloc->FELoc, 0)->extLocation =
         UDFAllocExtentAt(&VatFileInfo->Dloc->AllocLoc, 0)->extLocation = NWA + PacketOffset;
     VatFileInfo->Dloc->FELoc.Modified = TRUE;
     // setup descTag
     ((PFILE_ENTRY)(VatFileInfo->Dloc->FileEntry))->descTag.tagLocation =
-        UDFPhysLbaToPart(Vcb, PartNum, VatFileInfo->Dloc->FELoc.Mapping[0].extLocation);
+        UDFPhysLbaToPart(
+            Vcb, PartNum, UDFFeExtentAt(&VatFileInfo->Dloc->FELoc, 0)->extLocation);
     VatFileInfo->Dloc->DataLoc.Modified = TRUE;
 
     status = UDFFlushFile__(IrpContext, Vcb, VatFileInfo, 0);

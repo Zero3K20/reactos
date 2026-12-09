@@ -323,7 +323,7 @@ typedef struct _UDF_DATALOC_INFO
     Describes on-disk location the  FileEntry.  This  is  on-disk
     metadata block describing file location.
 */
-    EXTENT_INFO FELoc;    // file entry location
+    UDF_DATA_EXTENT_INFO FELoc; // file entry location
                           /**
     Pointer to cached FileEntry. This field mush be valid  untill
     all file instances are cleaned up (see UDFCleanUpFile__() and

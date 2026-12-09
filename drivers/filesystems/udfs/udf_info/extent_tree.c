@@ -656,12 +656,40 @@ UDFDataExtentClone(OUT PUDF_DATA_EXTENT_INFO Destination, IN PUDF_DATA_EXTENT_IN
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+UDFDataExtentCloneMapping(IN OUT PUDF_DATA_EXTENT_INFO Destination,
+                          IN PUDF_DATA_EXTENT_INFO Source)
+{
+    UDF_DATA_EXTENT_INFO Copy = {0};
+    NTSTATUS Status;
+
+    if (!Destination || !Source)
+        return STATUS_INVALID_PARAMETER;
+    if (Destination == Source)
+        return STATUS_SUCCESS;
+
+    Status = UDFDataExtentClone(&Copy, Source);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    UDFExtentTreeDestroy(&Destination->Mapping);
+    Destination->Mapping = Copy.Mapping;
+    UDFExtentTreeInitialize(&Copy.Mapping);
+    return STATUS_SUCCESS;
+}
+
 PEXTENT_MAP
 UDFDataExtentToMapping(IN PUDF_DATA_EXTENT_INFO ExtInfo)
 {
     if (!ExtInfo)
         return NULL;
     return UDFExtentTreeToMapping(&ExtInfo->Mapping);
+}
+
+PEXTENT_MAP
+UDFFeExtentToMapping(IN PUDF_DATA_EXTENT_INFO ExtInfo)
+{
+    return UDFDataExtentToMapping(ExtInfo);
 }
 
 VOID

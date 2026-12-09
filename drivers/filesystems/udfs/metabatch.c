@@ -19,10 +19,11 @@ BOOLEAN
 UDFCanStageFileEntry(PVCB Vcb, PUDF_FILE_INFO FileInfo)
 {
     PUDF_DATALOC_INFO dloc = FileInfo->Dloc;
-    return !Vcb->CDR_Mode && Vcb->SectorSize == 512 && dloc->FELoc.Mapping &&
+    return !Vcb->CDR_Mode && Vcb->SectorSize == 512 &&
+           UDFFeExtentHasMapping(&dloc->FELoc) &&
            dloc->FELoc.Offset == 0 && dloc->FELoc.Length > 0 && dloc->FELoc.Length <= 512 &&
-           UDFGetExtentLength(dloc->FELoc.Mapping) == 512 &&
-           !(dloc->FELoc.Mapping[0].extLength & ~UDF_EXTENT_LENGTH_MASK);
+           UDFDataExtentLength(&dloc->FELoc) == 512 &&
+           !(UDFFeExtentAt(&dloc->FELoc, 0)->extLength & ~UDF_EXTENT_LENGTH_MASK);
 }
 
 BOOLEAN
@@ -48,7 +49,8 @@ UDFNewFileCacheable(PVCB Vcb, PUDF_FILE_INFO FileInfo)
     PLCB lcb;
     if (!UDFNewMetadataVolume(Vcb) || !FileInfo || !FileInfo->Dloc ||
         !FlagOn(FileInfo->Dloc->FE_Flags, UDF_FE_FLAG_NEW_UNPUBLISHED) ||
-        !FileInfo->Dloc->FileEntry || !FileInfo->Dloc->FELoc.Mapping || !(fcb = FileInfo->Fcb) ||
+        !FileInfo->Dloc->FileEntry ||
+        !UDFFeExtentHasMapping(&FileInfo->Dloc->FELoc) || !(fcb = FileInfo->Fcb) ||
         fcb->FileInfo != FileInfo || FileInfo->Dloc->CommonFcb != fcb || fcb->FcbReference <= 0 ||
         !FlagOn(fcb->FcbState, FCB_STATE_IN_FCB_TABLE) ||
         FlagOn(fcb->FcbState, UDF_FCB_DIRECTORY | UDF_FCB_DELETE_ON_CLOSE | UDF_FCB_DELETED) ||
@@ -640,7 +642,8 @@ UDFNewFidReady(PVCB Vcb, UDF_FE_OWNER *Owner, PUDF_FILE_INFO Directory)
     if (!Owner->Staged || !Owner->MainHeld || !Owner->PagingHeld || Owner->Fcb->FileInfo != fi ||
         !UDFNewFileCacheable(Vcb, fi) || fi->Dloc != Owner->Dloc || fi->ParentFile != Directory ||
         Owner->Partition >= Vcb->PartitionMaps ||
-        Owner->Dloc->FELoc.Mapping[0].extLocation != Owner->Lba || UDFNewEntryDirty(fi) ||
+        UDFFeExtentAt(&Owner->Dloc->FELoc, 0)->extLocation != Owner->Lba ||
+        UDFNewEntryDirty(fi) ||
         RtlCompareMemory(Owner->Bytes, Owner->Dloc->FileEntry, 512) != 512 || !fi->FileIdent ||
         fi->FileIdentLen < sizeof(FILE_IDENT_DESC) || fi->FileIdentLen > UDF_FID_WINDOW_BYTES ||
         fi->FileIdent->descTag.tagIdent != TID_FILE_IDENT_DESC ||
@@ -729,13 +732,15 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
             directory = parent->FileInfo;
             if (directory && directory->Fcb == parent && directory->Dloc &&
                 directory->Dloc->CommonFcb == parent && directory->Dloc->DirIndex &&
-                directory->Dloc->FELoc.Mapping && !directory->Dloc->DataLoc.Offset &&
+                UDFFeExtentHasMapping(&directory->Dloc->FELoc) &&
+                !directory->Dloc->DataLoc.Offset &&
                 !parent->FcbCleanup && UDFIsADirectory(directory) && !UDFIsAStreamDir(directory) &&
                 !UDFHasAStreamDir(directory) &&
                 !FlagOn(parent->FcbState, UDF_FCB_DELETED | UDF_FCB_DELETE_ON_CLOSE))
             {
                 partition =
-                    UDFGetRefPartNumByPhysLba(vcb, directory->Dloc->FELoc.Mapping[0].extLocation);
+                    UDFGetRefPartNumByPhysLba(
+                        vcb, UDFFeExtentAt(&directory->Dloc->FELoc, 0)->extLocation);
                 if (partition < vcb->PartitionMaps)
                 {
                     /* All cohort FEs already committed. Keep pending,
@@ -1065,7 +1070,8 @@ UDFWritebackNewFileBatchInternal(PIRP_CONTEXT IrpContext,
                     owner->FileInfo = owner->Fcb->FileInfo;
                     owner->Dloc = owner->FileInfo->Dloc;
                     partition =
-                        UDFGetRefPartNumByPhysLba(Vcb, owner->Dloc->FELoc.Mapping[0].extLocation);
+                        UDFGetRefPartNumByPhysLba(
+                            Vcb, UDFFeExtentAt(&owner->Dloc->FELoc, 0)->extLocation);
                     if (partition < Vcb->PartitionMaps)
                     {
                         status = UDFStageNewFileEntry(IrpContext,
@@ -1079,7 +1085,7 @@ UDFWritebackNewFileBatchInternal(PIRP_CONTEXT IrpContext,
                             /* Serialization may relocate a known-bad FE.
                              * Bind the staged bytes to its final mapping,
                              * never the address seen before preparation. */
-                            owner->Lba = owner->Dloc->FELoc.Mapping[0].extLocation;
+                            owner->Lba = UDFFeExtentAt(&owner->Dloc->FELoc, 0)->extLocation;
                             owner->Partition = UDFGetRefPartNumByPhysLba(Vcb, owner->Lba);
                             if (owner->FileInfo->Dloc != owner->Dloc ||
                                 owner->Partition != partition)
@@ -1131,7 +1137,7 @@ UDFWritebackNewFileBatchInternal(PIRP_CONTEXT IrpContext,
                      * its valid FID is written. */
                     if (owner->Fcb->FileInfo == owner->FileInfo &&
                         owner->FileInfo->Dloc == owner->Dloc &&
-                        owner->Dloc->FELoc.Mapping[0].extLocation == owner->Lba &&
+                        UDFFeExtentAt(&owner->Dloc->FELoc, 0)->extLocation == owner->Lba &&
                         !owner->Dloc->DataLoc.Modified && !owner->Dloc->AllocLoc.Modified &&
                         RtlCompareMemory(owner->Bytes, owner->Dloc->FileEntry, 512) == 512)
                     {

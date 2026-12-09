@@ -1389,7 +1389,8 @@ UDFUpdateNonAllocated(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         return STATUS_SUCCESS;
     }
     RefPartNum =
-        UDFGetRefPartNumByPhysLba(Vcb, Vcb->NonAllocFileInfo->Dloc->FELoc.Mapping[0].extLocation);
+        UDFGetRefPartNumByPhysLba(
+            Vcb, UDFFeExtentAt(&Vcb->NonAllocFileInfo->Dloc->FELoc, 0)->extLocation);
     pstart = UDFPartStart(Vcb, RefPartNum);
     plen = UDFPartLen(Vcb, RefPartNum);
     // Bitmap is LBN-indexed (0..PartitionLen)

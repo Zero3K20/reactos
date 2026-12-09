@@ -642,12 +642,13 @@ UDFIndexDirectory(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN OUT PUDF_FILE_INFO
     hDirNdx->DIFlags |= (ExtInfo->Offset ? UDF_DI_FLAG_INIT_IN_ICB : 0);
     // add entry pointing to the directory itself
     DirNdx = UDFDirIndex(hDirNdx, 0);
-    ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+    ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
     DirNdx->FileEntryLoc.partitionReferenceNum = PartNum =
-        (uint16)UDFGetRefPartNumByPhysLba(Vcb, FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+        (uint16)UDFGetRefPartNumByPhysLba(
+            Vcb, UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
     ASSERT(PartNum != -1);
     DirNdx->FileEntryLoc.logicalBlockNum =
-        UDFPhysLbaToPart(Vcb, PartNum, FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+        UDFPhysLbaToPart(Vcb, PartNum, UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
     if (DirNdx->FileEntryLoc.logicalBlockNum == (ULONG)-1)
     {
         DirPrint(("  err: FileEntryLoc=-1\n"));
@@ -1060,9 +1061,10 @@ UDFReTagDirectory(IN PIRP_CONTEXT IrpContext,
         return STATUS_SUCCESS;
     }
 
-    ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+    ASSERT(UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
     RefPartNum =
-        (uint16)UDFGetRefPartNumByPhysLba(Vcb, FileInfo->Dloc->FELoc.Mapping[0].extLocation);
+        (uint16)UDFGetRefPartNumByPhysLba(
+            Vcb, UDFFeExtentAt(&FileInfo->Dloc->FELoc, 0)->extLocation);
     ASSERT(RefPartNum != -1);
 
     /* The general optical/in-ICB path stays unchanged. Failure to obtain
@@ -1729,6 +1731,8 @@ UDFFreeDloc(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
     UDFReleaseResource(&(Vcb->DlocResource));
     UDFReleaseDirectoryFECheckpoint(Vcb, Dloc);
     UDFDataExtentDestroy(&Dloc->DataLoc);
+    UDFAllocExtentDestroy(&Dloc->AllocLoc);
+    UDFDataExtentDestroy(&Dloc->FELoc);
     MyFreePool__(Dloc);
 } // end UDFFreeDloc()
 

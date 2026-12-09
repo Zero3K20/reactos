@@ -175,6 +175,9 @@ VOID
 UDFDataExtentKeepFirst(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo);
 NTSTATUS
 UDFDataExtentClone(OUT PUDF_DATA_EXTENT_INFO Destination, IN PUDF_DATA_EXTENT_INFO Source);
+NTSTATUS
+UDFDataExtentCloneMapping(IN OUT PUDF_DATA_EXTENT_INFO Destination,
+                          IN PUDF_DATA_EXTENT_INFO Source);
 PEXTENT_MAP
 UDFDataExtentToMapping(IN PUDF_DATA_EXTENT_INFO ExtInfo);
 VOID
@@ -195,6 +198,10 @@ UDFDataExtentMappingLength(IN PUDF_DATA_EXTENT_INFO ExtInfo);
 #define UDFAllocExtentDestroy UDFDataExtentDestroy
 #define UDFAllocExtentLength UDFDataExtentLength
 #define UDFAllocExtentMappingLength UDFDataExtentMappingLength
+#define UDFFeExtentHasMapping(ExtInfo) UDFDataExtentHasMapping(ExtInfo)
+#define UDFFeExtentAt(ExtInfo, Index) UDFDataExtentAt((ExtInfo), (Index))
+PEXTENT_MAP
+UDFFeExtentToMapping(IN PUDF_DATA_EXTENT_INFO ExtInfo);
 uint32
 UDFDataExtentOffsetToLba(IN PVCB Vcb,
                          IN PUDF_DATA_EXTENT_INFO ExtInfo,
@@ -535,6 +542,8 @@ UDFAllocateFESpace(IN PIRP_CONTEXT IrpContext,
 // free space FE's allocation
 void
 UDFFreeFESpace(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PEXTENT_INFO FEExtInfo);
+void
+UDFFreeDlocFESpace(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PUDF_DATA_EXTENT_INFO FEExtInfo);
 
 // discard file allocation
 void

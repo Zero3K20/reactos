@@ -104,7 +104,8 @@ UDFMakeLargeInteger(LONGLONG value)
 }
 
 #define UDFGetNTFileId(Vcb, fi)                                                                    \
-    UDFMakeLargeInteger((((fi)->Dloc->FELoc.Mapping[0].extLocation - UDFPartStart(Vcb, -2)) +      \
+    UDFMakeLargeInteger((((UDFFeExtentAt(&(fi)->Dloc->FELoc, 0)->extLocation -                  \
+                            UDFPartStart(Vcb, -2)) +                                               \
                          ((LONGLONG)((UINT_PTR)Vcb) << 32)))
 
 #define UnicodeIsPrint(a) RtlIsValidOemCharacter(&(a))
