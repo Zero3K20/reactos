@@ -456,8 +456,8 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
     UDF_DIR_APPEND_CACHE *cache = dloc->DirectoryAppend;
     int64 allocated = UDFDataExtentLength(&dloc->DataLoc);
     NTSTATUS status;
-    EXTENT_INFO extra;
-    PUDF_EXTENT_NODE appendNode;
+    UDF_EXTENT_TREE extra;
+    PUDF_EXTENT_NODE extraNode;
     uint32 part, lba, mapBytes;
     BOOLEAN ownsRange;
 
@@ -495,56 +495,47 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
     UDFReleaseResource(&cache->Resource);
 
     mapBytes = UDFDataExtentMappingLength(&dloc->DataLoc);
-    appendNode = NULL;
-    RtlZeroMemory(&extra, sizeof(extra));
+    UDFExtentTreeInitialize(&extra);
     if (mapBytes < 2 * sizeof(EXTENT_MAP) || mapBytes > MAXULONG - sizeof(EXTENT_MAP))
         status = STATUS_FILE_CORRUPT_ERROR;
     else
     {
-        appendNode = UDFExtentTreeAllocateNode();
-        if (!appendNode)
-        {
-            /* No allocation or namespace change has happened yet. */
-            UDFAcquireResourceExclusive(&cache->Resource, TRUE);
-            UDFReturnDirectoryAppendBuffer(Vcb, cache);
-            UDFReleaseResource(&cache->Resource);
-            return STATUS_SUCCESS;
-        }
         status = UDFOpenIntegrityForWrite(IrpContext, Vcb, FALSE);
         if (NT_SUCCESS(status))
-            status = UDFAllocFreeExtent(IrpContext,
-                                        Vcb,
-                                        Vcb->SectorSize,
-                                        UDFPartStart(Vcb, part),
-                                        UDFPartEnd(Vcb, part),
-                                        &extra,
-                                        dloc->DataLoc.Flags);
+            status = UDFAllocFreeExtentTree(IrpContext,
+                                            Vcb,
+                                            Vcb->SectorSize,
+                                            UDFPartStart(Vcb, part),
+                                            UDFPartEnd(Vcb, part),
+                                            &extra,
+                                            dloc->DataLoc.Flags);
     }
+    extraNode = UDFExtentTreeFirst(&extra);
     if (NT_SUCCESS(status) &&
-        (!extra.Mapping || extra.Offset || extra.Length != Vcb->SectorSize ||
-         UDFGetExtentLength(extra.Mapping) != Vcb->SectorSize || extra.Mapping[1].extLength ||
-         (extra.Mapping[0].extLength >> 30) > EXTENT_NOT_RECORDED_ALLOCATED))
+        (!extraNode || extra.Count != 1 ||
+         (extraNode->Extent.extLength & UDF_EXTENT_LENGTH_MASK) != Vcb->SectorSize ||
+         (extraNode->Extent.extLength >> 30) > EXTENT_NOT_RECORDED_ALLOCATED))
         status = STATUS_FILE_CORRUPT_ERROR;
     if (NT_SUCCESS(status))
     {
-        /* Reserve the tree node before allocating disk space, so appending
-         * the allocator's legacy mapping output cannot fail for memory. */
-        appendNode->LogicalOffset = (uint64)allocated;
-        appendNode->Extent = extra.Mapping[0];
-        if (!UDFExtentTreeInsert(&dloc->DataLoc.Mapping, appendNode))
+        UDFExtentTreeRemove(&extra, extraNode);
+        extraNode->LogicalOffset = (uint64)allocated;
+        if (!UDFExtentTreeInsert(&dloc->DataLoc.Mapping, extraNode))
+        {
+            extraNode->LogicalOffset = 0;
+            UDFExtentTreeInsert(&extra, extraNode);
             status = STATUS_FILE_CORRUPT_ERROR;
+        }
         else
         {
-            appendNode = NULL;
+            extraNode = NULL;
             dloc->DataLoc.Length = Offset + Length;
             UDFSetFileSize(Directory, dloc->DataLoc.Length);
         }
     }
-    if (!NT_SUCCESS(status) && extra.Mapping)
-        UDFMarkSpaceAsXXX(Vcb, 0, extra.Mapping, AS_DISCARDED);
-    if (extra.Mapping)
-        MyFreePool__(extra.Mapping);
-    UDFExtentTreeFreeNode(appendNode);
+    if (!NT_SUCCESS(status) && extra.Count)
+        UDFMarkExtentTreeSpace(Vcb, &extra, AS_DISCARDED);
+    UDFExtentTreeDestroy(&extra);
     ownsRange = dloc->DataLoc.Length >= 0 &&
                 (uint64)Offset + Length <= (uint64)dloc->DataLoc.Length &&
                 UDFDirectoryAppendAllocated(Vcb, dloc, Offset, Length);

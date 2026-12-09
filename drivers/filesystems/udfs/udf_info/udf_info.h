@@ -482,7 +482,7 @@ UDFMarkSpaceAsXXX_(IN PVCB Vcb,
 #define AS_DISCARDED 0x02
 #define AS_BAD 0x04
 
-// build mapping for Length bytes in FreeSpace
+// Legacy flat-array adapter for callers that consume extent arrays for disk I/O.
 NTSTATUS
 UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
                     IN PVCB Vcb,
@@ -498,11 +498,31 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
 #endif //UDF_TRACK_ALLOC_FREE_EXTENT
 );
 
+// Allocate directly into the native extent tree used by tree-backed mappings.
+NTSTATUS
+UDFAllocFreeExtentTree_(IN PIRP_CONTEXT IrpContext,
+                        IN PVCB Vcb,
+                        IN int64 Length,
+                        IN uint32 SearchStart,
+                        IN uint32 SearchLim,
+                        OUT PUDF_EXTENT_TREE ExtentTree,
+                        IN uint8 AllocFlags
 #ifdef UDF_TRACK_ALLOC_FREE_EXTENT
-#define UDFAllocFreeExtent(v, l, ss, sl, e, af)                                                    \
-    UDFAllocFreeExtent_(v, l, ss, sl, e, af, UDF_BUG_CHECK_ID, __LINE__)
+                        ,
+                        IN uint32 src,
+                        IN uint32 line
+#endif //UDF_TRACK_ALLOC_FREE_EXTENT
+);
+
+#ifdef UDF_TRACK_ALLOC_FREE_EXTENT
+#define UDFAllocFreeExtent(c, v, l, ss, sl, e, af)                                                 \
+    UDFAllocFreeExtent_(c, v, l, ss, sl, e, af, UDF_BUG_CHECK_ID, __LINE__)
+#define UDFAllocFreeExtentTree(c, v, l, ss, sl, e, af)                                             \
+    UDFAllocFreeExtentTree_(c, v, l, ss, sl, e, af, UDF_BUG_CHECK_ID, __LINE__)
 #else //UDF_TRACK_ALLOC_FREE_EXTENT
 #define UDFAllocFreeExtent(c, v, l, ss, sl, e, af) UDFAllocFreeExtent_(c, v, l, ss, sl, e, af)
+#define UDFAllocFreeExtentTree(c, v, l, ss, sl, e, af)                                             \
+    UDFAllocFreeExtentTree_(c, v, l, ss, sl, e, af)
 #endif //UDF_TRACK_ALLOC_FREE_EXTENT
 //
 

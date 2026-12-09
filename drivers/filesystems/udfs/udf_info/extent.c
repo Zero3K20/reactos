@@ -4115,12 +4115,11 @@ UDFMarkDataExtentNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,
 {
     PUDF_EXTENT_NODE Node, Previous, First, Prefix = NULL, Suffix = NULL;
     PUDF_EXTENT_NODE AllocNode, Next;
-    EXTENT_INFO AllocInfo = {0};
     UDF_EXTENT_TREE AllocTree;
     uint64 RequestEnd, AlignedStart, AlignedEnd, NodeEnd, SearchStart, SearchLim;
     uint64 AllocatedLength;
     uint32 SectorSize, SectorShift, OriginalLength, PrefixLength, SuffixLength;
-    uint32 PartNum, PartStart, PartEnd, MappingLength;
+    uint32 PartNum, PartStart, PartEnd;
     BOOLEAN AllocTreeReady = FALSE, OriginalRemoved = FALSE;
     BOOLEAN PrefixInserted = FALSE, SuffixInserted = FALSE;
     NTSTATUS Status;
@@ -4162,7 +4161,7 @@ UDFMarkDataExtentNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,
     PartStart = UDFPartStart(Vcb, PartNum);
     PartEnd = UDFPartEnd(Vcb, PartNum);
 
-    AllocInfo.Flags = ExtInfo->Flags;
+    UDFExtentTreeInitialize(&AllocTree);
     Previous = UDFDataExtentPrevious(Node);
 
     Status = STATUS_DISK_FULL;
@@ -4177,39 +4176,35 @@ UDFMarkDataExtentNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,
         SearchLim = min((uint64)PartEnd, PreviousEnd + (AlignedEnd - AlignedStart) / SectorSize);
         if (SearchStart < SearchLim)
         {
-            Status = UDFAllocFreeExtent(IrpContext,
-                                        Vcb,
-                                        (int64)(AlignedEnd - AlignedStart),
-                                        (uint32)SearchStart,
-                                        (uint32)SearchLim,
-                                        &AllocInfo,
-                                        ExtInfo->Flags);
+            Status = UDFAllocFreeExtentTree(IrpContext,
+                                            Vcb,
+                                            (int64)(AlignedEnd - AlignedStart),
+                                            (uint32)SearchStart,
+                                            (uint32)SearchLim,
+                                            &AllocTree,
+                                            ExtInfo->Flags);
         }
     }
 
     if (Status == STATUS_DISK_FULL)
     {
-        Status = UDFAllocFreeExtent(IrpContext,
-                                    Vcb,
-                                    (int64)(AlignedEnd - AlignedStart),
-                                    PartStart,
-                                    PartEnd,
-                                    &AllocInfo,
-                                    ExtInfo->Flags);
+        Status = UDFAllocFreeExtentTree(IrpContext,
+                                        Vcb,
+                                        (int64)(AlignedEnd - AlignedStart),
+                                        PartStart,
+                                        PartEnd,
+                                        &AllocTree,
+                                        ExtInfo->Flags);
     }
     if (!NT_SUCCESS(Status))
         goto CleanupAllocation;
 
-    MappingLength = UDFGetMappingLength(AllocInfo.Mapping);
-    if (!MappingLength || MappingLength < sizeof(EXTENT_MAP) * 2)
+    AllocTreeReady = TRUE;
+    if (!AllocTree.Count)
     {
         Status = STATUS_DATA_ERROR;
         goto CleanupAllocation;
     }
-    Status = UDFExtentTreeFromMapping(AllocInfo.Mapping, &AllocTree);
-    if (!NT_SUCCESS(Status))
-        goto CleanupAllocation;
-    AllocTreeReady = TRUE;
 
     AllocatedLength = 0;
     for (AllocNode = UDFExtentTreeFirst(&AllocTree); AllocNode;
@@ -4296,7 +4291,6 @@ UDFMarkDataExtentNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,
 
     UDFExtentTreeFreeNode(Node);
     ExtInfo->Modified = TRUE;
-    MyFreePool__(AllocInfo.Mapping);
     UDFExtentTreeDestroy(&AllocTree);
     return STATUS_SUCCESS;
 
@@ -4328,11 +4322,10 @@ Rollback:
 
 CleanupAllocation:
     if (AllocTreeReady)
-        UDFExtentTreeDestroy(&AllocTree);
-    if (AllocInfo.Mapping)
     {
-        UDFMarkSpaceAsXXX(Vcb, 0, AllocInfo.Mapping, AS_DISCARDED);
-        MyFreePool__(AllocInfo.Mapping);
+        if (AllocTree.Count)
+            UDFMarkExtentTreeSpace(Vcb, &AllocTree, AS_DISCARDED);
+        UDFExtentTreeDestroy(&AllocTree);
     }
     return Status;
 }

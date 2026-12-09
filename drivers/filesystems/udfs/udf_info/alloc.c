@@ -456,7 +456,7 @@ UDFAllocAlignedMetadataRun(IN PIRP_CONTEXT IrpContext,
                            IN uint32 PhysStart,
                            IN uint32 PhysEnd,
                            IN uint32 Align,
-                           OUT PEXTENT_INFO ExtInfo,
+                           OUT PUDF_EXTENT_TREE ExtentTree,
                            OUT uint32 *AllocStart,
                            IN OUT UDF_METADATA_GROWTH_PROFILE *Profile)
 {
@@ -464,9 +464,7 @@ UDFAllocAlignedMetadataRun(IN PIRP_CONTEXT IrpContext,
     NTSTATUS status = STATUS_DISK_FULL;
     LARGE_INTEGER phaseStart;
 
-    ExtInfo->Mapping = NULL;
-    ExtInfo->Length = 0;
-    ExtInfo->Offset = 0;
+    UDFExtentTreeInitialize(ExtentTree);
     if (PhysEnd <= PhysStart || Blocks > PhysEnd - PhysStart)
         return status;
 
@@ -502,13 +500,13 @@ UDFAllocAlignedMetadataRun(IN PIRP_CONTEXT IrpContext,
         if (remainder)
             candidate += Align - remainder;
         phaseStart = KeQueryPerformanceCounter(NULL);
-        status = UDFAllocFreeExtent(IrpContext,
-                                    Vcb,
-                                    ((int64)Blocks) << Vcb->SectorShift,
-                                    candidate,
-                                    candidate + Blocks,
-                                    ExtInfo,
-                                    EXTENT_FLAG_VERIFY);
+        status = UDFAllocFreeExtentTree(IrpContext,
+                                        Vcb,
+                                        ((int64)Blocks) << Vcb->SectorShift,
+                                        candidate,
+                                        candidate + Blocks,
+                                        ExtentTree,
+                                        EXTENT_FLAG_VERIFY);
         Profile->AllocateTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
         Profile->AllocateCalls++;
         if (NT_SUCCESS(status))
@@ -516,11 +514,10 @@ UDFAllocAlignedMetadataRun(IN PIRP_CONTEXT IrpContext,
             *AllocStart = candidate;
             break;
         }
-        if (ExtInfo->Mapping)
+        if (ExtentTree->Count)
         {
-            UDFMarkSpaceAsXXX(Vcb, 0, ExtInfo->Mapping, AS_DISCARDED);
-            MyFreePool__(ExtInfo->Mapping);
-            ExtInfo->Mapping = NULL;
+            UDFMarkExtentTreeSpaceNoProtect(Vcb, ExtentTree, AS_DISCARDED);
+            UDFExtentTreeDestroy(ExtentTree);
         }
         if (status != STATUS_DISK_FULL)
             break;
@@ -541,7 +538,6 @@ UDFAllocAlignedRun(IN PIRP_CONTEXT IrpContext,
                    OUT PUDF_EXTENT_TREE Map)
 {
     UDF_METADATA_GROWTH_PROFILE profile;
-    EXTENT_INFO run;
     NTSTATUS status;
 
     RtlZeroMemory(&profile, sizeof(profile));
@@ -552,27 +548,17 @@ UDFAllocAlignedRun(IN PIRP_CONTEXT IrpContext,
                                         UDFPartStart(Vcb, Vcb->MetadataPhysRef),
                                         UDFPartEnd(Vcb, Vcb->MetadataPhysRef),
                                         Align,
-                                        &run,
+                                        Map,
                                         Lba,
                                         &profile);
-    if (NT_SUCCESS(status) && (!run.Mapping || run.Mapping == UDF_NO_EXTENT_MAP))
+    if (NT_SUCCESS(status) && !Map->Count)
         status = STATUS_DISK_FULL;
-    if (NT_SUCCESS(status))
+    if (!NT_SUCCESS(status) && Map->Count)
     {
-        status = UDFExtentTreeFromMapping(run.Mapping, Map);
-        if (NT_SUCCESS(status))
-        {
-            MyFreePool__(run.Mapping);
-            return status;
-        }
+        UDFMarkExtentTreeSpace(Vcb, Map, AS_DISCARDED);
     }
-
-    if (run.Mapping && run.Mapping != UDF_NO_EXTENT_MAP)
-    {
-        UDFMarkSpaceAsXXX(Vcb, 0, run.Mapping, AS_DISCARDED);
-        MyFreePool__(run.Mapping);
-    }
-    UDFExtentTreeDestroy(Map);
+    if (!NT_SUCCESS(status) || !Map->Count)
+        UDFExtentTreeDestroy(Map);
     return status;
 }
 
@@ -974,19 +960,25 @@ cleanup:
     return status;
 }
 
-NTSTATUS
-UDFAllocMetadataExtent(IN PIRP_CONTEXT IrpContext,
-                       IN PVCB Vcb,
-                       IN int64 Length,
-                       OUT PEXTENT_INFO ExtInfo)
+static NTSTATUS
+UDFAllocMetadataExtentInternal(IN PIRP_CONTEXT IrpContext,
+                               IN PVCB Vcb,
+                               IN int64 Length,
+                               OUT PEXTENT_INFO ExtInfo,
+                               OUT PUDF_EXTENT_TREE ExtentTree)
 {
     uint32 blocks, bit, i, phys, pass, first, seenBlocks, limit;
     BOOLEAN growthAttempted = FALSE, widenAttempted = FALSE, limited;
     EXTENT_AD extent;
 
-    ExtInfo->Mapping = NULL;
-    ExtInfo->Offset = 0;
-    ExtInfo->Length = 0;
+    if (ExtInfo)
+    {
+        ExtInfo->Mapping = NULL;
+        ExtInfo->Offset = 0;
+        ExtInfo->Length = 0;
+    }
+    if (ExtentTree)
+        UDFExtentTreeInitialize(ExtentTree);
 
     if (!Vcb->MetadataFileInfo || !Vcb->MetadataBitmap || !Vcb->MetadataPendingAlloc)
         return STATUS_NOT_SUPPORTED;
@@ -1026,11 +1018,30 @@ retry_after_growth:
 
             extent.extLocation = phys;
             extent.extLength = (blocks << Vcb->SectorShift) | (EXTENT_NOT_RECORDED_ALLOCATED << 30);
-            ExtInfo->Mapping = UDFExtentToMapping(&extent);
-            if (!ExtInfo->Mapping)
+            if (ExtentTree)
             {
-                UDFReleaseResource(&(Vcb->BitMapResource1));
-                return STATUS_INSUFFICIENT_RESOURCES;
+                PUDF_EXTENT_NODE Node = UDFExtentTreeAllocateNode();
+                if (!Node)
+                {
+                    UDFReleaseResource(&(Vcb->BitMapResource1));
+                    return STATUS_INSUFFICIENT_RESOURCES;
+                }
+                Node->Extent = extent;
+                if (!UDFExtentTreeInsert(ExtentTree, Node))
+                {
+                    UDFExtentTreeFreeNode(Node);
+                    UDFReleaseResource(&(Vcb->BitMapResource1));
+                    return STATUS_DATA_ERROR;
+                }
+            }
+            else
+            {
+                ExtInfo->Mapping = UDFExtentToMapping(&extent);
+                if (!ExtInfo->Mapping)
+                {
+                    UDFReleaseResource(&(Vcb->BitMapResource1));
+                    return STATUS_INSUFFICIENT_RESOURCES;
+                }
             }
             for (i = 0; i < blocks; i++)
             {
@@ -1044,7 +1055,8 @@ retry_after_growth:
             Vcb->MetadataBitmapModified = TRUE;
             Vcb->BitmapModified = TRUE;
             UDFSetModified(Vcb);
-            ExtInfo->Length = Length;
+            if (ExtInfo)
+                ExtInfo->Length = Length;
             UDFReleaseResource(&(Vcb->BitMapResource1));
             return STATUS_SUCCESS;
         }
@@ -1108,6 +1120,24 @@ retry_after_growth:
         return status;
     }
     return STATUS_DISK_FULL;
+}
+
+NTSTATUS
+UDFAllocMetadataExtent(IN PIRP_CONTEXT IrpContext,
+                       IN PVCB Vcb,
+                       IN int64 Length,
+                       OUT PEXTENT_INFO ExtInfo)
+{
+    return UDFAllocMetadataExtentInternal(IrpContext, Vcb, Length, ExtInfo, NULL);
+}
+
+static NTSTATUS
+UDFAllocMetadataExtentTree(IN PIRP_CONTEXT IrpContext,
+                           IN PVCB Vcb,
+                           IN int64 Length,
+                           OUT PUDF_EXTENT_TREE ExtentTree)
+{
+    return UDFAllocMetadataExtentInternal(IrpContext, Vcb, Length, NULL, ExtentTree);
 }
 
 /*
@@ -2178,55 +2208,55 @@ UDFMarkDataExtentSpaceFrom(IN PVCB Vcb,
 } // end UDFMarkDataExtentSpace()
 
 /*
-    This routine builds mapping for Length bytes in FreeSpace
-    It should be used when IN_ICB method is unavailable.
+    Allocate Length bytes of free space into an extent tree.
  */
 NTSTATUS
-UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
-                    IN PVCB Vcb,
-                    IN int64 Length,
-                    IN uint32 SearchStart,
-                    IN uint32 SearchLim, // NOT included
-                    OUT PEXTENT_INFO ExtInfo,
-                    IN uint8 AllocFlags
+UDFAllocFreeExtentTree_(IN PIRP_CONTEXT IrpContext,
+                        IN PVCB Vcb,
+                        IN int64 Length,
+                        IN uint32 SearchStart,
+                        IN uint32 SearchLim, // NOT included
+                        OUT PUDF_EXTENT_TREE ExtentTree,
+                        IN uint8 AllocFlags
 #ifdef UDF_TRACK_ALLOC_FREE_EXTENT
-                    ,
-                    IN uint32 src,
-                    IN uint32 line
+                        ,
+                        IN uint32 src,
+                        IN uint32 line
 #endif //UDF_TRACK_ALLOC_FREE_EXTENT
 )
 {
     EXTENT_AD Ext;
-    PEXTENT_MAP Map = NULL;
+    EXTENT_MAP MarkMap[2];
+    PUDF_EXTENT_NODE Node;
     uint32 len, LBS, BSh, blen;
     uint32 dataHint;
+    uint64 logicalOffset = 0;
     BOOLEAN feLocality = (AllocFlags & EXTENT_FLAG_FE_LOCALITY) != 0;
+
+#ifdef UDF_TRACK_ALLOC_FREE_EXTENT
+    UNREFERENCED_PARAMETER(src);
+    UNREFERENCED_PARAMETER(line);
+#endif
+    UDFExtentTreeInitialize(ExtentTree);
 
     if (Vcb->MetadataFileInfo && SearchStart == UDFPartStart(Vcb, Vcb->MetadataRef) &&
         SearchLim == UDFPartEnd(Vcb, Vcb->MetadataRef))
-        return UDFAllocMetadataExtent(IrpContext, Vcb, Length, ExtInfo);
+        return UDFAllocMetadataExtentTree(IrpContext, Vcb, Length, ExtentTree);
 
     LBS = Vcb->SectorSize;
     BSh = Vcb->SectorShift;
     uint32 MaxExtentLength = ALIGN_DOWN_BY(UDF_EXTENT_LENGTH_MASK, LBS);
     blen = (uint32)(((Length + LBS - 1) & ~((int64)LBS - 1)) >> BSh);
-    ExtInfo->Mapping = NULL;
-    ExtInfo->Offset = 0;
 
     ASSERT(blen <= (uint32)(MaxExtentLength >> BSh));
 
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
     dataHint = Vcb->SectorHint;
-    /* A normal data allocation must resume from its old cursor after a
-     * separately placed FE. The bitmap lock covers both cursors and mark. */
     ASSERT(!feLocality || (Length > 0 && Length <= LBS && blen == 1));
 
     if (blen > (SearchLim - SearchStart))
-    {
         goto no_free_space_err;
-    }
-    // walk through the free space bitmap & find a single extent or a set of
-    // frags giving in sum the Length specified
+
     while (blen)
     {
         Ext.extLocation =
@@ -2234,24 +2264,17 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
 
         if (len >= blen)
         {
-            // complete search
             Ext.extLength = blen << BSh;
             blen = 0;
         }
         else if (len)
         {
-            // we need still some frags to complete request &
-            // probably we have the opportunity to do it
             Ext.extLength = len << BSh;
             blen -= len;
         }
         else
         {
         no_free_space_err:
-            // no more free space. abort
-            /* The preferred FE quarter can become full on a writable
-             * volume. Do not rescan and log that entire range for every
-             * later create; ordinary full-range allocation still runs. */
             if (feLocality)
                 Vcb->FeSectorHint = MAXULONG;
             if (!feLocality)
@@ -2262,89 +2285,120 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
                           SearchLim,
                           Vcb->BitmapFcb,
                           Vcb->FSBM_BitCount));
-            if (ExtInfo->Mapping)
-            {
-                UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_DISCARDED); // free
-                MyFreePool__(ExtInfo->Mapping);
-                ExtInfo->Mapping = NULL;
-            }
+            if (ExtentTree->Count)
+                UDFMarkExtentTreeSpaceNoProtect(Vcb, ExtentTree, AS_DISCARDED);
             UDFReleaseResource(&(Vcb->BitMapResource1));
-            ExtInfo->Length = 0; //UDFGetExtentLength(ExtInfo->Mapping);
+            UDFExtentTreeDestroy(ExtentTree);
             if (!feLocality)
                 AdPrint(("  DISK_FULL\n"));
             return STATUS_DISK_FULL;
         }
-        // append the frag found to mapping
+
         ASSERT(!(Ext.extLength >> 30));
         ASSERT(Ext.extLocation);
 
         if ((Vcb->TargetDeviceObject->DeviceType != FILE_DEVICE_DISK) &&
-            (AllocFlags & EXTENT_FLAG_VERIFY))
+            (AllocFlags & EXTENT_FLAG_VERIFY) &&
+            !UDFCheckArea(IrpContext, Vcb, Ext.extLocation, Ext.extLength >> BSh))
         {
-            if (!UDFCheckArea(IrpContext, Vcb, Ext.extLocation, Ext.extLength >> BSh))
-            {
-                AdPrint(("newly allocated extent contains BB\n"));
-                UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_DISCARDED); // free
-                UDFMarkBadSpaceAsUsed(Vcb,
-                                      Ext.extLocation,
-                                      Ext.extLength >> BSh); // bad -> bad+used
-                // roll back
-                blen += Ext.extLength >> BSh;
-                continue;
-            }
+            AdPrint(("newly allocated extent contains BB\n"));
+            UDFMarkBadSpaceAsUsed(Vcb, Ext.extLocation, Ext.extLength >> BSh);
+            blen += Ext.extLength >> BSh;
+            continue;
         }
 
         Ext.extLength |= EXTENT_NOT_RECORDED_ALLOCATED << 30;
-        if (!(ExtInfo->Mapping))
-        {
-            // create new
-#ifdef UDF_TRACK_ALLOC_FREE_EXTENT
-            ExtInfo->Mapping = UDFExtentToMapping_(&Ext, src, line);
-#else  // UDF_TRACK_ALLOC_FREE_EXTENT
-            ExtInfo->Mapping = UDFExtentToMapping(&Ext);
-#endif // UDF_TRACK_ALLOC_FREE_EXTENT
-            if (!ExtInfo->Mapping)
-            {
-                BrutePoint();
-                UDFReleaseResource(&(Vcb->BitMapResource1));
-                ExtInfo->Length = 0;
-                return STATUS_INSUFFICIENT_RESOURCES;
-            }
-            UDFMarkSpaceAsXXXNoProtect(Vcb, 0, ExtInfo->Mapping, AS_USED); // used
-            if (feLocality)
-            {
-                uint32 next = Ext.extLocation - Vcb->Partitions[0].PartitionRoot + 1;
-                Vcb->FeSectorHint = next < SearchLim - Vcb->Partitions[0].PartitionRoot
-                                        ? next
-                                        : SearchStart - Vcb->Partitions[0].PartitionRoot;
-                Vcb->SectorHint = dataHint;
-            }
-        }
-        else
-        {
-            // update existing
-            Map = UDFExtentToMapping(&Ext);
-            if (!Map)
-            {
-                BrutePoint();
-                UDFReleaseResource(&(Vcb->BitMapResource1));
-                ExtInfo->Length = UDFGetExtentLength(ExtInfo->Mapping);
-                return STATUS_INSUFFICIENT_RESOURCES;
-            }
-            UDFMarkSpaceAsXXXNoProtect(Vcb, 0, Map, AS_USED); // used
-            ExtInfo->Mapping = UDFMergeMappings(ExtInfo->Mapping, Map);
-            MyFreePool__(Map);
-        }
-        if (!ExtInfo->Mapping)
+        Node = UDFExtentTreeAllocateNode();
+        if (!Node)
         {
             BrutePoint();
+            if (ExtentTree->Count)
+                UDFMarkExtentTreeSpaceNoProtect(Vcb, ExtentTree, AS_DISCARDED);
             UDFReleaseResource(&(Vcb->BitMapResource1));
-            ExtInfo->Length = 0;
+            UDFExtentTreeDestroy(ExtentTree);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
+        Node->LogicalOffset = logicalOffset;
+        Node->Extent = Ext;
+        if (!UDFExtentTreeInsert(ExtentTree, Node))
+        {
+            UDFExtentTreeFreeNode(Node);
+            if (ExtentTree->Count)
+                UDFMarkExtentTreeSpaceNoProtect(Vcb, ExtentTree, AS_DISCARDED);
+            UDFReleaseResource(&(Vcb->BitMapResource1));
+            UDFExtentTreeDestroy(ExtentTree);
+            return STATUS_DATA_ERROR;
+        }
+
+        MarkMap[0] = Ext;
+        MarkMap[1].extLocation = 0;
+        MarkMap[1].extLength = 0;
+        UDFMarkSpaceAsXXXNoProtect(Vcb, 0, MarkMap, AS_USED);
+        logicalOffset += Ext.extLength & UDF_EXTENT_LENGTH_MASK;
+
+        if (ExtentTree->Count == 1 && feLocality)
+        {
+            uint32 next = Ext.extLocation - Vcb->Partitions[0].PartitionRoot + 1;
+            Vcb->FeSectorHint = next < SearchLim - Vcb->Partitions[0].PartitionRoot
+                                    ? next
+                                    : SearchStart - Vcb->Partitions[0].PartitionRoot;
+            Vcb->SectorHint = dataHint;
+        }
     }
+
     UDFReleaseResource(&(Vcb->BitMapResource1));
+    return STATUS_SUCCESS;
+}
+
+/* Keep the flat result only for legacy extent-array consumers. */
+NTSTATUS
+UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
+                    IN PVCB Vcb,
+                    IN int64 Length,
+                    IN uint32 SearchStart,
+                    IN uint32 SearchLim,
+                    OUT PEXTENT_INFO ExtInfo,
+                    IN uint8 AllocFlags
+#ifdef UDF_TRACK_ALLOC_FREE_EXTENT
+                    ,
+                    IN uint32 src,
+                    IN uint32 line
+#endif //UDF_TRACK_ALLOC_FREE_EXTENT
+)
+{
+    UDF_EXTENT_TREE ExtentTree;
+    NTSTATUS Status;
+
+    ExtInfo->Mapping = NULL;
+    ExtInfo->Offset = 0;
+    ExtInfo->Length = 0;
+    UDFExtentTreeInitialize(&ExtentTree);
+#ifdef UDF_TRACK_ALLOC_FREE_EXTENT
+    Status = UDFAllocFreeExtentTree_(IrpContext,
+                                     Vcb,
+                                     Length,
+                                     SearchStart,
+                                     SearchLim,
+                                     &ExtentTree,
+                                     AllocFlags,
+                                     src,
+                                     line);
+#else
+    Status = UDFAllocFreeExtentTree_(
+        IrpContext, Vcb, Length, SearchStart, SearchLim, &ExtentTree, AllocFlags);
+#endif
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    ExtInfo->Mapping = UDFExtentTreeToMapping(&ExtentTree);
+    if (!ExtInfo->Mapping)
+    {
+        UDFMarkExtentTreeSpace(Vcb, &ExtentTree, AS_DISCARDED);
+        UDFExtentTreeDestroy(&ExtentTree);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     ExtInfo->Length = Length;
+    UDFExtentTreeDestroy(&ExtentTree);
     return STATUS_SUCCESS;
 } // end UDFAllocFreeExtent_()
 

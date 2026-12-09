@@ -1529,7 +1529,6 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     PUDF_DATALOC_INFO dloc;
     PUDF_EXTENT_NODE mapNode;
     UDF_EXTENT_TREE allocTree, newTree, freedTree;
-    EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
     uint32 first, count, need = 0, pos = 0, ref, BSh = Vcb->SectorShift;
     NTSTATUS status;
@@ -1570,33 +1569,28 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         return NULL;
 
     ref = Vcb->MetadataPhysRef;
-    status = UDFAllocFreeExtent(IrpContext,
-                                Vcb,
-                                ((int64)need) << BSh,
-                                UDFPartStart(Vcb, ref),
-                                UDFPartEnd(Vcb, ref),
-                                &alloc,
-                                dloc->DataLoc.Flags);
-    if (!NT_SUCCESS(status) || !alloc.Mapping)
+    status = UDFAllocFreeExtentTree(IrpContext,
+                                    Vcb,
+                                    ((int64)need) << BSh,
+                                    UDFPartStart(Vcb, ref),
+                                    UDFPartEnd(Vcb, ref),
+                                    &allocTree,
+                                    dloc->DataLoc.Flags);
+    if (!NT_SUCCESS(status) || !allocTree.Count)
     {
-        if (alloc.Mapping)
-            MyFreePool__(alloc.Mapping);
         *RelocationStatus = NT_SUCCESS(status) ? STATUS_DISK_FULL : status;
         return NULL;
     }
-    status = UDFExtentTreeFromMapping(alloc.Mapping, &allocTree);
-    if (NT_SUCCESS(status))
-        status = CowBuildRelocatedMap(&dloc->DataLoc.Mapping,
-                                      first,
-                                      count,
-                                      &allocTree,
-                                      BSh,
-                                      &newTree,
-                                      &freedTree);
+    status = CowBuildRelocatedMap(&dloc->DataLoc.Mapping,
+                                  first,
+                                  count,
+                                  &allocTree,
+                                  BSh,
+                                  &newTree,
+                                  &freedTree);
     if (!NT_SUCCESS(status))
     {
-        UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
-        MyFreePool__(alloc.Mapping);
+        UDFMarkExtentTreeSpace(Vcb, &allocTree, AS_DISCARDED);
         UDFExtentTreeDestroy(&allocTree);
         *RelocationStatus = status;
         return NULL;
@@ -1604,8 +1598,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool, sizeof(UDF_COW_FREE));
     if (!node)
     {
-        UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
-        MyFreePool__(alloc.Mapping);
+        UDFMarkExtentTreeSpace(Vcb, &allocTree, AS_DISCARDED);
         UDFExtentTreeDestroy(&allocTree);
         UDFExtentTreeDestroy(&newTree);
         UDFExtentTreeDestroy(&freedTree);
@@ -1622,7 +1615,6 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     UDFExtentTreeDestroy(&dloc->DataLoc.Mapping);
     dloc->DataLoc.Mapping = newTree;
     UDFExtentTreeInitialize(&newTree);
-    MyFreePool__(alloc.Mapping);
     UDFExtentTreeDestroy(&allocTree);
     UDFPackDataExtent(Vcb, &dloc->DataLoc);
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
