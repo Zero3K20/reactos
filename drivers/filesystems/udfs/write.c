@@ -1053,7 +1053,7 @@ UDFPurgeCacheEx_(PFCB Fcb,
                 MmPrint(("    CcFlushCache(s) Offs %I64x, Len %x\n", Offset0, Off_l));
                 CcFlushCache(SectionObject, (PLARGE_INTEGER)&Offset0, Off_l, NULL);
 #else //USE_CcCopyWrite_TO_ZERO
-      // ...|ddddd000000000000|....                                                                \
+      // ...|ddddd000000000000|....
       //          |<- PgLen ->|
                 PgLen = PAGE_SIZE - Off_l; /*(*((PULONG)&Offset) & (PAGE_SIZE-1))*/
                 //
