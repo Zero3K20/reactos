@@ -195,13 +195,13 @@ UDFExtentOffsetToLba(IN PVCB Vcb,
 
 NTSTATUS
 UDFReplaceExtentRange(IN PVCB Vcb,
-                      IN PEXTENT_MAP Old,
+                      IN PEXTENT_INFO ExtInfo,
                       IN uint32 First,
                       IN uint32 Count,
                       IN PEXTENT_MAP New,
-                      OUT PEXTENT_MAP *Result,
                       OUT PEXTENT_MAP *Freed)
 {
+    PEXTENT_MAP Old;
     uint32 oldCount = 0, newCount = 0;
     uint32 firstIndex, lastIndex, firstOffset, lastLba;
     uint32 start, end, i, out, freed = 0, nr = 0, nrUsed = 0;
@@ -211,11 +211,11 @@ UDFReplaceExtentRange(IN PVCB Vcb,
     PEXTENT_MAP res, fr;
     uint32 firstLba;
 
-    if (!Result || !Freed)
+    if (!Freed)
         return STATUS_INVALID_PARAMETER;
-    *Result = NULL;
     *Freed = NULL;
-    if (!Vcb || !Old || !New || !Count || First > MAXULONG - Count)
+    if (!Vcb || !ExtInfo || !(Old = ExtInfo->Mapping) || !New ||
+        !Count || First > MAXULONG - Count)
         return STATUS_INVALID_PARAMETER;
 
     end = First + Count;
@@ -347,7 +347,8 @@ UDFReplaceExtentRange(IN PVCB Vcb,
     fr[freed].extLocation = 0;
     fr[freed].extLength = 0;
     UDFInvalidateExtentCache(Old);
-    *Result = res;
+    ExtInfo->Mapping = res;
+    MyFreePool__(Old);
     *Freed = fr;
     return STATUS_SUCCESS;
 

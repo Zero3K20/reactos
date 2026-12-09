@@ -1330,10 +1330,11 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN ULONG Length)
 {
     PUDF_DATALOC_INFO dloc;
-    PEXTENT_MAP map, newMap = NULL, freed = NULL;
+    PEXTENT_MAP map, freed = NULL;
     EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
     uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
+    SIZE_T nodeSize;
     NTSTATUS status;
 
     if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
@@ -1376,25 +1377,31 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             MyFreePool__(alloc.Mapping);
         return NULL; // no room for a copy: write in place
     }
-    status = UDFReplaceExtentRange(Vcb, map, first, count, alloc.Mapping, &newMap, &freed);
-    if (!NT_SUCCESS(status))
+    if (need > (MAXULONG - sizeof(UDF_COW_FREE)) / sizeof(EXTENT_MAP))
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
         return NULL;
     }
-    for (n = 0; freed[n].extLength; n++)
-        ;
-    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
-                                           sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
+    nodeSize = sizeof(UDF_COW_FREE) + (SIZE_T)need * sizeof(EXTENT_MAP);
+    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool, nodeSize);
     if (!node)
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
-        MyFreePool__(newMap);
-        MyFreePool__(freed);
         return NULL;
     }
+
+    status = UDFReplaceExtentRange(Vcb, &dloc->DataLoc, first, count, alloc.Mapping, &freed);
+    if (!NT_SUCCESS(status))
+    {
+        UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
+        MyFreePool__(alloc.Mapping);
+        MyFreePool__(node);
+        return NULL;
+    }
+    for (n = 0; freed[n].extLength; n++)
+        ;
     RtlCopyMemory(node->Map, freed, (n + 1) * sizeof(EXTENT_MAP));
     node->Next = NULL;
     MyFreePool__(freed);
@@ -1402,8 +1409,6 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
 
     /* Switch the mapping; the new generation makes the next file entry
      * flush rebuild its allocation descriptors. */
-    dloc->DataLoc.Mapping = newMap;
-    MyFreePool__(map);
     UDFPackMapping(Vcb, &dloc->DataLoc);
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
     dloc->DataLoc.Modified = TRUE;
