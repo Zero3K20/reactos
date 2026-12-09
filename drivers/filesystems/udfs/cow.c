@@ -1298,93 +1298,6 @@ UDFCowTeardown(IN PVCB Vcb)
  * File data copy-on-write.
  */
 
-/* Rebuild Old so the recorded blocks of [First, First + Count) come from
- * New, in order. Freed receives the old blocks that were replaced. Both
- * outputs are terminated mappings allocated here. Pure, so it can be
- * tested on the host. */
-static NTSTATUS
-CowBuildRelocatedMap(PEXTENT_MAP Old,
-                     uint32 First,
-                     uint32 Count,
-                     PEXTENT_MAP New,
-                     uint32 BSh,
-                     PEXTENT_MAP *Result,
-                     PEXTENT_MAP *Freed)
-{
-    uint32 oldCount, newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
-    uint32 pos = 0, end = First + Count;
-    PEXTENT_MAP res, fr;
-
-    for (oldCount = 0; Old[oldCount].extLength & UDF_EXTENT_LENGTH_MASK; oldCount++)
-        ;
-    for (newCount = 0; New[newCount].extLength & UDF_EXTENT_LENGTH_MASK; newCount++)
-        ;
-    res = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool,
-                                        (3 * oldCount + newCount + 4) * sizeof(EXTENT_MAP));
-    fr = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (oldCount + 1) * sizeof(EXTENT_MAP));
-    if (!res || !fr)
-    {
-        if (res)
-            MyFreePool__(res);
-        if (fr)
-            MyFreePool__(fr);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    for (i = 0; i < oldCount; i++)
-    {
-        uint32 bytes = Old[i].extLength & UDF_EXTENT_LENGTH_MASK;
-        uint32 flags = Old[i].extLength & ~UDF_EXTENT_LENGTH_MASK;
-        uint32 blocks = (bytes + (1 << BSh) - 1) >> BSh;
-        uint32 s = pos, e = pos + blocks, a, b, left;
-
-        pos = e;
-        if (e <= First || s >= end || flags != (EXTENT_RECORDED_ALLOCATED << 30))
-        {
-            res[out++] = Old[i];
-            continue;
-        }
-        a = max(s, First);
-        b = min(e, end);
-        if (a > s)
-        {
-            res[out].extLocation = Old[i].extLocation;
-            res[out++].extLength = ((a - s) << BSh) | flags;
-        }
-        fr[freed].extLocation = Old[i].extLocation + (a - s);
-        fr[freed++].extLength = (b - a) << BSh;
-        /* bytes of this extent inside the range (a short tail stays short) */
-        left = min(bytes, (b - s) << BSh) - ((a - s) << BSh);
-        while (left)
-        {
-            uint32 have = ((New[nr].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh) - nrUsed;
-            uint32 take = min(have << BSh, left);
-            uint32 used = (take + (1 << BSh) - 1) >> BSh;
-            res[out].extLocation = New[nr].extLocation + nrUsed;
-            res[out++].extLength = take; // recorded
-            nrUsed += used;
-            left -= take;
-            if (nrUsed == ((New[nr].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh))
-            {
-                nr++;
-                nrUsed = 0;
-            }
-        }
-        if (b < e)
-        {
-            res[out].extLocation = Old[i].extLocation + (b - s);
-            res[out++].extLength = (bytes - ((b - s) << BSh)) | flags;
-        }
-    }
-    /* keep whatever follows the terminator (location of the last entry) */
-    res[out] = Old[oldCount];
-    fr[freed].extLocation = 0;
-    fr[freed].extLength = 0;
-    *Result = res;
-    *Freed = fr;
-    return STATUS_SUCCESS;
-}
-
 static BOOLEAN
 CowDataEligible(PVCB Vcb, PFCB Fcb)
 {
@@ -1463,7 +1376,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             MyFreePool__(alloc.Mapping);
         return NULL; // no room for a copy: write in place
     }
-    status = CowBuildRelocatedMap(map, first, count, alloc.Mapping, BSh, &newMap, &freed);
+    status = UDFReplaceExtentRange(Vcb, map, first, count, alloc.Mapping, &newMap, &freed);
     if (!NT_SUCCESS(status))
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
@@ -1489,7 +1402,6 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
 
     /* Switch the mapping; the new generation makes the next file entry
      * flush rebuild its allocation descriptors. */
-    UDFInvalidateExtentCache(map);
     dloc->DataLoc.Mapping = newMap;
     MyFreePool__(map);
     UDFPackMapping(Vcb, &dloc->DataLoc);

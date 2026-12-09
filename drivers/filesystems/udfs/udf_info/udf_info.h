@@ -26,6 +26,15 @@ UDFExtentOffsetToLba(IN PVCB Vcb,
                      OUT uint32 *Flags,
                      OUT uint32 *Index);
 
+NTSTATUS
+UDFReplaceExtentRange(IN PVCB Vcb,
+                      IN PEXTENT_MAP Old,
+                      IN uint32 First,
+                      IN uint32 Count,
+                      IN PEXTENT_MAP New,
+                      OUT PEXTENT_MAP *Result,
+                      OUT PEXTENT_MAP *Freed);
+
 // locate frag containing specified Lba in extent
 ULONG
 UDFLocateLbaInExtent(IN PVCB Vcb,

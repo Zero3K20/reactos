@@ -193,6 +193,170 @@ UDFExtentOffsetToLba(IN PVCB Vcb,
     return Extent->extLocation + BOffset; // 1st Lba
 } // end UDFExtentOffsetToLba()
 
+NTSTATUS
+UDFReplaceExtentRange(IN PVCB Vcb,
+                      IN PEXTENT_MAP Old,
+                      IN uint32 First,
+                      IN uint32 Count,
+                      IN PEXTENT_MAP New,
+                      OUT PEXTENT_MAP *Result,
+                      OUT PEXTENT_MAP *Freed)
+{
+    uint32 oldCount = 0, newCount = 0;
+    uint32 firstIndex, lastIndex, firstOffset, lastLba;
+    uint32 start, end, i, out, freed = 0, nr = 0, nrUsed = 0;
+    uint32 replacedBlocks = 0, newBlocksUsed = 0;
+    uint32 entryCount;
+    SIZE_T available, resultSize, freedSize;
+    PEXTENT_MAP res, fr;
+    uint32 firstLba;
+
+    if (!Result || !Freed)
+        return STATUS_INVALID_PARAMETER;
+    *Result = NULL;
+    *Freed = NULL;
+    if (!Vcb || !Old || !New || !Count || First > MAXULONG - Count)
+        return STATUS_INVALID_PARAMETER;
+
+    end = First + Count;
+    firstLba = UDFExtentOffsetToLba(Vcb,
+                                    Old,
+                                    (int64)First << Vcb->SectorShift,
+                                    NULL,
+                                    &available,
+                                    NULL,
+                                    &firstIndex);
+    if (firstLba == LBA_OUT_OF_EXTENT)
+        return STATUS_INVALID_PARAMETER;
+    firstOffset = Old[firstIndex].extLength & UDF_EXTENT_LENGTH_MASK;
+    if (available > firstOffset)
+        return STATUS_INVALID_PARAMETER;
+    firstOffset -= (uint32)available;
+    if ((firstOffset >> Vcb->SectorShift) > First)
+        return STATUS_INVALID_PARAMETER;
+    start = First - (firstOffset >> Vcb->SectorShift);
+
+    lastLba = UDFExtentOffsetToLba(Vcb,
+                                   Old,
+                                   (int64)(end - 1) << Vcb->SectorShift,
+                                   NULL,
+                                   NULL,
+                                   NULL,
+                                   &lastIndex);
+    UNREFERENCED_PARAMETER(lastLba);
+
+    for (oldCount = 0; Old[oldCount].extLength & UDF_EXTENT_LENGTH_MASK; oldCount++)
+        ;
+    for (newCount = 0; New[newCount].extLength & UDF_EXTENT_LENGTH_MASK; newCount++)
+        ;
+
+    if (!oldCount || firstIndex >= oldCount || lastIndex >= oldCount || firstIndex > lastIndex)
+        return STATUS_INVALID_PARAMETER;
+
+    if (newCount > MAXULONG - 2 ||
+        oldCount > (MAXULONG - newCount - 2) / 3)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    entryCount = 3 * oldCount + newCount + 2;
+    if (entryCount > MAXULONG / sizeof(EXTENT_MAP) ||
+        oldCount >= MAXULONG / sizeof(EXTENT_MAP))
+        return STATUS_INSUFFICIENT_RESOURCES;
+    resultSize = (SIZE_T)entryCount * sizeof(EXTENT_MAP);
+    freedSize = ((SIZE_T)oldCount + 1) * sizeof(EXTENT_MAP);
+    res = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, resultSize);
+    fr = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, freedSize);
+    if (!res || !fr)
+    {
+        if (res)
+            MyFreePool__(res);
+        if (fr)
+            MyFreePool__(fr);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    RtlCopyMemory(res, Old, firstIndex * sizeof(EXTENT_MAP));
+    out = firstIndex;
+
+    for (i = firstIndex; i <= lastIndex; i++)
+    {
+        uint32 bytes = Old[i].extLength & UDF_EXTENT_LENGTH_MASK;
+        uint32 flags = Old[i].extLength & ~UDF_EXTENT_LENGTH_MASK;
+        uint32 blocks = (bytes + Vcb->SectorSize - 1) >> Vcb->SectorShift;
+        uint32 s = start, e = start + blocks, a, b, left;
+
+        start = e;
+        if (e <= First || s >= end || flags != (EXTENT_RECORDED_ALLOCATED << 30))
+        {
+            res[out++] = Old[i];
+            continue;
+        }
+
+        a = max(s, First);
+        b = min(e, end);
+        if (a > s)
+        {
+            res[out].extLocation = Old[i].extLocation;
+            res[out++].extLength = ((a - s) << Vcb->SectorShift) | flags;
+        }
+
+        fr[freed].extLocation = Old[i].extLocation + (a - s);
+        fr[freed++].extLength = (b - a) << Vcb->SectorShift;
+        if (replacedBlocks > MAXULONG - (b - a))
+            goto InvalidMap;
+        replacedBlocks += b - a;
+        left = min(bytes, (b - s) << Vcb->SectorShift) -
+               ((a - s) << Vcb->SectorShift);
+        while (left)
+        {
+            uint32 newBlocks, have, take, used;
+
+            if (nr >= newCount)
+                goto InvalidMap;
+            newBlocks = (New[nr].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
+            if (nrUsed >= newBlocks)
+                goto InvalidMap;
+            have = newBlocks - nrUsed;
+            take = min(have << Vcb->SectorShift, left);
+            used = (take + Vcb->SectorSize - 1) >> Vcb->SectorShift;
+            if (newBlocksUsed > MAXULONG - used)
+                goto InvalidMap;
+            res[out].extLocation = New[nr].extLocation + nrUsed;
+            res[out++].extLength = take;
+            nrUsed += used;
+            newBlocksUsed += used;
+            left -= take;
+            if (nrUsed == newBlocks)
+            {
+                nr++;
+                nrUsed = 0;
+            }
+        }
+
+        if (b < e)
+        {
+            res[out].extLocation = Old[i].extLocation + (b - s);
+            res[out++].extLength = (bytes - ((b - s) << Vcb->SectorShift)) | flags;
+        }
+    }
+
+    if (nr != newCount || nrUsed || newBlocksUsed != replacedBlocks)
+        goto InvalidMap;
+
+    RtlCopyMemory(res + out,
+                  Old + lastIndex + 1,
+                  (oldCount - lastIndex) * sizeof(EXTENT_MAP));
+    fr[freed].extLocation = 0;
+    fr[freed].extLength = 0;
+    UDFInvalidateExtentCache(Old);
+    *Result = res;
+    *Freed = fr;
+    return STATUS_SUCCESS;
+
+InvalidMap:
+    MyFreePool__(res);
+    MyFreePool__(fr);
+    return STATUS_INVALID_PARAMETER;
+}
+
 uint32
 UDFNextExtentToLba(IN PVCB Vcb,
                    IN PEXTENT_MAP Extent,   // Extent array
