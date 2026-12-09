@@ -2522,7 +2522,7 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                         {
                             AdPrint(("    Hard error or damaged data structures\n"));
                         }
-#endif // UDF_DBG                                                                                  \
+#endif // UDF_DBG
     // ... and exit with error
                         try_return(Status);
                     }
