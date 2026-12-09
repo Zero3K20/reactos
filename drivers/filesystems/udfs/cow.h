@@ -41,6 +41,7 @@
 #define UDF_COW_HEADROOM 131072   // 64 MB of free metadata blocks covered
 #define UDF_COW_QUIESCE_TRIES 150 // x 20 ms waiting for the volume resource
 #define UDF_COW_PRIVATE_BUCKETS 4096
+#define UDF_COW_DATA_FE_BATCH 64
 #ifndef UDF_COW_FILE_DATA
 #define UDF_COW_FILE_DATA 1
 #endif

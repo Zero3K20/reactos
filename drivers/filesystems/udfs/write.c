@@ -833,31 +833,39 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                     if (!NT_SUCCESS(RelocationStatus))
                         Fcb->Header.ValidDataLength.QuadPart = OldVDL;
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
-                    /* Record the new mapping now so the next checkpoint
-                     * carries it, rather than when the file is closed
-                     * (a file can stay open for the whole session). Only
-                     * when the main resource is ours or free: taking it
-                     * after the paging resource must not block. */
+                    /* Rebuild and write allocation descriptors in batches.
+                     * The replaced blocks remain allocated until the FE is
+                     * written, so a delayed flush cannot expose old data to
+                     * overwrite. Write-through requests still commit now. */
                     if (Replaced && NT_SUCCESS(Status))
                     {
-                        PERESOURCE Main = &Fcb->FcbNonpaged->FcbResource;
-                        BOOLEAN Owned, Taken;
-                        KeEnterCriticalRegion();
-                        Owned = ExIsResourceAcquiredSharedLite(Main);
-                        Taken = !Owned && ExAcquireResourceExclusiveLite(Main, FALSE);
-                        if (Owned || Taken)
+                        ULONG PendingCowUpdates =
+                            (ULONG)Fcb->FileInfo->Dloc->CowDataGen -
+                            (ULONG)Fcb->FileInfo->Dloc->CowDataGenBuilt;
+                        if (PendingCowUpdates >= UDF_COW_DATA_FE_BATCH ||
+                            FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH) ||
+                            FlagOn(FileObject->Flags, FO_WRITE_THROUGH))
                         {
-                            (VOID) UDFFlushFE(IrpContext,
-                                              Vcb,
-                                              Fcb->FileInfo,
-                                              UDFGetRefPartNumByPhysLba(Vcb,
-                                                                        Fcb->FileInfo->Dloc->FELoc
-                                                                            .Mapping[0]
-                                                                            .extLocation));
-                            if (Taken)
-                                ExReleaseResourceLite(Main);
+                            PERESOURCE Main = &Fcb->FcbNonpaged->FcbResource;
+                            BOOLEAN Owned, Taken;
+                            KeEnterCriticalRegion();
+                            Owned = ExIsResourceAcquiredSharedLite(Main);
+                            Taken = !Owned && ExAcquireResourceExclusiveLite(Main, FALSE);
+                            if (Owned || Taken)
+                            {
+                                (VOID) UDFFlushFE(IrpContext,
+                                                  Vcb,
+                                                  Fcb->FileInfo,
+                                                  UDFGetRefPartNumByPhysLba(Vcb,
+                                                                            Fcb->FileInfo->Dloc
+                                                                                ->FELoc
+                                                                                .Mapping[0]
+                                                                                .extLocation));
+                                if (Taken)
+                                    ExReleaseResourceLite(Main);
+                            }
+                            KeLeaveCriticalRegion();
                         }
-                        KeLeaveCriticalRegion();
                     }
                 }
                 IrpContext->IoContext = NULL;
