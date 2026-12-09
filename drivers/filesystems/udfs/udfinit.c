@@ -171,6 +171,14 @@ DriverEntry(PDRIVER_OBJECT DriverObject, // created by the I/O sub-system
                                             TAG_FCB_NONPAGED,
                                             0);
 
+            ExInitializeNPagedLookasideList(&UdfData.ExtentNodeLookasideList,
+                                            NULL,
+                                            NULL,
+                                            POOL_NX_ALLOCATION,
+                                            sizeof(UDF_EXTENT_NODE),
+                                            TAG_EXTENT_NODE,
+                                            0);
+
             ExInitializePagedLookasideList(&UdfData.UDFFcbIndexLookasideList,
                                            NULL,
                                            NULL,

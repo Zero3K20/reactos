@@ -89,6 +89,7 @@ typedef CSHORT NODE_BYTE_SIZE;
 
 #define TAG_IO_BUFFER 'bfdU'
 #define TAG_IO_CONTEXT 'IfdU'
+#define TAG_EXTENT_NODE 'nEdU'
 #define MEM_DIR_HDR_TAG 'DirH'
 #define MEM_DIR_NDX_TAG 'DirN'
 #define MEM_DLOC_NDX_TAG 'Dloc'

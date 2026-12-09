@@ -5,6 +5,7 @@ list(APPEND SOURCE
     udf_info/alloc.c
     udf_info/dirtree.c
     udf_info/extent.c
+    udf_info/extent_tree.c
     udf_info/mount.c
     udf_info/physical.c
     udf_info/recovery_core.c

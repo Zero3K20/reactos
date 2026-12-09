@@ -1127,6 +1127,7 @@ typedef struct _UDFData
     NPAGED_LOOKASIDE_LIST ObjectNameLookasideList;
     NPAGED_LOOKASIDE_LIST NonPagedFcbLookasideList;
     NPAGED_LOOKASIDE_LIST UDFNonPagedFcbLookasideList;
+    NPAGED_LOOKASIDE_LIST ExtentNodeLookasideList;
     PAGED_LOOKASIDE_LIST UDFFcbIndexLookasideList;
     PAGED_LOOKASIDE_LIST UDFFcbDataLookasideList;
 

@@ -66,6 +66,22 @@ typedef struct _EXTENT_INFO
 */
 } EXTENT_INFO, *PEXTENT_INFO;
 
+typedef struct _UDF_EXTENT_NODE
+{
+    struct _UDF_EXTENT_NODE *Left;
+    struct _UDF_EXTENT_NODE *Right;
+    struct _UDF_EXTENT_NODE *Parent;
+    uint64 LogicalOffset;
+    EXTENT_AD Extent;
+    BOOLEAN Red;
+} UDF_EXTENT_NODE, *PUDF_EXTENT_NODE;
+
+typedef struct _UDF_EXTENT_TREE
+{
+    PUDF_EXTENT_NODE Root;
+    ULONG Count;
+} UDF_EXTENT_TREE, *PUDF_EXTENT_TREE;
+
 #define EXTENT_FLAG_ALLOC_STD 0x00
 #define EXTENT_FLAG_ALLOC_SEQUENTIAL 0x01
 #define EXTENT_FLAG_ALLOC_MASK 0x03

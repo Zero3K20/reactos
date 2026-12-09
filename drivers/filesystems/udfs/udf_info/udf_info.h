@@ -145,6 +145,28 @@ UDFOpenFileInfoFromDirContext(IN PIRP_CONTEXT IrpContext,
 // calculate file mapping length (in bytes) including ZERO-terminator
 uint32
 UDFGetMappingLength(IN PEXTENT_MAP Extent);
+VOID
+UDFExtentTreeInitialize(OUT PUDF_EXTENT_TREE Tree);
+PUDF_EXTENT_NODE
+UDFExtentTreeAllocateNode(VOID);
+VOID
+UDFExtentTreeFreeNode(IN PUDF_EXTENT_NODE Node);
+BOOLEAN
+UDFExtentTreeInsert(IN OUT PUDF_EXTENT_TREE Tree, IN PUDF_EXTENT_NODE Node);
+VOID
+UDFExtentTreeRemove(IN OUT PUDF_EXTENT_TREE Tree, IN PUDF_EXTENT_NODE Node);
+PUDF_EXTENT_NODE
+UDFExtentTreeFind(IN PUDF_EXTENT_TREE Tree, IN uint64 LogicalOffset);
+PUDF_EXTENT_NODE
+UDFExtentTreeFirst(IN PUDF_EXTENT_TREE Tree);
+PUDF_EXTENT_NODE
+UDFExtentTreeNext(IN PUDF_EXTENT_NODE Node);
+NTSTATUS
+UDFExtentTreeFromMapping(IN PEXTENT_MAP Mapping, OUT PUDF_EXTENT_TREE Tree);
+PEXTENT_MAP
+UDFExtentTreeToMapping(IN PUDF_EXTENT_TREE Tree);
+VOID
+UDFExtentTreeDestroy(IN OUT PUDF_EXTENT_TREE Tree);
 // merge 2 sequencial file mappings
 PEXTENT_MAP
 __fastcall UDFMergeMappings(IN PEXTENT_MAP Extent, IN PEXTENT_MAP Extent2);
