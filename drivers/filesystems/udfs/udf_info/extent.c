@@ -894,7 +894,7 @@ UDFExtAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
         Extent[i].extLength = len;
 #ifdef UDF_CHECK_EXTENT_SIZE_ALIGNMENT
         ASSERT(!(len & (Vcb->LBlockSize - 1)));
-#endif //UDF_CHECK_EXTENT_SIZE_ALIGNMENT                                                           \
+#endif //UDF_CHECK_EXTENT_SIZE_ALIGNMENT
     // Note: for compatibility Adaptec DirectCD we check 'len' here                                \
     //       That strange implementation records bogus extLocation in terminal entries
         if (type != EXTENT_NOT_RECORDED_NOT_ALLOCATED && len)
@@ -2798,7 +2798,7 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
                 MyFreePool__(TmpExtInf.Mapping);
             }
             else
-#endif //ALLOW_SPARSE                                                                              \
+#endif //ALLOW_SPARSE
     // allocate some sectors
                 if (i > 1 && !(ExtInfo->Offset))
                 {
