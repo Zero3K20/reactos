@@ -4017,6 +4017,28 @@ Rollback:
     return Status;
 }
 
+static PUDF_EXTENT_NODE
+UDFDataExtentPrevious(IN PUDF_EXTENT_NODE Node)
+{
+    PUDF_EXTENT_NODE Parent;
+
+    if (Node->Left)
+    {
+        Node = Node->Left;
+        while (Node->Right)
+            Node = Node->Right;
+        return Node;
+    }
+
+    Parent = Node->Parent;
+    while (Parent && Node == Parent->Left)
+    {
+        Node = Parent;
+        Parent = Parent->Parent;
+    }
+    return Parent;
+}
+
 NTSTATUS
 UDFMarkDataExtentNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,
                                          IN PVCB Vcb,
@@ -4024,18 +4046,228 @@ UDFMarkDataExtentNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,
                                          IN uint32 Length,
                                          IN OUT PUDF_DATA_EXTENT_INFO ExtInfo)
 {
-    EXTENT_INFO LegacyInfo = {0};
+    PUDF_EXTENT_NODE Node, Previous, First, Prefix = NULL, Suffix = NULL;
+    PUDF_EXTENT_NODE AllocNode, Next;
+    EXTENT_INFO AllocInfo = {0};
+    UDF_EXTENT_TREE AllocTree;
+    uint64 RequestEnd, AlignedStart, AlignedEnd, NodeEnd, SearchStart, SearchLim;
+    uint64 AllocatedLength;
+    uint32 SectorSize, SectorShift, OriginalLength, PrefixLength, SuffixLength;
+    uint32 PartNum, PartStart, PartEnd, MappingLength;
+    BOOLEAN AllocTreeReady = FALSE, OriginalRemoved = FALSE;
+    BOOLEAN PrefixInserted = FALSE, SuffixInserted = FALSE;
     NTSTATUS Status;
 
-    LegacyInfo.Mapping = UDFDataExtentToMapping(ExtInfo);
-    if (!LegacyInfo.Mapping)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    LegacyInfo.Offset = ExtInfo->Offset;
-    LegacyInfo.Length = ExtInfo->Length;
-    LegacyInfo.Modified = ExtInfo->Modified;
-    LegacyInfo.Flags = ExtInfo->Flags;
-    Status = UDFMarkNotAllocatedAsAllocated(IrpContext, Vcb, Offset, Length, &LegacyInfo);
-    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Vcb, Status);
+    if (!IrpContext || !Vcb || !ExtInfo || Offset < 0)
+        return STATUS_INVALID_PARAMETER;
+    if (!Length)
+        return STATUS_SUCCESS;
+    if ((uint64)Offset > (uint64)MAXLONGLONG - Length)
+        return STATUS_INVALID_PARAMETER;
+
+    SectorSize = Vcb->SectorSize;
+    SectorShift = Vcb->SectorShift;
+    if (!SectorSize || (SectorSize & (SectorSize - 1)))
+        return STATUS_INVALID_PARAMETER;
+
+    RequestEnd = (uint64)Offset + Length;
+    AlignedStart = (uint64)Offset & ~((uint64)SectorSize - 1);
+    AlignedEnd = (RequestEnd + SectorSize - 1) & ~((uint64)SectorSize - 1);
+    Node = UDFExtentTreeFind(&ExtInfo->Mapping, (uint64)Offset);
+    if (!Node)
+        return STATUS_INVALID_PARAMETER;
+
+    OriginalLength = Node->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+    NodeEnd = Node->LogicalOffset + OriginalLength;
+    if (AlignedStart < Node->LogicalOffset || RequestEnd > NodeEnd ||
+        AlignedEnd > NodeEnd || AlignedEnd <= AlignedStart)
+        return STATUS_INVALID_PARAMETER;
+
+    if ((Node->Extent.extLength >> 30) != EXTENT_NOT_RECORDED_NOT_ALLOCATED)
+        return STATUS_SUCCESS;
+
+    PrefixLength = (uint32)(AlignedStart - Node->LogicalOffset);
+    SuffixLength = (uint32)(NodeEnd - AlignedEnd);
+    First = UDFExtentTreeFirst(&ExtInfo->Mapping);
+    if (!First)
+        return STATUS_INVALID_PARAMETER;
+    PartNum = UDFGetRefPartNumByPhysLba(Vcb, First->Extent.extLocation);
+    PartStart = UDFPartStart(Vcb, PartNum);
+    PartEnd = UDFPartEnd(Vcb, PartNum);
+
+    AllocInfo.Flags = ExtInfo->Flags;
+    Previous = UDFDataExtentPrevious(Node);
+
+    Status = STATUS_DISK_FULL;
+    if (Previous &&
+        (Previous->Extent.extLength >> 30) != EXTENT_NOT_RECORDED_NOT_ALLOCATED)
+    {
+        uint64 PreviousEnd =
+            (uint64)Previous->Extent.extLocation +
+            ((Previous->Extent.extLength & UDF_EXTENT_LENGTH_MASK) >> SectorShift);
+
+        SearchStart = PreviousEnd;
+        SearchLim = min((uint64)PartEnd, PreviousEnd + (AlignedEnd - AlignedStart) / SectorSize);
+        if (SearchStart < SearchLim)
+        {
+            Status = UDFAllocFreeExtent(IrpContext,
+                                        Vcb,
+                                        (int64)(AlignedEnd - AlignedStart),
+                                        (uint32)SearchStart,
+                                        (uint32)SearchLim,
+                                        &AllocInfo,
+                                        ExtInfo->Flags);
+        }
+    }
+
+    if (Status == STATUS_DISK_FULL)
+    {
+        Status = UDFAllocFreeExtent(IrpContext,
+                                    Vcb,
+                                    (int64)(AlignedEnd - AlignedStart),
+                                    PartStart,
+                                    PartEnd,
+                                    &AllocInfo,
+                                    ExtInfo->Flags);
+    }
+    if (!NT_SUCCESS(Status))
+        goto CleanupAllocation;
+
+    MappingLength = UDFGetMappingLength(AllocInfo.Mapping);
+    if (!MappingLength || MappingLength < sizeof(EXTENT_MAP) * 2)
+    {
+        Status = STATUS_DATA_ERROR;
+        goto CleanupAllocation;
+    }
+    Status = UDFExtentTreeFromMapping(AllocInfo.Mapping, &AllocTree);
+    if (!NT_SUCCESS(Status))
+        goto CleanupAllocation;
+    AllocTreeReady = TRUE;
+
+    AllocatedLength = 0;
+    for (AllocNode = UDFExtentTreeFirst(&AllocTree); AllocNode;
+         AllocNode = UDFExtentTreeNext(AllocNode))
+    {
+        AllocatedLength += AllocNode->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+    }
+    if (AllocatedLength != AlignedEnd - AlignedStart)
+    {
+        Status = STATUS_DATA_ERROR;
+        goto Rollback;
+    }
+
+    if (PrefixLength)
+    {
+        Prefix = UDFExtentTreeAllocateNode();
+        if (!Prefix)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto Rollback;
+        }
+        Prefix->LogicalOffset = Node->LogicalOffset;
+        Prefix->Extent.extLocation = 0;
+        Prefix->Extent.extLength =
+            PrefixLength | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
+    }
+    if (SuffixLength)
+    {
+        Suffix = UDFExtentTreeAllocateNode();
+        if (!Suffix)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto Rollback;
+        }
+        Suffix->LogicalOffset = AlignedEnd;
+        Suffix->Extent.extLocation = 0;
+        Suffix->Extent.extLength =
+            SuffixLength | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
+    }
+
+    UDFExtentTreeRemove(&ExtInfo->Mapping, Node);
+    OriginalRemoved = TRUE;
+    if (Prefix)
+    {
+        if (!UDFExtentTreeInsert(&ExtInfo->Mapping, Prefix))
+        {
+            Status = STATUS_DATA_ERROR;
+            goto Rollback;
+        }
+        PrefixInserted = TRUE;
+    }
+
+    AllocNode = UDFExtentTreeFirst(&AllocTree);
+    while (AllocNode)
+    {
+        Next = UDFExtentTreeNext(AllocNode);
+        UDFExtentTreeRemove(&AllocTree, AllocNode);
+        if (AllocNode->LogicalOffset > MAXULONGLONG - AlignedStart)
+        {
+            UDFExtentTreeInsert(&AllocTree, AllocNode);
+            Status = STATUS_DATA_ERROR;
+            goto Rollback;
+        }
+        AllocNode->LogicalOffset += AlignedStart;
+        if (!UDFExtentTreeInsert(&ExtInfo->Mapping, AllocNode))
+        {
+            AllocNode->LogicalOffset -= AlignedStart;
+            UDFExtentTreeInsert(&AllocTree, AllocNode);
+            Status = STATUS_DATA_ERROR;
+            goto Rollback;
+        }
+        AllocNode = Next;
+    }
+
+    if (Suffix)
+    {
+        if (!UDFExtentTreeInsert(&ExtInfo->Mapping, Suffix))
+        {
+            Status = STATUS_DATA_ERROR;
+            goto Rollback;
+        }
+        SuffixInserted = TRUE;
+    }
+
+    UDFExtentTreeFreeNode(Node);
+    ExtInfo->Modified = TRUE;
+    MyFreePool__(AllocInfo.Mapping);
+    UDFExtentTreeDestroy(&AllocTree);
+    return STATUS_SUCCESS;
+
+Rollback:
+    if (SuffixInserted)
+        UDFExtentTreeRemove(&ExtInfo->Mapping, Suffix);
+    if (PrefixInserted)
+        UDFExtentTreeRemove(&ExtInfo->Mapping, Prefix);
+
+    AllocNode = OriginalRemoved ? UDFExtentTreeFind(&ExtInfo->Mapping, AlignedStart) : NULL;
+    while (AllocNode && AllocNode->LogicalOffset < AlignedEnd)
+    {
+        Next = UDFExtentTreeNext(AllocNode);
+        UDFExtentTreeRemove(&ExtInfo->Mapping, AllocNode);
+        AllocNode->LogicalOffset -= AlignedStart;
+        if (!UDFExtentTreeInsert(&AllocTree, AllocNode))
+        {
+            Status = STATUS_DATA_ERROR;
+            break;
+        }
+        AllocNode = Next;
+    }
+    if (OriginalRemoved && !UDFExtentTreeInsert(&ExtInfo->Mapping, Node))
+        Status = STATUS_DATA_ERROR;
+    if (Prefix)
+        UDFExtentTreeFreeNode(Prefix);
+    if (Suffix)
+        UDFExtentTreeFreeNode(Suffix);
+
+CleanupAllocation:
+    if (AllocTreeReady)
+        UDFExtentTreeDestroy(&AllocTree);
+    if (AllocInfo.Mapping)
+    {
+        UDFMarkSpaceAsXXX(Vcb, 0, AllocInfo.Mapping, AS_DISCARDED);
+        MyFreePool__(AllocInfo.Mapping);
+    }
+    return Status;
 }
 
 uint32
