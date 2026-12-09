@@ -457,8 +457,7 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
     int64 allocated = UDFDataExtentLength(&dloc->DataLoc);
     NTSTATUS status;
     EXTENT_INFO extra;
-    PEXTENT_MAP newMap, oldMap;
-    UDF_DATA_EXTENT_INFO newExtent = {0};
+    PUDF_EXTENT_NODE appendNode;
     uint32 part, lba, mapBytes;
     BOOLEAN ownsRange;
 
@@ -496,14 +495,14 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
     UDFReleaseResource(&cache->Resource);
 
     mapBytes = UDFDataExtentMappingLength(&dloc->DataLoc);
+    appendNode = NULL;
+    RtlZeroMemory(&extra, sizeof(extra));
     if (mapBytes < 2 * sizeof(EXTENT_MAP) || mapBytes > MAXULONG - sizeof(EXTENT_MAP))
-    {
         status = STATUS_FILE_CORRUPT_ERROR;
-    }
     else
     {
-        newMap = MyAllocatePool__(NonPagedPool, mapBytes + sizeof(EXTENT_MAP));
-        if (!newMap)
+        appendNode = UDFExtentTreeAllocateNode();
+        if (!appendNode)
         {
             /* No allocation or namespace change has happened yet. */
             UDFAcquireResourceExclusive(&cache->Resource, TRUE);
@@ -511,16 +510,6 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
             UDFReleaseResource(&cache->Resource);
             return STATUS_SUCCESS;
         }
-        oldMap = UDFDataExtentToMapping(&dloc->DataLoc);
-        if (!oldMap)
-        {
-            MyFreePool__(newMap);
-            UDFAcquireResourceExclusive(&cache->Resource, TRUE);
-            UDFReturnDirectoryAppendBuffer(Vcb, cache);
-            UDFReleaseResource(&cache->Resource);
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-        RtlZeroMemory(&extra, sizeof(extra));
         status = UDFOpenIntegrityForWrite(IrpContext, Vcb, FALSE);
         if (NT_SUCCESS(status))
             status = UDFAllocFreeExtent(IrpContext,
@@ -530,38 +519,32 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
                                         UDFPartEnd(Vcb, part),
                                         &extra,
                                         dloc->DataLoc.Flags);
-        if (NT_SUCCESS(status) &&
-            (!extra.Mapping || extra.Offset || extra.Length != Vcb->SectorSize ||
-             UDFGetExtentLength(extra.Mapping) != Vcb->SectorSize || extra.Mapping[1].extLength ||
-             (extra.Mapping[0].extLength >> 30) > EXTENT_NOT_RECORDED_ALLOCATED))
-            status = STATUS_FILE_CORRUPT_ERROR;
-        if (NT_SUCCESS(status))
-        {
-            /* Both storage allocations preceded the one-sector bitmap
-             * reservation. Installing this mapping needs no late realloc;
-             * never lose a reserved block in an unchecked merge failure. */
-            RtlCopyMemory(newMap, oldMap, mapBytes - sizeof(EXTENT_MAP));
-            newMap[mapBytes / sizeof(EXTENT_MAP) - 1] = extra.Mapping[0];
-            RtlZeroMemory((int8 *)newMap + mapBytes, sizeof(EXTENT_MAP));
-            status = UDFDataExtentSetMapping(&newExtent, newMap);
-            if (NT_SUCCESS(status))
-            {
-                UDFDataExtentDestroy(&dloc->DataLoc);
-                dloc->DataLoc.Mapping = newExtent.Mapping;
-                UDFExtentTreeInitialize(&newExtent.Mapping);
-                dloc->DataLoc.Length = Offset + Length;
-                UDFSetFileSize(Directory, dloc->DataLoc.Length);
-            }
-        }
-        if (!NT_SUCCESS(status) && extra.Mapping)
-            UDFMarkSpaceAsXXX(Vcb, 0, extra.Mapping, AS_DISCARDED);
-        if (extra.Mapping)
-            MyFreePool__(extra.Mapping);
-        MyFreePool__(oldMap);
-        if (newMap)
-            MyFreePool__(newMap);
-        UDFDataExtentDestroy(&newExtent);
     }
+    if (NT_SUCCESS(status) &&
+        (!extra.Mapping || extra.Offset || extra.Length != Vcb->SectorSize ||
+         UDFGetExtentLength(extra.Mapping) != Vcb->SectorSize || extra.Mapping[1].extLength ||
+         (extra.Mapping[0].extLength >> 30) > EXTENT_NOT_RECORDED_ALLOCATED))
+        status = STATUS_FILE_CORRUPT_ERROR;
+    if (NT_SUCCESS(status))
+    {
+        /* Reserve the tree node before allocating disk space, so appending
+         * the allocator's legacy mapping output cannot fail for memory. */
+        appendNode->LogicalOffset = (uint64)allocated;
+        appendNode->Extent = extra.Mapping[0];
+        if (!UDFExtentTreeInsert(&dloc->DataLoc.Mapping, appendNode))
+            status = STATUS_FILE_CORRUPT_ERROR;
+        else
+        {
+            appendNode = NULL;
+            dloc->DataLoc.Length = Offset + Length;
+            UDFSetFileSize(Directory, dloc->DataLoc.Length);
+        }
+    }
+    if (!NT_SUCCESS(status) && extra.Mapping)
+        UDFMarkSpaceAsXXX(Vcb, 0, extra.Mapping, AS_DISCARDED);
+    if (extra.Mapping)
+        MyFreePool__(extra.Mapping);
+    UDFExtentTreeFreeNode(appendNode);
     ownsRange = dloc->DataLoc.Length >= 0 &&
                 (uint64)Offset + Length <= (uint64)dloc->DataLoc.Length &&
                 UDFDirectoryAppendAllocated(Vcb, dloc, Offset, Length);
