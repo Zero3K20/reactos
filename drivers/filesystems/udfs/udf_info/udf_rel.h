@@ -536,7 +536,7 @@ typedef struct _UDF_ALLOCATION_CACHE_ITEM
 {
     lba_t ParentLocation;
     uint32 Items;
-    EXTENT_INFO Ext;
+    UDF_DATA_EXTENT_INFO Ext;
 } UDF_ALLOCATION_CACHE_ITEM, *PUDF_ALLOCATION_CACHE_ITEM;
 
 // Pool tags are defined in nodetype.h

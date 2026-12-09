@@ -506,18 +506,18 @@ uint32 __fastcall UDFGetPartFreeSpace(IN PVCB Vcb, IN uint32 partNum);
 
 #define UDF_PREALLOC_CLASS_DIR 0x00
 
-// try to find cached allocation
+// try to find cached allocation; a successful lookup transfers tree ownership
 NTSTATUS
 UDFGetCachedAllocation(IN PVCB Vcb,
                        IN uint32 ParentLocation,
-                       OUT PEXTENT_INFO Ext,
+                       OUT PUDF_DATA_EXTENT_INFO Ext,
                        OUT uint32 *Items, // optional
                        IN uint32 AllocClass);
-// put released pre-allocation to cache
+// put released pre-allocation to cache; ownership transfers on success
 NTSTATUS
 UDFStoreCachedAllocation(IN PVCB Vcb,
                          IN uint32 ParentLocation,
-                         IN PEXTENT_INFO Ext,
+                         IN OUT PUDF_DATA_EXTENT_INFO Ext,
                          IN uint32 Items,
                          IN uint32 AllocClass);
 // discard all cached allocations

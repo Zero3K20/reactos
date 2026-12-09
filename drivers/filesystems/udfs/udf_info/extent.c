@@ -1896,7 +1896,7 @@ UDFInitAllocationCache(IN PVCB Vcb,
 NTSTATUS
 UDFGetCachedAllocation(IN PVCB Vcb,
                        IN uint32 ParentLocation,
-                       OUT PEXTENT_INFO Ext,
+                       OUT PUDF_DATA_EXTENT_INFO Ext,
                        OUT uint32 *Items, // optional
                        IN uint32 AllocClass)
 {
@@ -1919,7 +1919,7 @@ UDFGetCachedAllocation(IN PVCB Vcb,
         if (AllocCache[i].ParentLocation == ParentLocation)
         {
             (*Ext) = AllocCache[i].Ext;
-            AdPrint(("    map %x (%x)\n", Ext->Mapping, i));
+            AdPrint(("    tree %x (%x)\n", Ext->Mapping.Root, i));
             if (Items)
             {
                 (*Items) = AllocCache[i].Items;
@@ -1938,7 +1938,7 @@ UDFGetCachedAllocation(IN PVCB Vcb,
 NTSTATUS
 UDFStoreCachedAllocation(IN PVCB Vcb,
                          IN uint32 ParentLocation,
-                         IN PEXTENT_INFO Ext,
+                         IN OUT PUDF_DATA_EXTENT_INFO Ext,
                          IN uint32 Items,
                          IN uint32 AllocClass)
 {
@@ -1954,7 +1954,7 @@ UDFStoreCachedAllocation(IN PVCB Vcb,
         UDFReleaseResource(&(Vcb->PreallocResource));
         return status;
     }
-    UDFPrint(("Store AllocationCache for %x, map %x\n", ParentLocation, Ext->Mapping));
+    UDFPrint(("Store AllocationCache for %x, tree %x\n", ParentLocation, Ext->Mapping.Root));
 
     for (i = 0; i < lim; i++)
     {
@@ -1962,6 +1962,7 @@ UDFStoreCachedAllocation(IN PVCB Vcb,
         {
             AdPrint(("    stored in %x\n", i));
             AllocCache[i].Ext = (*Ext);
+            RtlZeroMemory(Ext, sizeof(*Ext));
             AllocCache[i].Items = Items;
             AllocCache[i].ParentLocation = ParentLocation;
             UDFReleaseResource(&(Vcb->PreallocResource));
@@ -1969,12 +1970,14 @@ UDFStoreCachedAllocation(IN PVCB Vcb,
         }
     }
     //
-    AdPrint(("    drop map %x (%x)\n", AllocCache[lim - 1].Ext.Mapping, lim - 1));
-    UDFMarkSpaceAsXXX(Vcb, 0, AllocCache[lim - 1].Ext.Mapping, AS_DISCARDED);
+    AdPrint(("    drop tree %x (%x)\n", AllocCache[lim - 1].Ext.Mapping.Root, lim - 1));
+    UDFMarkExtentTreeSpace(Vcb, &AllocCache[lim - 1].Ext.Mapping, AS_DISCARDED);
+    UDFDataExtentDestroy(&AllocCache[lim - 1].Ext);
     RtlMoveMemory(&(AllocCache[1]),
                   &(AllocCache[0]),
                   sizeof(UDF_ALLOCATION_CACHE_ITEM) * (lim - 1));
     AllocCache[0].Ext = (*Ext);
+    RtlZeroMemory(Ext, sizeof(*Ext));
     AllocCache[0].Items = Items;
     AllocCache[0].ParentLocation = ParentLocation;
     AdPrint(("    stored in 0\n"));
@@ -2019,8 +2022,9 @@ UDFFlushAllCachedAllocations(IN PVCB Vcb, IN uint32 AllocClass)
     {
         if (AllocCache[i].ParentLocation != LBA_NOT_ALLOCATED)
         {
-            UDFMarkSpaceAsXXX(Vcb, 0, AllocCache[i].Ext.Mapping, AS_DISCARDED);
+            UDFMarkExtentTreeSpace(Vcb, &AllocCache[i].Ext.Mapping, AS_DISCARDED);
         }
+        UDFDataExtentDestroy(&AllocCache[i].Ext);
     }
     MyFreePool__(AllocCache);
     Vcb->PreallocCache = NULL;
@@ -2657,6 +2661,7 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
     int64 l;
     NTSTATUS status;
     EXTENT_INFO TmpExtInf;
+    UDF_DATA_EXTENT_INFO CachedExt;
     EXTENT_MAP TmpMapping[2];
     uint32 s, pe, BSh;
     SIZE_T req_s;
@@ -2702,11 +2707,24 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
         // increase extent
         if (NT_SUCCESS(UDFGetCachedAllocation(Vcb,
                                               ExtInfo->Mapping[0].extLocation,
-                                              &TmpExtInf,
+                                              &CachedExt,
                                               NULL,
                                               UDF_PREALLOC_CLASS_DIR)))
         {
             AdPrint(("Resize found cached(1)\n"));
+            RtlZeroMemory(&TmpExtInf, sizeof(TmpExtInf));
+            TmpExtInf.Offset = CachedExt.Offset;
+            TmpExtInf.Length = CachedExt.Length;
+            TmpExtInf.Modified = CachedExt.Modified;
+            TmpExtInf.Flags = CachedExt.Flags;
+            TmpExtInf.Mapping = UDFDataExtentToMapping(&CachedExt);
+            if (!TmpExtInf.Mapping)
+            {
+                UDFMarkExtentTreeSpace(Vcb, &CachedExt.Mapping, AS_DISCARDED);
+                UDFDataExtentDestroy(&CachedExt);
+                return STATUS_INSUFFICIENT_RESOURCES;
+            }
+            UDFDataExtentDestroy(&CachedExt);
             ExtInfo->Mapping = UDFMergeMappings(ExtInfo->Mapping, TmpExtInf.Mapping);
             MyFreePool__(TmpExtInf.Mapping);
         }
@@ -3014,20 +3032,35 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
             {
 
                 AdPrint(("Resize try save cutted (8)\n"));
-                RtlZeroMemory(&TmpExtInf, sizeof(EXTENT_INFO));
                 s = UDFGetMappingLength(&(ExtInfo->Mapping[i]));
 
+                RtlZeroMemory(&TmpExtInf, sizeof(TmpExtInf));
                 TmpExtInf.Mapping =
                     (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool, s, MEM_EXTMAP_TAG);
                 if (TmpExtInf.Mapping)
                 {
+                    UDF_DATA_EXTENT_INFO CachedExt = {0};
+                    NTSTATUS CacheStatus;
+
                     RtlCopyMemory(TmpExtInf.Mapping, &(ExtInfo->Mapping[i]), s);
+                    CachedExt.Offset = TmpExtInf.Offset;
+                    CachedExt.Length = TmpExtInf.Length;
+                    CachedExt.Modified = TmpExtInf.Modified;
+                    CachedExt.Flags = TmpExtInf.Flags;
+                    CacheStatus = UDFDataExtentSetMapping(&CachedExt, TmpExtInf.Mapping);
+                    if (NT_SUCCESS(CacheStatus))
+                    {
+                        CacheStatus = UDFStoreCachedAllocation(Vcb,
+                                                               ExtInfo->Mapping[0].extLocation,
+                                                               &CachedExt,
+                                                               0,
+                                                               UDF_PREALLOC_CLASS_DIR);
+                    }
+                    UDFDataExtentDestroy(&CachedExt);
+                    MyFreePool__(TmpExtInf.Mapping);
+                    TmpExtInf.Mapping = NULL;
                     AdPrint(("Resize save cutted (8)\n"));
-                    if (NT_SUCCESS(UDFStoreCachedAllocation(Vcb,
-                                                            ExtInfo->Mapping[0].extLocation,
-                                                            &TmpExtInf,
-                                                            0,
-                                                            UDF_PREALLOC_CLASS_DIR)))
+                    if (NT_SUCCESS(CacheStatus))
                     {
                         ExtInfo->Mapping[i].extLength = 0;
                         ExtInfo->Mapping[i].extLocation = 0;
