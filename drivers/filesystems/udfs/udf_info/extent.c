@@ -3502,68 +3502,135 @@ __fastcall UDFUnPackMapping(IN PVCB Vcb,
     return STATUS_SUCCESS;
 } // end UDFUnPackMapping()
 
+static BOOLEAN
+UDFDataExtentCanPack(IN PUDF_EXTENT_NODE Left,
+                     IN PUDF_EXTENT_NODE Right,
+                     IN uint32 SectorShift,
+                     IN uint32 MaxExtentLength)
+{
+    uint32 LeftLength = Left->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+    uint32 RightLength = Right->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+    uint32 LeftType = Left->Extent.extLength >> 30;
+    uint32 RightType = Right->Extent.extLength >> 30;
+
+    if (LeftType != RightType ||
+        Left->LogicalOffset + LeftLength != Right->LogicalOffset ||
+        (uint64)LeftLength + RightLength > MaxExtentLength)
+    {
+        return FALSE;
+    }
+
+    if (LeftType == EXTENT_NOT_RECORDED_NOT_ALLOCATED &&
+        !Left->Extent.extLocation && !Right->Extent.extLocation)
+    {
+        return TRUE;
+    }
+
+    return (uint64)Left->Extent.extLocation + (LeftLength >> SectorShift) ==
+           Right->Extent.extLocation;
+}
+
 VOID
 UDFPackDataExtent(IN PVCB Vcb, IN OUT PUDF_DATA_EXTENT_INFO ExtInfo)
 {
-    EXTENT_INFO LegacyInfo = {0};
-    PEXTENT_MAP Mapping;
+    PUDF_EXTENT_NODE Current, Next;
+    uint32 MaxExtentLength;
 
     if (!ExtInfo || !UDFDataExtentHasMapping(ExtInfo))
         return;
-    Mapping = UDFDataExtentToMapping(ExtInfo);
-    if (!Mapping)
-        return;
 
-    LegacyInfo.Mapping = Mapping;
-    LegacyInfo.Offset = ExtInfo->Offset;
-    LegacyInfo.Length = ExtInfo->Length;
-    LegacyInfo.Modified = ExtInfo->Modified;
-    LegacyInfo.Flags = ExtInfo->Flags;
-    UDFPackMapping(Vcb, &LegacyInfo);
-
-    if (NT_SUCCESS(UDFDataExtentSetMapping(ExtInfo, LegacyInfo.Mapping)))
+    MaxExtentLength = ALIGN_DOWN_BY(UDF_EXTENT_LENGTH_MASK, Vcb->SectorSize);
+    for (Current = UDFExtentTreeFirst(&ExtInfo->Mapping);
+         Current;
+         Current = UDFExtentTreeNext(Current))
     {
-        ExtInfo->Offset = LegacyInfo.Offset;
-        ExtInfo->Length = LegacyInfo.Length;
-        ExtInfo->Modified = LegacyInfo.Modified;
-        ExtInfo->Flags = LegacyInfo.Flags;
+        while ((Next = UDFExtentTreeNext(Current)) != NULL &&
+               UDFDataExtentCanPack(Current,
+                                    Next,
+                                    Vcb->SectorShift,
+                                    MaxExtentLength))
+        {
+            Current->Extent.extLength +=
+                Next->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+            UDFExtentTreeRemove(&ExtInfo->Mapping, Next);
+            UDFExtentTreeFreeNode(Next);
+        }
     }
-    if (LegacyInfo.Mapping)
-        MyFreePool__(LegacyInfo.Mapping);
 }
 
 NTSTATUS
 UDFUnPackDataExtent(IN PVCB Vcb, IN OUT PUDF_DATA_EXTENT_INFO ExtInfo)
 {
-    EXTENT_INFO LegacyInfo = {0};
-    PEXTENT_MAP Mapping;
-    NTSTATUS Status;
+    UDF_EXTENT_TREE NewMapping, OldMapping;
+    PUDF_EXTENT_NODE Node, NewNode;
+    uint64 LogicalOffset = 0;
+    uint32 SectorSize, LbaStep;
+    uint32 Length, PartLength, Location, Type;
+    NTSTATUS Status = STATUS_SUCCESS;
 
     if (!ExtInfo || !UDFDataExtentHasMapping(ExtInfo))
         return STATUS_SUCCESS;
-    Mapping = UDFDataExtentToMapping(ExtInfo);
-    if (!Mapping)
-        return STATUS_INSUFFICIENT_RESOURCES;
 
-    LegacyInfo.Mapping = Mapping;
-    LegacyInfo.Offset = ExtInfo->Offset;
-    LegacyInfo.Length = ExtInfo->Length;
-    LegacyInfo.Modified = ExtInfo->Modified;
-    LegacyInfo.Flags = ExtInfo->Flags;
-    Status = UDFUnPackMapping(Vcb, &LegacyInfo);
-    if (NT_SUCCESS(Status))
+    SectorSize = Vcb->SectorSize;
+    for (Node = UDFExtentTreeFirst(&ExtInfo->Mapping);
+         Node;
+         Node = UDFExtentTreeNext(Node))
     {
-        Status = UDFDataExtentSetMapping(ExtInfo, LegacyInfo.Mapping);
-        if (NT_SUCCESS(Status))
+        if ((Node->Extent.extLength & UDF_EXTENT_LENGTH_MASK) > SectorSize)
         {
-            ExtInfo->Offset = LegacyInfo.Offset;
-            ExtInfo->Length = LegacyInfo.Length;
-            ExtInfo->Modified = LegacyInfo.Modified;
-            ExtInfo->Flags = LegacyInfo.Flags;
+            break;
         }
     }
-    if (LegacyInfo.Mapping)
-        MyFreePool__(LegacyInfo.Mapping);
+    if (!Node)
+        return STATUS_SUCCESS;
+
+    LbaStep = SectorSize >> Vcb->SectorShift;
+    UDFExtentTreeInitialize(&NewMapping);
+    for (Node = UDFExtentTreeFirst(&ExtInfo->Mapping);
+         Node;
+         Node = UDFExtentTreeNext(Node))
+    {
+        Length = Node->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+        Location = Node->Extent.extLocation;
+        Type = Node->Extent.extLength & UDF_EXTENT_FLAG_MASK;
+        while (Length)
+        {
+            PartLength = min(Length, SectorSize);
+            if (LogicalOffset > ((uint64)-1) - PartLength)
+            {
+                Status = STATUS_DATA_ERROR;
+                goto Cleanup;
+            }
+
+            NewNode = UDFExtentTreeAllocateNode();
+            if (!NewNode)
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                goto Cleanup;
+            }
+            NewNode->LogicalOffset = LogicalOffset;
+            NewNode->Extent.extLocation = Location;
+            NewNode->Extent.extLength = PartLength | Type;
+            if (!UDFExtentTreeInsert(&NewMapping, NewNode))
+            {
+                UDFExtentTreeFreeNode(NewNode);
+                Status = STATUS_DATA_ERROR;
+                goto Cleanup;
+            }
+
+            LogicalOffset += PartLength;
+            Length -= PartLength;
+            Location += LbaStep;
+        }
+    }
+
+    OldMapping = ExtInfo->Mapping;
+    ExtInfo->Mapping = NewMapping;
+    UDFExtentTreeDestroy(&OldMapping);
+    return STATUS_SUCCESS;
+
+Cleanup:
+    UDFExtentTreeDestroy(&NewMapping);
     return Status;
 }
 
