@@ -43,26 +43,31 @@ CowStale(PUDF_COW Cow, uint32 Unit)
 static uint32
 CowHomeToLbn(PUDF_COW Cow, uint32 Lba, uint32 *RunEnd, BOOLEAN *Mirror)
 {
-    uint32 i;
+    PUDF_EXTENT_NODE node;
+    uint32 blocks, home;
 
-    for (i = 0; i < Cow->MainRuns; i++)
+    for (node = UDFExtentTreeFirst(&Cow->MainMap[0]); node; node = UDFExtentTreeNext(node))
     {
-        PUDF_COW_RUN r = &Cow->Main[i];
-        if (Lba >= r->Lba[0] && Lba - r->Lba[0] < r->Blocks)
+        blocks = (node->Extent.extLength & UDF_EXTENT_LENGTH_MASK) >> Cow->SectorShift;
+        home = node->Extent.extLocation;
+        if (Lba >= home && Lba - home < blocks)
         {
-            *RunEnd = r->Lba[0] + r->Blocks;
+            *RunEnd = home + blocks;
             *Mirror = FALSE;
-            return r->Lbn + (Lba - r->Lba[0]);
+            return (uint32)(node->LogicalOffset >> Cow->SectorShift) + (Lba - home);
         }
     }
-    for (i = 0; Cow->Duplicated && i < Cow->MirrorRuns; i++)
+    for (node = Cow->Duplicated ? UDFExtentTreeFirst(&Cow->MirrorMap[0]) : NULL;
+         node;
+         node = UDFExtentTreeNext(node))
     {
-        PUDF_COW_RUN r = &Cow->Mirror[i];
-        if (Lba >= r->Lba[0] && Lba - r->Lba[0] < r->Blocks)
+        blocks = (node->Extent.extLength & UDF_EXTENT_LENGTH_MASK) >> Cow->SectorShift;
+        home = node->Extent.extLocation;
+        if (Lba >= home && Lba - home < blocks)
         {
-            *RunEnd = r->Lba[0] + r->Blocks;
+            *RunEnd = home + blocks;
             *Mirror = TRUE;
-            return r->Lbn + (Lba - r->Lba[0]);
+            return (uint32)(node->LogicalOffset >> Cow->SectorShift) + (Lba - home);
         }
     }
     return LBA_OUT_OF_EXTENT;
@@ -73,35 +78,47 @@ CowHomeToLbn(PUDF_COW Cow, uint32 Lba, uint32 *RunEnd, BOOLEAN *Mirror)
 static uint32
 CowLbnToPhys(PUDF_COW Cow, BOOLEAN Mirror, uint8 Region, uint32 Lbn, uint32 *Avail)
 {
-    PUDF_COW_RUN runs = (Mirror && Cow->Duplicated) ? Cow->Mirror : Cow->Main;
-    uint32 count = (Mirror && Cow->Duplicated) ? Cow->MirrorRuns : Cow->MainRuns;
-    uint32 i;
+    PUDF_EXTENT_TREE tree = (Mirror && Cow->Duplicated) ? Cow->MirrorMap : Cow->MainMap;
+    PUDF_EXTENT_NODE node;
+    uint64 logical = ((uint64)Lbn) << Cow->SectorShift;
 
-    for (i = 0; i < count; i++)
+    node = UDFExtentTreeFind(&tree[Region], logical);
+    if (!node)
     {
-        if (Lbn >= runs[i].Lbn && Lbn - runs[i].Lbn < runs[i].Blocks)
-        {
-            *Avail = runs[i].Blocks - (Lbn - runs[i].Lbn);
-            return runs[i].Lba[Region] + (Lbn - runs[i].Lbn);
-        }
+        *Avail = 0;
+        return LBA_OUT_OF_EXTENT;
     }
-    *Avail = 0;
-    return LBA_OUT_OF_EXTENT;
+    *Avail = ((node->Extent.extLength & UDF_EXTENT_LENGTH_MASK) -
+              (uint32)(logical - node->LogicalOffset)) >> Cow->SectorShift;
+    return node->Extent.extLocation + (uint32)((logical - node->LogicalOffset) >> Cow->SectorShift);
 }
 
 static BOOLEAN
 CowInRuns(PUDF_COW Cow, uint32 Lba)
 {
-    uint32 i, r;
+    PUDF_EXTENT_NODE node;
+    uint32 region, blocks;
 
-    for (i = 0; i < Cow->MainRuns; i++)
-        for (r = 0; r < 2; r++)
-            if (Lba >= Cow->Main[i].Lba[r] && Lba - Cow->Main[i].Lba[r] < Cow->Main[i].Blocks)
+    for (region = 0; region < 2; region++)
+    {
+        for (node = UDFExtentTreeFirst(&Cow->MainMap[region]); node;
+             node = UDFExtentTreeNext(node))
+        {
+            blocks = (node->Extent.extLength & UDF_EXTENT_LENGTH_MASK) >> Cow->SectorShift;
+            if (Lba >= node->Extent.extLocation && Lba - node->Extent.extLocation < blocks)
                 return TRUE;
-    for (i = 0; Cow->Duplicated && i < Cow->MirrorRuns; i++)
-        for (r = 0; r < 2; r++)
-            if (Lba >= Cow->Mirror[i].Lba[r] && Lba - Cow->Mirror[i].Lba[r] < Cow->Mirror[i].Blocks)
-                return TRUE;
+        }
+        if (Cow->Duplicated)
+        {
+            for (node = UDFExtentTreeFirst(&Cow->MirrorMap[region]); node;
+                 node = UDFExtentTreeNext(node))
+            {
+                blocks = (node->Extent.extLength & UDF_EXTENT_LENGTH_MASK) >> Cow->SectorShift;
+                if (Lba >= node->Extent.extLocation && Lba - node->Extent.extLocation < blocks)
+                    return TRUE;
+            }
+        }
+    }
     return FALSE;
 }
 
@@ -193,11 +210,11 @@ static NTSTATUS
 CowWriteFe(PIRP_CONTEXT IrpContext,
            PVCB Vcb,
            PUDF_FILE_INFO FileInfo,
-           PUDF_COW_RUN Runs,
-           uint32 Count,
-           uint8 Region)
+           PUDF_EXTENT_TREE Map,
+           uint32 Count)
 {
     PUDF_DATALOC_INFO dloc = FileInfo->Dloc;
+    PUDF_EXTENT_NODE Node;
     uint32 feLen = dloc->FileEntryLen, lba = UDFFeExtentAt(&dloc->FELoc, 0)->extLocation;
     uint32 physRef = Vcb->MetadataPhysRef, adSize, i;
     uint16 allocMode = ((PFILE_ENTRY)dloc->FileEntry)->icbTag.flags & ICB_FLAG_ALLOC_MASK;
@@ -214,22 +231,29 @@ CowWriteFe(PIRP_CONTEXT IrpContext,
     RtlZeroMemory(sector, Vcb->SectorSize);
     RtlCopyMemory(sector, dloc->FileEntry, feLen);
     ad = sector + feLen;
-    for (i = 0; i < Count; i++, ad += adSize)
+    for (i = 0, Node = UDFExtentTreeFirst(Map); i < Count && Node;
+         i++, Node = UDFExtentTreeNext(Node), ad += adSize)
     {
-        uint32 pos = UDFPhysLbaToPart(Vcb, physRef, Runs[i].Lba[Region]);
+        uint32 blocks = (Node->Extent.extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
+        uint32 physLba = UDFPhysLbaToPart(Vcb, physRef, Node->Extent.extLocation);
         if (allocMode == ICB_FLAG_AD_SHORT)
         {
             PSHORT_AD s = (PSHORT_AD)ad;
-            s->extLength = Runs[i].Blocks << Vcb->SectorShift;
-            s->extPosition = pos;
+            s->extLength = blocks << Vcb->SectorShift;
+            s->extPosition = physLba;
         }
         else
         {
             PLONG_AD l = (PLONG_AD)ad;
-            l->extLength = Runs[i].Blocks << Vcb->SectorShift;
-            l->extLocation.logicalBlockNum = pos;
+            l->extLength = blocks << Vcb->SectorShift;
+            l->extLocation.logicalBlockNum = physLba;
             l->extLocation.partitionReferenceNum = (uint16)physRef;
         }
+    }
+    if (i != Count || Node)
+    {
+        MyFreePool__(sector);
+        return STATUS_FILE_CORRUPT_ERROR;
     }
     if (dloc->FileEntry->tagIdent == TID_FILE_ENTRY)
         ((PFILE_ENTRY)sector)->lengthAllocDescs = Count * adSize;
@@ -254,7 +278,11 @@ CowCommit(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint8 Region)
     status = UDFBarrierFlushDevice(Vcb->TargetDeviceObject);
     if (!NT_SUCCESS(status))
         return status;
-    status = CowWriteFe(IrpContext, Vcb, Vcb->MetadataFileInfo, Cow->Main, Cow->MainRuns, Region);
+    status = CowWriteFe(IrpContext,
+                        Vcb,
+                        Vcb->MetadataFileInfo,
+                        &Cow->MainMap[Region],
+                        Cow->MainMap[Region].Count);
     if (!NT_SUCCESS(status))
         return status;
     status = UDFBarrierFlushDevice(Vcb->TargetDeviceObject);
@@ -266,15 +294,13 @@ CowCommit(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint8 Region)
     status = Cow->Duplicated ? CowWriteFe(IrpContext,
                                           Vcb,
                                           Vcb->MetadataMirrorFileInfo,
-                                          Cow->Mirror,
-                                          Cow->MirrorRuns,
-                                          Region)
+                                          &Cow->MirrorMap[Region],
+                                          Cow->MirrorMap[Region].Count)
                              : CowWriteFe(IrpContext,
                                           Vcb,
                                           Vcb->MetadataMirrorFileInfo,
-                                          Cow->Main,
-                                          Cow->MainRuns,
-                                          Region);
+                                          &Cow->MainMap[Region],
+                                          Cow->MainMap[Region].Count);
     if (NT_SUCCESS(status))
         status = UDFBarrierFlushDevice(Vcb->TargetDeviceObject);
     if (!NT_SUCCESS(status))
@@ -798,6 +824,11 @@ CowFree(PUDF_COW Cow)
     }
     if (Cow->Stale)
         MyFreePool__(Cow->Stale);
+    for (u = 0; u < 2; u++)
+    {
+        UDFExtentTreeDestroy(&Cow->MainMap[u]);
+        UDFExtentTreeDestroy(&Cow->MirrorMap[u]);
+    }
     for (u = 0; u < Cow->AltMapCount; u++)
         UDFExtentTreeDestroy(&Cow->AltMaps[u]);
     CowFreeList(Cow->Pending);
@@ -836,6 +867,88 @@ CowBuildRuns(PVCB Vcb, PUDF_FILE_INFO FileInfo, PUDF_COW_RUN Runs, uint32 *Count
     }
     *Count = i;
     return i && FileInfo->Dloc->FileEntryLen + i * adSize <= Vcb->SectorSize;
+}
+
+static NTSTATUS
+CowTreeFromRuns(PVCB Vcb,
+                PUDF_COW_RUN Runs,
+                uint32 Count,
+                uint32 Region,
+                PUDF_EXTENT_TREE Tree)
+{
+    uint32 i;
+
+    UDFExtentTreeInitialize(Tree);
+    for (i = 0; i < Count; i++)
+    {
+        PUDF_EXTENT_NODE Node = UDFExtentTreeAllocateNode();
+        if (!Node)
+        {
+            UDFExtentTreeDestroy(Tree);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        Node->LogicalOffset = ((uint64)Runs[i].Lbn) << Vcb->SectorShift;
+        Node->Extent.extLocation = Runs[i].Lba[Region];
+        Node->Extent.extLength = Runs[i].Blocks << Vcb->SectorShift;
+        if (!UDFExtentTreeInsert(Tree, Node))
+        {
+            UDFExtentTreeFreeNode(Node);
+            UDFExtentTreeDestroy(Tree);
+            return STATUS_DATA_ERROR;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+static BOOLEAN
+CowTreesToRuns(PUDF_COW Cow,
+               PUDF_EXTENT_TREE Maps,
+               PUDF_COW_RUN Runs,
+               uint32 *Count)
+{
+    PUDF_EXTENT_NODE A = UDFExtentTreeFirst(&Maps[0]);
+    PUDF_EXTENT_NODE B = UDFExtentTreeFirst(&Maps[1]);
+    uint32 i = 0;
+
+    while (A && B && i < UDF_COW_MAX_RUNS)
+    {
+        uint32 bytes = A->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+        if (A->LogicalOffset != B->LogicalOffset ||
+            bytes != (B->Extent.extLength & UDF_EXTENT_LENGTH_MASK) ||
+            (A->LogicalOffset & ((1u << Cow->SectorShift) - 1)) ||
+            (bytes & ((1u << Cow->SectorShift) - 1)))
+            return FALSE;
+        Runs[i].Lbn = (uint32)(A->LogicalOffset >> Cow->SectorShift);
+        Runs[i].Blocks = bytes >> Cow->SectorShift;
+        Runs[i].Lba[0] = A->Extent.extLocation;
+        Runs[i].Lba[1] = B->Extent.extLocation;
+        i++;
+        A = UDFExtentTreeNext(A);
+        B = UDFExtentTreeNext(B);
+    }
+    if (A || B || i != Maps[0].Count || i != Maps[1].Count)
+        return FALSE;
+    *Count = i;
+    return i != 0;
+}
+
+static NTSTATUS
+CowBuildMapPair(PVCB Vcb,
+                PUDF_COW_RUN Runs,
+                uint32 Count,
+                PUDF_EXTENT_TREE Maps)
+{
+    NTSTATUS Status;
+
+    UDFExtentTreeInitialize(&Maps[0]);
+    UDFExtentTreeInitialize(&Maps[1]);
+    Status = CowTreeFromRuns(Vcb, Runs, Count, 0, &Maps[0]);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = CowTreeFromRuns(Vcb, Runs, Count, 1, &Maps[1]);
+    if (!NT_SUCCESS(Status))
+        UDFExtentTreeDestroy(&Maps[0]);
+    return Status;
 }
 
 /* Mark Blocks at Lba allocated in the on-disk space bitmap now, so the
@@ -884,7 +997,6 @@ CowPrepareAlt(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
 {
     NTSTATUS status;
     int8 *sector;
-    uint32 i;
 
     status = UDFOpenIntegrityForWrite(IrpContext, Vcb, FALSE);
     if (!NT_SUCCESS(status))
@@ -894,13 +1006,35 @@ CowPrepareAlt(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
         sector = (int8 *)MyAllocatePool__(NonPagedPool, Vcb->SectorSize);
         if (!sector)
             return STATUS_INSUFFICIENT_RESOURCES;
-        for (i = 0;
-             i < Cow->MainRuns + (Cow->Duplicated ? Cow->MirrorRuns : 0) && NT_SUCCESS(status);
-             i++)
         {
-            PUDF_COW_RUN run = i < Cow->MainRuns ? &Cow->Main[i] : &Cow->Mirror[i - Cow->MainRuns];
-            if (run->Lbn < Cow->Limit && run->Lba[1] != run->Lba[0])
-                status = CowMarkOnDisk(IrpContext, Vcb, run->Lba[1], run->Blocks, sector);
+            PUDF_EXTENT_TREE maps[2] = { Cow->MainMap, Cow->Duplicated ? Cow->MirrorMap : NULL };
+            uint32 m;
+            for (m = 0; m < RTL_NUMBER_OF(maps) && NT_SUCCESS(status); m++)
+            {
+                PUDF_EXTENT_NODE node;
+                if (!maps[m])
+                    continue;
+                for (node = UDFExtentTreeFirst(&maps[m][1]); node && NT_SUCCESS(status);
+                     node = UDFExtentTreeNext(node))
+                {
+                    PUDF_EXTENT_NODE home =
+                        UDFExtentTreeFind(&maps[m][0], node->LogicalOffset);
+                    uint32 lbn = (uint32)(node->LogicalOffset >> Cow->SectorShift);
+                    uint32 blocks =
+                        (node->Extent.extLength & UDF_EXTENT_LENGTH_MASK) >> Cow->SectorShift;
+                    if (!home)
+                    {
+                        status = STATUS_FILE_CORRUPT_ERROR;
+                        break;
+                    }
+                    if (lbn < Cow->Limit && node->Extent.extLocation != home->Extent.extLocation)
+                        status = CowMarkOnDisk(IrpContext,
+                                               Vcb,
+                                               node->Extent.extLocation,
+                                               blocks,
+                                               sector);
+                }
+            }
         }
         MyFreePool__(sector);
         if (!NT_SUCCESS(status))
@@ -991,6 +1125,8 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
 {
     PUDF_COW cow;
     NTSTATUS status = STATUS_NOT_SUPPORTED;
+    UDF_COW_RUN main[UDF_COW_MAX_RUNS], mirror[UDF_COW_MAX_RUNS];
+    uint32 mainRuns = 0, mirrorRuns = 0;
     uint32 i, u, ref, align, adSize;
     int8 *sector = NULL;
     HANDLE thread;
@@ -1010,16 +1146,21 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     if (!cow)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(cow, sizeof(UDF_COW));
+    for (i = 0; i < 2; i++)
+    {
+        UDFExtentTreeInitialize(&cow->MainMap[i]);
+        UDFExtentTreeInitialize(&cow->MirrorMap[i]);
+    }
     cow->Duplicated = (Vcb->MetadataFlags & UDF_METADATA_DUPLICATED) != 0;
-    if (!CowBuildRuns(Vcb, Vcb->MetadataFileInfo, cow->Main, &cow->MainRuns) ||
+    cow->SectorShift = Vcb->SectorShift;
+    if (!CowBuildRuns(Vcb, Vcb->MetadataFileInfo, main, &mainRuns) ||
         (cow->Duplicated
-             ? !CowBuildRuns(Vcb, Vcb->MetadataMirrorFileInfo, cow->Mirror, &cow->MirrorRuns)
-             : Vcb->MetadataMirrorFileInfo->Dloc->FileEntryLen + cow->MainRuns * sizeof(LONG_AD) >
+             ? !CowBuildRuns(Vcb, Vcb->MetadataMirrorFileInfo, mirror, &mirrorRuns)
+             : Vcb->MetadataMirrorFileInfo->Dloc->FileEntryLen + mainRuns * sizeof(LONG_AD) >
                    Vcb->SectorSize))
         goto fail;
     cow->MetadataBlocks = Vcb->MetadataBitCount;
-    if (cow->Main[cow->MainRuns - 1].Lbn + cow->Main[cow->MainRuns - 1].Blocks <
-        cow->MetadataBlocks)
+    if (main[mainRuns - 1].Lbn + main[mainRuns - 1].Blocks < cow->MetadataBlocks)
         goto fail;
     cow->UnitBlocks = UDF_COW_UNIT_BLOCKS;
     cow->UnitBytes = UDF_COW_UNIT_BLOCKS << Vcb->SectorShift;
@@ -1028,16 +1169,16 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
     cow->Limit = CowPickLimit(Vcb, cow, MinLimit);
     UDFReleaseResource(&(Vcb->BitMapResource1));
-    if (!CowSplitRuns(cow->Main, &cow->MainRuns, cow->Limit) ||
-        (cow->Duplicated && !CowSplitRuns(cow->Mirror, &cow->MirrorRuns, cow->Limit)))
+    if (!CowSplitRuns(main, &mainRuns, cow->Limit) ||
+        (cow->Duplicated && !CowSplitRuns(mirror, &mirrorRuns, cow->Limit)))
         goto fail;
     adSize = (((PFILE_ENTRY)Vcb->MetadataFileInfo->Dloc->FileEntry)->icbTag.flags &
               ICB_FLAG_ALLOC_MASK) == ICB_FLAG_AD_SHORT
                  ? sizeof(SHORT_AD)
                  : sizeof(LONG_AD);
-    if (Vcb->MetadataFileInfo->Dloc->FileEntryLen + cow->MainRuns * adSize > Vcb->SectorSize ||
+    if (Vcb->MetadataFileInfo->Dloc->FileEntryLen + mainRuns * adSize > Vcb->SectorSize ||
         Vcb->MetadataMirrorFileInfo->Dloc->FileEntryLen +
-                (cow->Duplicated ? cow->MirrorRuns : cow->MainRuns) * sizeof(LONG_AD) >
+                (cow->Duplicated ? mirrorRuns : mainRuns) * sizeof(LONG_AD) >
             Vcb->SectorSize)
         goto fail;
     cow->Units = (cow->MetadataBlocks + cow->UnitBlocks - 1) / cow->UnitBlocks;
@@ -1059,9 +1200,9 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
 
     /* Second region: one aligned run per extent, the same size. */
     align = Vcb->MetadataAlignUnit ? Vcb->MetadataAlignUnit : 1;
-    for (i = 0; i < cow->MainRuns + (cow->Duplicated ? cow->MirrorRuns : 0); i++)
+    for (i = 0; i < mainRuns + (cow->Duplicated ? mirrorRuns : 0); i++)
     {
-        PUDF_COW_RUN run = i < cow->MainRuns ? &cow->Main[i] : &cow->Mirror[i - cow->MainRuns];
+        PUDF_COW_RUN run = i < mainRuns ? &main[i] : &mirror[i - mainRuns];
         if (run->Lbn >= cow->Limit)
             continue;
         status = UDFAllocAlignedRun(IrpContext,
@@ -1075,6 +1216,20 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
         cow->AltMapCount++;
         cow->AltBlocks += run->Blocks;
     }
+
+    status = CowBuildMapPair(Vcb, main, mainRuns, cow->MainMap);
+    if (!NT_SUCCESS(status))
+        goto fail;
+    if (cow->Duplicated)
+        status = CowBuildMapPair(Vcb, mirror, mirrorRuns, cow->MirrorMap);
+    else
+    {
+        UDFExtentTreeDestroy(&cow->MirrorMap[0]);
+        UDFExtentTreeDestroy(&cow->MirrorMap[1]);
+        status = STATUS_SUCCESS;
+    }
+    if (!NT_SUCCESS(status))
+        goto fail;
 
     /* The second region holds nothing yet: the first checkpoint copies
      * every unit up to the last block in use. Free blocks below it are
@@ -1123,8 +1278,8 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     UDFPrint(("UDF COW: on, %lu of %lu metadata blocks in %lu+%lu extents\n",
               (ULONG)cow->Limit,
               (ULONG)cow->MetadataBlocks,
-              (ULONG)cow->MainRuns,
-              (ULONG)cow->MirrorRuns));
+              (ULONG)cow->MainMap[0].Count,
+              (ULONG)cow->MirrorMap[0].Count));
     return STATUS_SUCCESS;
 
 fail:
@@ -1172,31 +1327,41 @@ CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
 {
     UDF_COW_RUN main[UDF_COW_MAX_RUNS], mirror[UDF_COW_MAX_RUNS];
     UDF_EXTENT_TREE maps[2 * UDF_COW_MAX_RUNS];
-    uint32 mainRuns, mirrorRuns, limit, i, mapCount = 0, adSize, added = 0;
-    int8 *sector;
+    UDF_EXTENT_TREE newMain[2], newMirror[2];
+    uint32 mainRuns = 0, mirrorRuns = 0, limit, i, mapCount = 0, adSize, added = 0;
+    int8 *sector = NULL;
     BOOLEAN ok = FALSE;
     NTSTATUS status;
 
     for (i = 0; i < RTL_NUMBER_OF(maps); i++)
         UDFExtentTreeInitialize(&maps[i]);
+    for (i = 0; i < 2; i++)
+    {
+        UDFExtentTreeInitialize(&newMain[i]);
+        UDFExtentTreeInitialize(&newMirror[i]);
+    }
 
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
     limit = CowPickLimit(Vcb, Cow, Want);
     UDFReleaseResource(&(Vcb->BitMapResource1));
     if (limit <= Cow->Limit)
-        return FALSE;
+        goto done;
 
     CowLock(Vcb, FALSE);
-    RtlCopyMemory(main, Cow->Main, sizeof(main));
-    RtlCopyMemory(mirror, Cow->Mirror, sizeof(mirror));
-    mainRuns = Cow->MainRuns;
-    mirrorRuns = Cow->MirrorRuns;
+    ok = CowTreesToRuns(Cow, Cow->MainMap, main, &mainRuns) &&
+         (!Cow->Duplicated || CowTreesToRuns(Cow, Cow->MirrorMap, mirror, &mirrorRuns));
     CowUnlock(Vcb);
+    if (!ok)
+    {
+        ok = FALSE;
+        goto done;
+    }
+    ok = FALSE;
 
     if (!CowSplitRuns(main, &mainRuns, limit) ||
         (Cow->Duplicated && !CowSplitRuns(mirror, &mirrorRuns, limit)) ||
         Cow->AltMapCount + mainRuns + mirrorRuns > 2 * UDF_COW_MAX_RUNS)
-        return FALSE;
+        goto done;
     adSize = (((PFILE_ENTRY)Vcb->MetadataFileInfo->Dloc->FileEntry)->icbTag.flags &
               ICB_FLAG_ALLOC_MASK) == ICB_FLAG_AD_SHORT
                  ? sizeof(SHORT_AD)
@@ -1205,10 +1370,10 @@ CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
         Vcb->MetadataMirrorFileInfo->Dloc->FileEntryLen +
                 (Cow->Duplicated ? mirrorRuns : mainRuns) * sizeof(LONG_AD) >
             Vcb->SectorSize)
-        return FALSE;
+        goto done;
     sector = (int8 *)MyAllocatePool__(NonPagedPool, Vcb->SectorSize);
     if (!sector)
-        return FALSE;
+        goto done;
 
     for (i = 0; i < mainRuns + (Cow->Duplicated ? mirrorRuns : 0); i++)
     {
@@ -1226,12 +1391,27 @@ CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
             goto done;
     }
 
+    status = CowBuildMapPair(Vcb, main, mainRuns, newMain);
+    if (!NT_SUCCESS(status))
+        goto done;
+    if (Cow->Duplicated)
+    {
+        status = CowBuildMapPair(Vcb, mirror, mirrorRuns, newMirror);
+        if (!NT_SUCCESS(status))
+            goto done;
+    }
+
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
     CowLock(Vcb, TRUE);
-    RtlCopyMemory(Cow->Main, main, sizeof(main));
-    RtlCopyMemory(Cow->Mirror, mirror, sizeof(mirror));
-    Cow->MainRuns = mainRuns;
-    Cow->MirrorRuns = mirrorRuns;
+    for (i = 0; i < 2; i++)
+    {
+        UDFExtentTreeDestroy(&Cow->MainMap[i]);
+        Cow->MainMap[i] = newMain[i];
+        UDFExtentTreeInitialize(&newMain[i]);
+        UDFExtentTreeDestroy(&Cow->MirrorMap[i]);
+        Cow->MirrorMap[i] = newMirror[i];
+        UDFExtentTreeInitialize(&newMirror[i]);
+    }
     for (i = 0; i < mapCount; i++)
     {
         Cow->AltMaps[Cow->AltMapCount++] = maps[i];
@@ -1250,7 +1430,13 @@ done:
         UDFMarkExtentTreeSpace(Vcb, &maps[i], AS_DISCARDED);
         UDFExtentTreeDestroy(&maps[i]);
     }
-    MyFreePool__(sector);
+    for (i = 0; i < 2; i++)
+    {
+        UDFExtentTreeDestroy(&newMain[i]);
+        UDFExtentTreeDestroy(&newMirror[i]);
+    }
+    if (sector)
+        MyFreePool__(sector);
     return ok;
 }
 

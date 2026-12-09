@@ -43,6 +43,7 @@
 #define UDF_COW_HEADROOM 131072   // 64 MB of free metadata blocks covered
 #define UDF_COW_QUIESCE_TRIES 150 // x 20 ms waiting for the volume resource
 
+/* Temporary contiguous form used while building or widening the map. */
 typedef struct _UDF_COW_RUN
 {
     uint32 Lbn; // first metadata block of the extent
@@ -61,13 +62,12 @@ typedef struct _UDF_COW
 {
     uint32 UnitBlocks;
     uint32 UnitBytes;
+    uint32 SectorShift;
     uint32 Units;
     uint32 MetadataBlocks;
     uint32 Limit; // metadata blocks [0, Limit) have a second region
-    uint32 MainRuns;
-    uint32 MirrorRuns;
-    UDF_COW_RUN Main[UDF_COW_MAX_RUNS];
-    UDF_COW_RUN Mirror[UDF_COW_MAX_RUNS];
+    UDF_EXTENT_TREE MainMap[2];   // logical blocks to physical region 0/1
+    UDF_EXTENT_TREE MirrorMap[2];
     UDF_EXTENT_TREE AltMaps[2 * UDF_COW_MAX_RUNS]; // region 1 allocations
     uint32 AltMapCount;
     BOOLEAN Duplicated;
