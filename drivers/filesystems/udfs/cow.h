@@ -29,8 +29,9 @@
  * records a create, delete or rename half done.
  *
  * File-data copy-on-write relocates overwritten data and retains the old
- * blocks until the new mapping is committed. A range already relocated
- * since the last checkpoint reuses its private blocks for subsequent writes.
+ * blocks until the new mapping is committed. Repeated writes to the same
+ * logical start since the last checkpoint reuse their private blocks through
+ * an indexed lookup.
  */
 
 #define UDF_COW_UNIT_BLOCKS 8     // 4 KB units with 512-byte blocks
@@ -39,6 +40,7 @@
 #define UDF_COW_MAX_RUNS 64       // Metadata File extents handled
 #define UDF_COW_HEADROOM 131072   // 64 MB of free metadata blocks covered
 #define UDF_COW_QUIESCE_TRIES 150 // x 20 ms waiting for the volume resource
+#define UDF_COW_PRIVATE_BUCKETS 4096
 #ifndef UDF_COW_FILE_DATA
 #define UDF_COW_FILE_DATA 1
 #endif
@@ -63,6 +65,7 @@ typedef struct _UDF_COW_FREE
 typedef struct _UDF_COW_PRIVATE
 {
     struct _UDF_COW_PRIVATE *Next;
+    struct _UDF_COW_PRIVATE *HashNext;
     struct _UDF_DATALOC_INFO *Dloc;
     uint32 First;
     uint32 Count;
@@ -93,6 +96,7 @@ typedef struct _UDF_COW
     PUDF_COW_FREE Pending;
     PUDF_COW_FREE Waiting;
     PUDF_COW_PRIVATE Private;
+    PUDF_COW_PRIVATE PrivateBuckets[UDF_COW_PRIVATE_BUCKETS];
     PETHREAD ApplyThread;
     BOOLEAN TrimUnsupported;
     BOOLEAN BitmapUsable; // the partition has an on-disk space bitmap

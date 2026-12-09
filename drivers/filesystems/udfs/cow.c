@@ -32,6 +32,19 @@ CowUnlock(PVCB Vcb)
     KeLeaveCriticalRegion();
 }
 
+static uint32
+CowPrivateBucket(PUDF_DATALOC_INFO Dloc, uint32 First)
+{
+    ULONG_PTR key = ((ULONG_PTR)Dloc >> 4) ^ ((ULONG_PTR)First * 0x9e3779b1);
+
+    key ^= key >> 16;
+    key *= 0x7feb352d;
+    key ^= key >> 15;
+    key *= 0x846ca68b;
+    key ^= key >> 16;
+    return (uint32)key & (UDF_COW_PRIVATE_BUCKETS - 1);
+}
+
 static __inline BOOLEAN
 CowStale(PUDF_COW Cow, uint32 Unit)
 {
@@ -577,6 +590,7 @@ CowCheckpointLocked(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
         Cow->Private = priv->Next;
         MyFreePool__(priv);
     }
+    RtlZeroMemory(Cow->PrivateBuckets, sizeof(Cow->PrivateBuckets));
     /* The old region now lags exactly by the units written from memory. */
     RtlZeroMemory(Cow->Stale, (Cow->Units + 7) / 8);
     for (u = 0; u < Cow->Units; u++)
@@ -1557,18 +1571,20 @@ CowDataRangePrivate(PVCB Vcb, PUDF_DATALOC_INFO Dloc, PEXTENT_MAP Mapping, uint3
 {
     PUDF_COW cow;
     PUDF_COW_PRIVATE priv;
+    uint32 bucket;
     BOOLEAN found = FALSE;
 
     if (!Count || !Mapping)
         return FALSE;
 
+    bucket = CowPrivateBucket(Dloc, First);
     CowLock(Vcb, FALSE);
     cow = Vcb->Cow;
-    for (priv = cow ? cow->Private : NULL; priv; priv = priv->Next)
+    /* A miss only costs a redundant relocation; it never permits an
+     * in-place write to blocks retained by the last checkpoint. */
+    for (priv = cow ? cow->PrivateBuckets[bucket] : NULL; priv; priv = priv->HashNext)
     {
-        if (priv->Dloc == Dloc && First >= priv->First &&
-            First - priv->First <= priv->Count &&
-            Count <= priv->Count - (First - priv->First) &&
+        if (priv->Dloc == Dloc && priv->First == First && Count <= priv->Count &&
             CowMappingRangeEqual(priv->Mapping,
                                  priv->First,
                                  Mapping,
@@ -1712,7 +1728,7 @@ UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old)
     PUDF_COW_PRIVATE priv;
     PEXTENT_MAP privateMap;
     SIZE_T privateBytes;
-    uint32 mappingCount, privateCount;
+    uint32 mappingCount, privateCount, bucket;
 
     if (!Old)
         return;
@@ -1746,8 +1762,11 @@ UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old)
                 cow = Vcb->Cow;
                 if (cow)
                 {
+                    bucket = CowPrivateBucket(Dloc, Old->PrivateFirst);
                     priv->Next = cow->Private;
                     cow->Private = priv;
+                    priv->HashNext = cow->PrivateBuckets[bucket];
+                    cow->PrivateBuckets[bucket] = priv;
                 }
                 CowUnlock(Vcb);
                 if (!cow)
@@ -1808,6 +1827,7 @@ CowRemovePrivateRanges(PVCB Vcb, PUDF_DATALOC_INFO Dloc)
 {
     PUDF_COW cow;
     PUDF_COW_PRIVATE *link, priv;
+    PUDF_COW_PRIVATE *hashLink;
 
     CowLock(Vcb, TRUE);
     cow = Vcb->Cow;
@@ -1819,6 +1839,11 @@ CowRemovePrivateRanges(PVCB Vcb, PUDF_DATALOC_INFO Dloc)
             if (priv->Dloc == Dloc)
             {
                 *link = priv->Next;
+                hashLink = &cow->PrivateBuckets[CowPrivateBucket(priv->Dloc, priv->First)];
+                while (*hashLink && *hashLink != priv)
+                    hashLink = &(*hashLink)->HashNext;
+                if (*hashLink)
+                    *hashLink = priv->HashNext;
                 MyFreePool__(priv);
             }
             else
