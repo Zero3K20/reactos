@@ -1818,7 +1818,7 @@ UDFMarkAllocatedAsRecorded(
     IN PEXTENT_INFO ExtInfo   // Extent array
     )
 {
-    uint32 i, len, lba, sLen;
+    uint32 i, len, lba, sLen, MappingLength;
     PEXTENT_MAP Extent = ExtInfo->Mapping;   // Extent array
     PEXTENT_MAP NewExtent;
     uint32 BS = Vcb->BlockSize;
@@ -1866,16 +1866,17 @@ UDFMarkAllocatedAsRecorded(
         AdPrint(("Alloc->Rec: ExtInfo %x, Extent %x\n", ExtInfo, ExtInfo->Mapping));
         return STATUS_SUCCESS;
     }
+    MappingLength = UDFGetMappingLength(Extent);
     if(Extent[i].extLocation < lba) {
         if(  (((Extent[i].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh) - (lba - Extent[i].extLocation))
              > sLen ) {
             // xxxxxx ->  xxRRxx
-            NewExtent = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool , UDFGetMappingLength(Extent) + sizeof(EXTENT_MAP)*2,
+            NewExtent = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool , MappingLength + sizeof(EXTENT_MAP)*2,
                                                                MEM_EXTMAP_TAG);
             if(!NewExtent) return STATUS_INSUFFICIENT_RESOURCES;
             Extent[i].extLength &= UDF_EXTENT_LENGTH_MASK;
             RtlCopyMemory((int8*)NewExtent, (int8*)Extent, i*sizeof(EXTENT_MAP));
-            RtlCopyMemory((int8*)&(NewExtent[i+3]), (int8*)&(Extent[i+1]), len = UDFGetMappingLength(&(Extent[i+1])) );
+            RtlCopyMemory((int8*)&(NewExtent[i+3]), (int8*)&(Extent[i+1]), len = MappingLength - (i+1)*sizeof(EXTENT_MAP));
             NewExtent[i].extLocation = Extent[i].extLocation;
             NewExtent[i].extLength = (lba - Extent[i].extLocation) << BSh;
             NewExtent[i+1].extLength = (Length+BS-1) & ~(BS-1);
@@ -1890,12 +1891,12 @@ UDFMarkAllocatedAsRecorded(
             AdPrint(("Alloc->Rec (2) new %x\n", NewExtent));
         } else {
             // xxxxxx ->  xxRRRR
-            NewExtent = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool , UDFGetMappingLength(Extent) + sizeof(EXTENT_MAP),
+            NewExtent = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool , MappingLength + sizeof(EXTENT_MAP),
                                                                MEM_EXTMAP_TAG);
             if(!NewExtent) return STATUS_INSUFFICIENT_RESOURCES;
             Extent[i].extLength &= UDF_EXTENT_LENGTH_MASK;
             RtlCopyMemory((int8*)NewExtent, (int8*)Extent, i*sizeof(EXTENT_MAP));
-            RtlCopyMemory((int8*)&(NewExtent[i+2]), (int8*)&(Extent[i+1]), len = UDFGetMappingLength(&(Extent[i+1])) );
+            RtlCopyMemory((int8*)&(NewExtent[i+2]), (int8*)&(Extent[i+1]), len = MappingLength - (i+1)*sizeof(EXTENT_MAP));
             NewExtent[i].extLocation = Extent[i].extLocation;
             NewExtent[i].extLength = (lba - Extent[i].extLocation) << BSh;
             NewExtent[i+1].extLength = Extent[i].extLength - NewExtent[i].extLength;
@@ -1906,12 +1907,12 @@ UDFMarkAllocatedAsRecorded(
         }
     } else {
         // xxxxxx ->  RRRRxx
-        NewExtent = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool , UDFGetMappingLength(Extent) + sizeof(EXTENT_MAP),
+        NewExtent = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool , MappingLength + sizeof(EXTENT_MAP),
                                                            MEM_EXTMAP_TAG);
         if(!NewExtent) return STATUS_INSUFFICIENT_RESOURCES;
         Extent[i].extLength &= UDF_EXTENT_LENGTH_MASK;
         RtlCopyMemory((int8*)NewExtent, (int8*)Extent, i*sizeof(EXTENT_MAP));
-        RtlCopyMemory((int8*)&(NewExtent[i+2]), (int8*)&(Extent[i+1]), len = UDFGetMappingLength(&(Extent[i+1])) );
+        RtlCopyMemory((int8*)&(NewExtent[i+2]), (int8*)&(Extent[i+1]), len = MappingLength - (i+1)*sizeof(EXTENT_MAP));
         NewExtent[i].extLocation = Extent[i].extLocation;
         NewExtent[i].extLength = (Length+BS-1) & ~(BS-1);
         NewExtent[i+1].extLength = Extent[i].extLength - NewExtent[i].extLength;

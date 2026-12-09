@@ -676,7 +676,8 @@ UDFCommonWrite(
                     Resized = TRUE;
                     // ... and inform the Cache Manager about it
                     NtReqFcb->CommonFCBHeader.FileSize.QuadPart = ByteOffset.QuadPart + TruncatedLength;
-                    NtReqFcb->CommonFCBHeader.AllocationSize.QuadPart = UDFGetFileAllocationSize(Vcb, Fcb->FileInfo);
+                    ASize = UDFGetFileAllocationSize(Vcb, Fcb->FileInfo);
+                    NtReqFcb->CommonFCBHeader.AllocationSize.QuadPart = ASize;
                     if(!Vcb->LowFreeSpace) {
                          NtReqFcb->CommonFCBHeader.AllocationSize.QuadPart += (PAGE_SIZE*9-1);
                     } else {
@@ -983,7 +984,6 @@ try_exit:   NOTHING;
                     if(!WriteFileSizeToDirNdx) {
                         FileObject->Flags |= FO_FILE_SIZE_CHANGED;
                     } else {
-                        ASize = UDFGetFileAllocationSize(Vcb, Fcb->FileInfo);
                         UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo, &ASize);
                     }
                 }
