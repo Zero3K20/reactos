@@ -819,13 +819,19 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 /* File data copy-on-write: put recorded data being
                  * overwritten in new blocks (cow.c). */
                 {
+                    NTSTATUS RelocationStatus = STATUS_SUCCESS;
                     PUDF_COW_FREE Replaced = Vcb->Cow ? UDFCowRelocateData(IrpContext,
                                                                            Vcb,
                                                                            Fcb,
                                                                            StartingOffset,
-                                                                           TruncatedLength)
+                                                                           TruncatedLength,
+                                                                           &RelocationStatus)
                                                       : NULL;
-                    Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength);
+                    Status = NT_SUCCESS(RelocationStatus)
+                                 ? UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength)
+                                 : RelocationStatus;
+                    if (!NT_SUCCESS(RelocationStatus))
+                        Fcb->Header.ValidDataLength.QuadPart = OldVDL;
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
                     /* Record the new mapping now so the next checkpoint
                      * carries it, rather than when the file is closed

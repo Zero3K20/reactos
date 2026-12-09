@@ -1592,15 +1592,17 @@ CowDataRangePrivate(PVCB Vcb, PUDF_DATALOC_INFO Dloc, PEXTENT_MAP Mapping, uint3
  * write of [Offset, Offset + Length). Moves the recorded part of that range
  * to new blocks so the write does not overwrite data the last checkpoint
  * still points to. Returns the replaced blocks, to be handed to
- * UDFCowRelocateDone after the write, or NULL when nothing moved (the
- * write then goes in place as before).
+ * UDFCowRelocateDone after the write, or NULL when nothing moved. A required
+ * relocation failure is returned separately so the caller does not overwrite
+ * the old blocks.
  */
 PUDF_COW_FREE
 UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN PFCB Fcb,
                    IN LONGLONG Offset,
-                   IN ULONG Length)
+                   IN ULONG Length,
+                   OUT NTSTATUS *RelocationStatus)
 {
     PUDF_DATALOC_INFO dloc;
     PEXTENT_MAP map, newMap = NULL, freed = NULL;
@@ -1609,8 +1611,14 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
     NTSTATUS status;
 
-    if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
+    *RelocationStatus = STATUS_SUCCESS;
+    if (!Length || !CowDataEligible(Vcb, Fcb))
         return NULL;
+    if (Offset & (Vcb->SectorSize - 1))
+    {
+        *RelocationStatus = STATUS_INVALID_PARAMETER;
+        return NULL;
+    }
     dloc = Fcb->FileInfo->Dloc;
     map = dloc->DataLoc.Mapping;
     first = (uint32)(Offset >> BSh);
@@ -1649,13 +1657,15 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     {
         if (alloc.Mapping)
             MyFreePool__(alloc.Mapping);
-        return NULL; // no room for a copy: write in place
+        *RelocationStatus = NT_SUCCESS(status) ? STATUS_DISK_FULL : status;
+        return NULL;
     }
     status = CowBuildRelocatedMap(map, first, count, alloc.Mapping, BSh, &newMap, &freed);
     if (!NT_SUCCESS(status))
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
+        *RelocationStatus = status;
         return NULL;
     }
     for (n = 0; freed[n].extLength; n++)
@@ -1668,6 +1678,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         MyFreePool__(alloc.Mapping);
         MyFreePool__(newMap);
         MyFreePool__(freed);
+        *RelocationStatus = STATUS_INSUFFICIENT_RESOURCES;
         return NULL;
     }
     RtlCopyMemory(node->Map, freed, (n + 1) * sizeof(EXTENT_MAP));
