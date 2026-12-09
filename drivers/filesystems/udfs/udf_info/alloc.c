@@ -575,7 +575,7 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     int8 *zeroBuffer = NULL;
     PUDF_EXTENT_NODE mainNode, mirrorNode;
     UDF_DATA_EXTENT_INFO newMain = {0}, newMirror = {0};
-    EXTENT_INFO physical, physicalMirror;
+    UDF_EXTENT_TREE physical, physicalMirror;
     EXTENT_AD newExtent;
     SIZE_T written;
     NTSTATUS status = STATUS_DISK_FULL;
@@ -678,8 +678,8 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
         newBitmap[i >> 3] |= (uint8)(1 << (i & 7));
     RtlZeroMemory(zeroBuffer, Vcb->SectorSize * 8);
 
-    physical.Mapping = NULL;
-    physicalMirror.Mapping = NULL;
+    UDFExtentTreeInitialize(&physical);
+    UDFExtentTreeInitialize(&physicalMirror);
     candidate = mirrorCandidate = 0;
     RtlZeroMemory(&profile, sizeof(profile));
     growthStart = KeQueryPerformanceCounter(&frequency);
@@ -699,7 +699,7 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
                                             &profile);
         if (!NT_SUCCESS(status))
         {
-            if (physical.Mapping)
+            if (physical.Count)
             {
                 status = STATUS_FILE_CORRUPT_ERROR;
                 goto release_physical;
@@ -708,12 +708,18 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
                 goto reduce_growth;
             goto cleanup;
         }
-        if (!physical.Mapping)
+        mainNode = UDFExtentTreeFirst(&physical);
+        if (!mainNode)
         {
             status = STATUS_DISK_FULL;
             goto reduce_growth;
         }
-        if (physical.Mapping[0].extLocation != candidate || physical.Mapping[1].extLength)
+        if (UDFExtentTreeNext(mainNode))
+        {
+            status = STATUS_FILE_CORRUPT_ERROR;
+            goto release_physical;
+        }
+        if (mainNode->Extent.extLocation != candidate)
         {
             status = STATUS_FILE_CORRUPT_ERROR;
             goto release_physical;
@@ -739,13 +745,13 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
                     goto release_and_reduce_growth;
                 goto release_physical;
             }
-            if (!physicalMirror.Mapping)
+            mirrorNode = UDFExtentTreeFirst(&physicalMirror);
+            if (!mirrorNode || UDFExtentTreeNext(mirrorNode))
             {
                 status = STATUS_DISK_FULL;
                 goto release_and_reduce_growth;
             }
-            if (physicalMirror.Mapping[0].extLocation != mirrorCandidate ||
-                physicalMirror.Mapping[1].extLength ||
+            if (mirrorNode->Extent.extLocation != mirrorCandidate ||
                 (mirrorCandidate < candidate + grow && candidate < mirrorCandidate + grow))
             {
                 status = STATUS_FILE_CORRUPT_ERROR;
@@ -755,15 +761,16 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
         break;
 
     release_and_reduce_growth:
-        if (physicalMirror.Mapping)
+        if (physicalMirror.Count)
         {
-            UDFMarkSpaceAsXXX(Vcb, 0, physicalMirror.Mapping, AS_DISCARDED);
-            MyFreePool__(physicalMirror.Mapping);
-            physicalMirror.Mapping = NULL;
+            UDFMarkExtentTreeSpace(Vcb, &physicalMirror, AS_DISCARDED);
+            UDFExtentTreeDestroy(&physicalMirror);
         }
-        UDFMarkSpaceAsXXX(Vcb, 0, physical.Mapping, AS_DISCARDED);
-        MyFreePool__(physical.Mapping);
-        physical.Mapping = NULL;
+        if (physical.Count)
+        {
+            UDFMarkExtentTreeSpace(Vcb, &physical, AS_DISCARDED);
+            UDFExtentTreeDestroy(&physical);
+        }
     reduce_growth:
         if (grow <= minGrow)
             goto cleanup;
@@ -850,13 +857,8 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     Vcb->MetadataMirrorFileInfo->Dloc->AllocLoc.Modified = TRUE;
     UDFSetFileSize(Vcb->MetadataFileInfo, ((int64)newBlocks) << Vcb->SectorShift);
     UDFSetFileSize(Vcb->MetadataMirrorFileInfo, ((int64)newBlocks) << Vcb->SectorShift);
-    MyFreePool__(physical.Mapping);
-    physical.Mapping = NULL;
-    if (physicalMirror.Mapping)
-    {
-        MyFreePool__(physicalMirror.Mapping);
-        physicalMirror.Mapping = NULL;
-    }
+    UDFExtentTreeDestroy(&physical);
+    UDFExtentTreeDestroy(&physicalMirror);
 
     phaseStart = KeQueryPerformanceCounter(NULL);
     commitStarted = TRUE;
@@ -908,13 +910,14 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     goto cleanup;
 
 release_physical:
-    if (physicalMirror.Mapping)
+    if (physicalMirror.Count)
     {
-        UDFMarkSpaceAsXXX(Vcb, 0, physicalMirror.Mapping, AS_DISCARDED);
-        MyFreePool__(physicalMirror.Mapping);
+        UDFMarkExtentTreeSpace(Vcb, &physicalMirror, AS_DISCARDED);
     }
-    UDFMarkSpaceAsXXX(Vcb, 0, physical.Mapping, AS_DISCARDED);
-    MyFreePool__(physical.Mapping);
+    UDFExtentTreeDestroy(&physicalMirror);
+    if (physical.Count)
+        UDFMarkExtentTreeSpace(Vcb, &physical, AS_DISCARDED);
+    UDFExtentTreeDestroy(&physical);
     /* Non-ENOSPC and post-reservation failures still fail closed. */
     Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
     goto cleanup;
