@@ -14,6 +14,9 @@
 
 // convert offset in extent to Lba & calculate block parameters
 // it also returns pointer to last valid entry & flags
+VOID
+UDFInvalidateExtentCache(IN PEXTENT_MAP Map);
+
 uint32
 UDFExtentOffsetToLba(IN PVCB Vcb,
                      IN PEXTENT_AD Extent, // Extent array

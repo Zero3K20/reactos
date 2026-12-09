@@ -1979,6 +1979,7 @@ void
 UDFFreeFESpace(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PEXTENT_INFO FEExtInfo)
 {
     UNREFERENCED_PARAMETER(DirInfo);
+    UDFInvalidateExtentCache(FEExtInfo->Mapping);
     UDFMarkSpaceAsXXX(Vcb, 0, FEExtInfo->Mapping, AS_DISCARDED); // free
     FEExtInfo->Mapping[0].extLocation = 0;
     FEExtInfo->Mapping[0].extLength = (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
@@ -2026,6 +2027,7 @@ UDFMarkAllocatedAsRecorded(IN PVCB Vcb,
         return STATUS_SUCCESS;
     if ((Extent[i].extLength >> 30) == EXTENT_NOT_RECORDED_NOT_ALLOCATED)
         return STATUS_INVALID_PARAMETER;
+    UDFInvalidateExtentCache(Extent);
     ASSERT((((uint32)Offset) & (LBS - 1)) + Length <=
            (Extent[i].extLength & UDF_EXTENT_LENGTH_MASK));
     sLen = (((((uint32)Offset) & (LBS - 1)) + Length + LBS - 1) & ~(LBS - 1)) >> BSh;
@@ -2139,6 +2141,7 @@ UDFMarkAllocatedAsRecorded(IN PVCB Vcb,
     //ASSERT(!(check_size & (LBS-1)));
 
     AdPrint(("Free Extent %x (new %x)\n", Extent, NewExtent));
+    UDFInvalidateExtentCache(Extent);
     MyFreePool__(Extent);
     ExtInfo->Modified = TRUE;
     ExtInfo->Mapping = NewExtent;
@@ -2187,6 +2190,7 @@ UDFMarkNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,
         return STATUS_INVALID_PARAMETER;
     if ((Extent[i].extLength >> 30) != EXTENT_NOT_RECORDED_NOT_ALLOCATED)
         return STATUS_SUCCESS;
+    UDFInvalidateExtentCache(Extent);
 
     uint32 PartNum = UDFGetRefPartNumByPhysLba(Vcb, Extent[0].extLocation);
     BOffs = (uint32)(Offset >> BSh);
@@ -2502,6 +2506,7 @@ UDFMarkAllocatedAsNotXXX(IN PVCB Vcb,
     if (Deallocate)
         UDFMarkSpaceAsXXX(Vcb, (-1), TmpExtInf.Mapping, AS_DISCARDED); // mark as free
 
+    UDFInvalidateExtentCache(Extent);
     ExtInfo->Modified = TRUE;
     ExtInfo->Mapping = NewExtent;
 
@@ -2558,6 +2563,7 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
         return STATUS_SUCCESS;
     }
 
+    UDFInvalidateExtentCache(ExtInfo->Mapping);
     UDFCheckSpaceAllocation(Vcb, 0, ExtInfo->Mapping, AS_USED); // check if used
     if (ExtInfo->Offset)
     {
@@ -3093,6 +3099,8 @@ UDFBuildAllocDescs(IN PIRP_CONTEXT IrpContext,
 void
 UDFFreeFileAllocation(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PUDF_FILE_INFO FileInfo)
 {
+    UDFInvalidateExtentCache(FileInfo->Dloc->DataLoc.Mapping);
+    UDFInvalidateExtentCache(FileInfo->Dloc->AllocLoc.Mapping);
     if (FileInfo->Dloc->DataLoc.Offset)
     {
         // in-ICB data
@@ -3156,10 +3164,9 @@ void __fastcall UDFPackMapping(IN PVCB Vcb,
                                IN PEXTENT_INFO ExtInfo // Extent array
 )
 {
-    PEXTENT_MAP NewMap, OldMap;
-    uint32 i, j, l;
-    uint32 LastLba, LastType, OldLen;
-    uint32 OldSize, NewSize;
+    PEXTENT_MAP Map;
+    uint32 i, j;
+    uint32 LastLba, LastType, OldLen, CurLba, CurType, CurLength;
     uint32 LBS = Vcb->SectorSize;
     uint32 MaxExtentLength = ALIGN_DOWN_BY(UDF_EXTENT_LENGTH_MASK, LBS);
 
@@ -3170,104 +3177,60 @@ void __fastcall UDFPackMapping(IN PVCB Vcb,
     AdPrint(("Pack ExtInfo %x, Mapping %x\n", ExtInfo, ExtInfo->Mapping));
     AdPrint(("  Length %x\n", ExtInfo->Length));
 
-    OldMap = ExtInfo->Mapping;
-    LastLba = OldMap[0].extLocation;
-    OldLen = (OldMap[0].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
-    LastType = OldMap[0].extLength >> 30;
-    OldSize = NewSize = UDFGetMappingLength(OldMap);
+    Map = ExtInfo->Mapping;
+    if (!Map || !Map[0].extLength)
+        return;
+
+    UDFInvalidateExtentCache(Map);
 #ifdef UDF_DBG
-    check_size = UDFGetExtentLength(ExtInfo->Mapping);
+    check_size = UDFGetExtentLength(Map);
     ASSERT(!(check_size & (Vcb->SectorSize - 1)));
 #endif //UDF_DBG
 
-    l = OldMap[0].extLength & UDF_EXTENT_LENGTH_MASK;
-    // calculate required length
-    for (i = 1; OldMap[i].extLength; i++)
-    {
-        if ((LastType == (OldMap[i].extLength >> 30)) &&
-            ((OldMap[i].extLocation == LastLba + OldLen) ||
-             (!OldMap[i].extLocation && !LastLba &&
-              (LastType == EXTENT_NOT_RECORDED_NOT_ALLOCATED))) &&
-            (l + (OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK) <= MaxExtentLength))
-        {
-            // we can pack two blocks in one
-            l += OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK;
-            NewSize -= sizeof(EXTENT_MAP);
-        }
-        else
-        {
-            l = OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK;
-        }
-        LastLba = OldMap[i].extLocation;
-        LastType = OldMap[i].extLength >> 30;
-        OldLen = (OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
-    }
-    // no changes ?
-    if (OldSize <= (NewSize + PACK_MAPPING_THRESHOLD))
-    {
-        if (OldSize == NewSize)
-            return;
-        if (NewSize >= PACK_MAPPING_THRESHOLD)
-            return;
-    }
-    AdPrint(("Pack ExtInfo %x, Mapping %x, realloc\n", ExtInfo, ExtInfo->Mapping));
-    NewMap = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool, NewSize, MEM_EXTMAP_TAG);
-    // can't alloc ?
-    if (!NewMap)
-        return;
-    // Ok, lets pack it...
+    LastLba = Map[0].extLocation;
+    LastType = Map[0].extLength >> 30;
+    OldLen = (Map[0].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
     j = 0;
-    NewMap[0] = OldMap[0];
-    LastLba = OldMap[0].extLocation;
-    OldLen = (OldMap[0].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
-    LastType = OldMap[0].extLength >> 30;
-    for (i = 1; OldMap[i].extLength; i++)
+    for (i = 1; Map[i].extLength; i++)
     {
-
         ExtPrint(("oShExt: type %x, loc %x, len %x\n",
-                  OldMap[i].extLength >> 30,
-                  OldMap[i].extLocation,
-                  OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK));
+                  Map[i].extLength >> 30,
+                  Map[i].extLocation,
+                  Map[i].extLength & UDF_EXTENT_LENGTH_MASK));
 
-        if ((LastType == (OldMap[i].extLength >> 30)) &&
-            ((OldMap[i].extLocation == LastLba + OldLen) ||
-             (!OldMap[i].extLocation && !LastLba &&
+        CurType = Map[i].extLength >> 30;
+        CurLength = Map[i].extLength & UDF_EXTENT_LENGTH_MASK;
+        CurLba = Map[i].extLocation;
+        if ((LastType == CurType) &&
+            ((CurLba == LastLba + OldLen) ||
+             (!CurLba && !LastLba &&
               (LastType == EXTENT_NOT_RECORDED_NOT_ALLOCATED))) &&
-            ((NewMap[j].extLength & UDF_EXTENT_LENGTH_MASK) +
-                 (OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK) <=
-             MaxExtentLength))
+            ((Map[j].extLength & UDF_EXTENT_LENGTH_MASK) + CurLength <= MaxExtentLength))
         {
-            NewMap[j].extLength += OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK;
+            Map[j].extLength += CurLength;
         }
         else
         {
             j++;
-            NewMap[j] = OldMap[i];
+            if (j != i)
+                Map[j] = Map[i];
         }
 
-        ExtPrint(("nShExt: type %x, loc %x, len %x\n",
-                  NewMap[j].extLength >> 30,
-                  NewMap[j].extLocation,
-                  NewMap[j].extLength & UDF_EXTENT_LENGTH_MASK));
+        LastLba = CurLba;
+        LastType = CurType;
+        OldLen = CurLength >> Vcb->SectorShift;
 
-        LastLba = OldMap[i].extLocation;
-        LastType = OldMap[i].extLength >> 30;
-        OldLen = (OldMap[i].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
+        ExtPrint(("nShExt: type %x, loc %x, len %x\n",
+                  Map[j].extLength >> 30,
+                  Map[j].extLocation,
+                  Map[j].extLength & UDF_EXTENT_LENGTH_MASK));
     }
-    // write terminator
-    j++;
-    ASSERT(NewSize == (j + 1) * sizeof(EXTENT_MAP));
-    NewMap[j].extLength = NewMap[j].extLocation = 0;
+    Map[j + 1].extLength = Map[j + 1].extLocation = 0;
 
 #ifdef UDF_DBG
     ASSERT(check_size == UDFGetExtentLength(ExtInfo->Mapping));
-    ASSERT(check_size == UDFGetExtentLength(NewMap));
+    ASSERT(check_size == UDFGetExtentLength(Map));
 #endif
-
-    AdPrint(("Pack ExtInfo %x, NewMap %x, OldMap %x\n", ExtInfo, NewMap, OldMap));
-
-    ExtInfo->Mapping = NewMap;
-    MyFreePool__(OldMap);
 
     AdPrint(("Pack ExtInfo %x, Mapping %x\n", ExtInfo, ExtInfo->Mapping));
     AdPrint(("  Length %x\n", ExtInfo->Length));
@@ -3311,6 +3274,7 @@ __fastcall UDFUnPackMapping(IN PVCB Vcb,
     // record terminator
     ASSERT(NewMapping);
     RtlZeroMemory(&(NewMapping[j]), sizeof(EXTENT_MAP));
+    UDFInvalidateExtentCache(Mapping);
     MyFreePool__(Mapping);
     ExtInfo->Mapping = NewMapping;
 

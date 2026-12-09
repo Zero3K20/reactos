@@ -3467,7 +3467,10 @@ UDFCleanUpFile__(IN PVCB Vcb, IN PUDF_FILE_INFO FileInfo)
 
 #ifndef UDF_TRACK_ONDISK_ALLOCATION
             if (Dloc->DataLoc.Mapping)
+            {
+                UDFInvalidateExtentCache(Dloc->DataLoc.Mapping);
                 MyFreePool__(Dloc->DataLoc.Mapping);
+            }
             if (Dloc->AllocLoc.Mapping)
                 MyFreePool__(Dloc->AllocLoc.Mapping);
             if (Dloc->FELoc.Mapping)
@@ -3545,6 +3548,7 @@ UDFCleanUpFile__(IN PVCB Vcb, IN PUDF_FILE_INFO FileInfo)
                                             Dloc->DataLoc.Mapping,
                                             AS_FREE); // check if free
                 }
+                UDFInvalidateExtentCache(Dloc->DataLoc.Mapping);
                 MyFreePool__(Dloc->DataLoc.Mapping);
             }
 #endif //UDF_TRACK_ONDISK_ALLOCATION
@@ -4949,6 +4953,7 @@ RenameRetry:
     FileInfo2->RefCount = 0;
     FileInfo2->Dloc->LinkRefCount = 0;
     ASSERT(FileInfo2->Dloc->DataLoc.Mapping);
+    UDFInvalidateExtentCache(FileInfo2->Dloc->DataLoc.Mapping);
     FileInfo2->Dloc->DataLoc.Mapping[0].extLocation = 0;
     FileInfo2->Dloc->DataLoc.Mapping[0].extLength = 0;
 
@@ -5413,6 +5418,7 @@ UDFResizeFileUnordered__(IN PIRP_CONTEXT IrpContext,
                 }
                 MyFreePool__(FileInfo->Dloc->AllocLoc.Mapping);
             }
+            UDFInvalidateExtentCache(FileInfo->Dloc->DataLoc.Mapping);
             MyFreePool__(FileInfo->Dloc->DataLoc.Mapping);
             FileInfo->Dloc->AllocLoc.Mapping = NULL;
             FileInfo->Dloc->AllocLoc.Length = 0;
@@ -8079,6 +8085,7 @@ UDFRecordVATInternal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT int8 **OldOut,
             Vcb->Vat = (uint32 *)(New + Offset);
             Vcb->Vat = NULL;
         }
+        UDFInvalidateExtentCache(VatFileInfo->Dloc->DataLoc.Mapping);
         VatFileInfo->Dloc->FELoc.Mapping[0].extLocation =
             VatFileInfo->Dloc->DataLoc.Mapping[0].extLocation = Vcb->NWA + PacketOffset;
         VatFileInfo->Dloc->FELoc.Modified = TRUE;
@@ -8112,6 +8119,7 @@ UDFRecordVATInternal(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, OUT int8 **OldOut,
     }
 
     Mapping = VatFileInfo->Dloc->DataLoc.Mapping;
+    UDFInvalidateExtentCache(Mapping);
     off = 0;
     BS = Vcb->SectorSize;
     NWA = Vcb->NWA;

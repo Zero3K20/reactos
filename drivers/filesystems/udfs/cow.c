@@ -1489,6 +1489,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
 
     /* Switch the mapping; the new generation makes the next file entry
      * flush rebuild its allocation descriptors. */
+    UDFInvalidateExtentCache(map);
     dloc->DataLoc.Mapping = newMap;
     MyFreePool__(map);
     UDFPackMapping(Vcb, &dloc->DataLoc);
