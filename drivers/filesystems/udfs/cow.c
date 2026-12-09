@@ -1125,7 +1125,7 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
 {
     PUDF_COW cow;
     NTSTATUS status = STATUS_NOT_SUPPORTED;
-    UDF_COW_RUN main[UDF_COW_MAX_RUNS], mirror[UDF_COW_MAX_RUNS];
+    UDF_COW_RUN mainRunsArray[UDF_COW_MAX_RUNS], mirror[UDF_COW_MAX_RUNS];
     uint32 mainRuns = 0, mirrorRuns = 0;
     uint32 i, u, ref, align, adSize;
     int8 *sector = NULL;
@@ -1153,14 +1153,15 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     }
     cow->Duplicated = (Vcb->MetadataFlags & UDF_METADATA_DUPLICATED) != 0;
     cow->SectorShift = Vcb->SectorShift;
-    if (!CowBuildRuns(Vcb, Vcb->MetadataFileInfo, main, &mainRuns) ||
+    if (!CowBuildRuns(Vcb, Vcb->MetadataFileInfo, mainRunsArray, &mainRuns) ||
         (cow->Duplicated
              ? !CowBuildRuns(Vcb, Vcb->MetadataMirrorFileInfo, mirror, &mirrorRuns)
              : Vcb->MetadataMirrorFileInfo->Dloc->FileEntryLen + mainRuns * sizeof(LONG_AD) >
                    Vcb->SectorSize))
         goto fail;
     cow->MetadataBlocks = Vcb->MetadataBitCount;
-    if (main[mainRuns - 1].Lbn + main[mainRuns - 1].Blocks < cow->MetadataBlocks)
+    if (mainRunsArray[mainRuns - 1].Lbn + mainRunsArray[mainRuns - 1].Blocks <
+        cow->MetadataBlocks)
         goto fail;
     cow->UnitBlocks = UDF_COW_UNIT_BLOCKS;
     cow->UnitBytes = UDF_COW_UNIT_BLOCKS << Vcb->SectorShift;
@@ -1169,7 +1170,7 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
     cow->Limit = CowPickLimit(Vcb, cow, MinLimit);
     UDFReleaseResource(&(Vcb->BitMapResource1));
-    if (!CowSplitRuns(main, &mainRuns, cow->Limit) ||
+    if (!CowSplitRuns(mainRunsArray, &mainRuns, cow->Limit) ||
         (cow->Duplicated && !CowSplitRuns(mirror, &mirrorRuns, cow->Limit)))
         goto fail;
     adSize = (((PFILE_ENTRY)Vcb->MetadataFileInfo->Dloc->FileEntry)->icbTag.flags &
@@ -1202,7 +1203,7 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     align = Vcb->MetadataAlignUnit ? Vcb->MetadataAlignUnit : 1;
     for (i = 0; i < mainRuns + (cow->Duplicated ? mirrorRuns : 0); i++)
     {
-        PUDF_COW_RUN run = i < mainRuns ? &main[i] : &mirror[i - mainRuns];
+        PUDF_COW_RUN run = i < mainRuns ? &mainRunsArray[i] : &mirror[i - mainRuns];
         if (run->Lbn >= cow->Limit)
             continue;
         status = UDFAllocAlignedRun(IrpContext,
@@ -1217,7 +1218,7 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
         cow->AltBlocks += run->Blocks;
     }
 
-    status = CowBuildMapPair(Vcb, main, mainRuns, cow->MainMap);
+    status = CowBuildMapPair(Vcb, mainRunsArray, mainRuns, cow->MainMap);
     if (!NT_SUCCESS(status))
         goto fail;
     if (cow->Duplicated)
@@ -1325,7 +1326,7 @@ UDFCowMetadataLimit(IN PVCB Vcb)
 static BOOLEAN
 CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
 {
-    UDF_COW_RUN main[UDF_COW_MAX_RUNS], mirror[UDF_COW_MAX_RUNS];
+    UDF_COW_RUN mainRunsArray[UDF_COW_MAX_RUNS], mirror[UDF_COW_MAX_RUNS];
     UDF_EXTENT_TREE maps[2 * UDF_COW_MAX_RUNS];
     UDF_EXTENT_TREE newMain[2], newMirror[2];
     uint32 mainRuns = 0, mirrorRuns = 0, limit, i, mapCount = 0, adSize, added = 0;
@@ -1348,7 +1349,7 @@ CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
         goto done;
 
     CowLock(Vcb, FALSE);
-    ok = CowTreesToRuns(Cow, Cow->MainMap, main, &mainRuns) &&
+    ok = CowTreesToRuns(Cow, Cow->MainMap, mainRunsArray, &mainRuns) &&
          (!Cow->Duplicated || CowTreesToRuns(Cow, Cow->MirrorMap, mirror, &mirrorRuns));
     CowUnlock(Vcb);
     if (!ok)
@@ -1358,7 +1359,7 @@ CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
     }
     ok = FALSE;
 
-    if (!CowSplitRuns(main, &mainRuns, limit) ||
+    if (!CowSplitRuns(mainRunsArray, &mainRuns, limit) ||
         (Cow->Duplicated && !CowSplitRuns(mirror, &mirrorRuns, limit)) ||
         Cow->AltMapCount + mainRuns + mirrorRuns > 2 * UDF_COW_MAX_RUNS)
         goto done;
@@ -1377,7 +1378,7 @@ CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
 
     for (i = 0; i < mainRuns + (Cow->Duplicated ? mirrorRuns : 0); i++)
     {
-        PUDF_COW_RUN run = i < mainRuns ? &main[i] : &mirror[i - mainRuns];
+        PUDF_COW_RUN run = i < mainRuns ? &mainRunsArray[i] : &mirror[i - mainRuns];
         uint32 align = Vcb->MetadataAlignUnit ? Vcb->MetadataAlignUnit : 1;
         if (run->Lbn < Cow->Limit || run->Lbn >= limit)
             continue;
@@ -1391,7 +1392,7 @@ CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
             goto done;
     }
 
-    status = CowBuildMapPair(Vcb, main, mainRuns, newMain);
+    status = CowBuildMapPair(Vcb, mainRunsArray, mainRuns, newMain);
     if (!NT_SUCCESS(status))
         goto done;
     if (Cow->Duplicated)
