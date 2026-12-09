@@ -993,7 +993,6 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     NTSTATUS status = STATUS_NOT_SUPPORTED;
     uint32 i, u, ref, align, adSize;
     int8 *sector = NULL;
-    PEXTENT_MAP altMap = NULL;
     HANDLE thread;
     BOOLEAN bitmapUsable;
 
@@ -1070,19 +1069,9 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
                                     run->Blocks,
                                     align,
                                     &run->Lba[1],
-                                    &altMap);
+                                    &cow->AltMaps[cow->AltMapCount]);
         if (!NT_SUCCESS(status))
             goto fail;
-        status = UDFExtentTreeFromMapping(altMap, &cow->AltMaps[cow->AltMapCount]);
-        if (!NT_SUCCESS(status))
-        {
-            UDFMarkSpaceAsXXX(Vcb, 0, altMap, AS_DISCARDED);
-            MyFreePool__(altMap);
-            altMap = NULL;
-            goto fail;
-        }
-        MyFreePool__(altMap);
-        altMap = NULL;
         cow->AltMapCount++;
         cow->AltBlocks += run->Blocks;
     }
@@ -1139,11 +1128,6 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     return STATUS_SUCCESS;
 
 fail:
-    if (altMap)
-    {
-        UDFMarkSpaceAsXXX(Vcb, 0, altMap, AS_DISCARDED);
-        MyFreePool__(altMap);
-    }
     for (i = 0; i < cow->AltMapCount; i++)
         UDFMarkExtentTreeSpace(Vcb, &cow->AltMaps[i], AS_DISCARDED);
     if (sector)
@@ -1192,9 +1176,9 @@ CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
     int8 *sector;
     BOOLEAN ok = FALSE;
     NTSTATUS status;
-    PEXTENT_MAP map;
 
-    RtlZeroMemory(maps, sizeof(maps));
+    for (i = 0; i < RTL_NUMBER_OF(maps); i++)
+        UDFExtentTreeInitialize(&maps[i]);
 
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
     limit = CowPickLimit(Vcb, Cow, Want);
@@ -1232,17 +1216,9 @@ CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
         uint32 align = Vcb->MetadataAlignUnit ? Vcb->MetadataAlignUnit : 1;
         if (run->Lbn < Cow->Limit || run->Lbn >= limit)
             continue;
-        status = UDFAllocAlignedRun(IrpContext, Vcb, run->Blocks, align, &run->Lba[1], &map);
+        status = UDFAllocAlignedRun(IrpContext, Vcb, run->Blocks, align, &run->Lba[1], &maps[mapCount]);
         if (!NT_SUCCESS(status))
             goto done;
-        status = UDFExtentTreeFromMapping(map, &maps[mapCount]);
-        if (!NT_SUCCESS(status))
-        {
-            UDFMarkSpaceAsXXX(Vcb, 0, map, AS_DISCARDED);
-            MyFreePool__(map);
-            goto done;
-        }
-        MyFreePool__(map);
         mapCount++;
         added += run->Blocks;
         if (Cow->AltOnDisk && Cow->BitmapUsable &&

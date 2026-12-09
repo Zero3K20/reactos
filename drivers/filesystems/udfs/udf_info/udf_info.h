@@ -393,7 +393,7 @@ UDFAllocAlignedRun(IN PIRP_CONTEXT IrpContext,
                    IN uint32 Blocks,
                    IN uint32 Align,
                    OUT uint32 *Lba,
-                   OUT PEXTENT_MAP *Map);
+                   OUT PUDF_EXTENT_TREE Map);
 
 // return length of bit-chain starting from Offs bit
 SIZE_T

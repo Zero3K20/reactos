@@ -531,21 +531,21 @@ UDFAllocAlignedMetadataRun(IN PIRP_CONTEXT IrpContext,
 }
 
 /* One aligned run of Blocks in the metadata's physical partition, for the
- * second copy-on-write region. Map receives the allocation to free later. */
+ * second copy-on-write region. Map receives the allocation tree to free later. */
 NTSTATUS
 UDFAllocAlignedRun(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN uint32 Blocks,
                    IN uint32 Align,
                    OUT uint32 *Lba,
-                   OUT PEXTENT_MAP *Map)
+                   OUT PUDF_EXTENT_TREE Map)
 {
     UDF_METADATA_GROWTH_PROFILE profile;
     EXTENT_INFO run;
     NTSTATUS status;
 
     RtlZeroMemory(&profile, sizeof(profile));
-    *Map = NULL;
+    UDFExtentTreeInitialize(Map);
     status = UDFAllocAlignedMetadataRun(IrpContext,
                                         Vcb,
                                         Blocks,
@@ -555,10 +555,24 @@ UDFAllocAlignedRun(IN PIRP_CONTEXT IrpContext,
                                         &run,
                                         Lba,
                                         &profile);
-    if (NT_SUCCESS(status) && !run.Mapping)
+    if (NT_SUCCESS(status) && (!run.Mapping || run.Mapping == UDF_NO_EXTENT_MAP))
         status = STATUS_DISK_FULL;
     if (NT_SUCCESS(status))
-        *Map = run.Mapping;
+    {
+        status = UDFExtentTreeFromMapping(run.Mapping, Map);
+        if (NT_SUCCESS(status))
+        {
+            MyFreePool__(run.Mapping);
+            return status;
+        }
+    }
+
+    if (run.Mapping && run.Mapping != UDF_NO_EXTENT_MAP)
+    {
+        UDFMarkSpaceAsXXX(Vcb, 0, run.Mapping, AS_DISCARDED);
+        MyFreePool__(run.Mapping);
+    }
+    UDFExtentTreeDestroy(Map);
     return status;
 }
 
