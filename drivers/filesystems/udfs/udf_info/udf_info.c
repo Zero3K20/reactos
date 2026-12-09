@@ -4128,6 +4128,7 @@ UDFCreateFile__(IN PIRP_CONTEXT IrpContext,
         // mark file as 'deleted' for now
         DirNdx->FileCharacteristics = FILE_DELETED;
         FileInfo->FileIdent->fileCharacteristics |= FILE_DELETED;
+        UDFInvalidateExtentCache(FileInfo->Dloc->DataLoc.Mapping);
         FileInfo->Dloc->DataLoc.Mapping = UDFExtentToMapping(&(FileInfo->Dloc->FELoc.Mapping[0]));
         if (!(FileInfo->Dloc->DataLoc.Mapping))
         {
@@ -5388,6 +5389,7 @@ UDFResizeFileUnordered__(IN PIRP_CONTEXT IrpContext,
                     Vcb->SectorSize)
                 {
                     BrutePoint();
+                    UDFInvalidateExtentCache(FileInfo->Dloc->DataLoc.Mapping);
                     FileInfo->Dloc->DataLoc.Mapping[0].extLength -= Vcb->SectorSize;
                     FileInfo->Dloc->DataLoc.Mapping[0].extLocation += 1;
                     goto mark_data_map_0;
@@ -7663,6 +7665,7 @@ UDFCreateRootFile__(IN PIRP_CONTEXT IrpContext,
     FEicb.extLocation.partitionReferenceNum = (uint16)PartNum;
     RtlZeroMemory(&(FEicb.impUse), sizeof(FEicb.impUse));
 
+    UDFInvalidateExtentCache(FileInfo->Dloc->DataLoc.Mapping);
     FileInfo->Dloc->DataLoc.Mapping = UDFExtentToMapping(&(FileInfo->Dloc->FELoc.Mapping[0]));
     if (!(FileInfo->Dloc->DataLoc.Mapping))
         return STATUS_INSUFFICIENT_RESOURCES;

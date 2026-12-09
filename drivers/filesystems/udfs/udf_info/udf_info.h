@@ -68,6 +68,9 @@ UDFReadExtentLocation(IN PVCB Vcb,
 int64
 UDFGetExtentLength(IN PEXTENT_MAP Extent); // Extent array
 
+int64
+UDFGetCachedExtentLength(IN PEXTENT_MAP Extent);
+
 // convert compressed Unicode to standard
 VOID
 UDFDecompressUnicode(IN OUT PUNICODE_STRING UName,
@@ -995,7 +998,7 @@ UDFGetDirIndexByFileInfo(IN PUDF_FILE_INFO FileInfo);
 /*int64 UDFGetFileAllocationSize(IN PVCB Vcb,
                                   IN PUDF_FILE_INFO FileInfo);*/
 #define UDFGetFileAllocationSize(Vcb, FileInfo)                                                    \
-    (((FileInfo)->Dloc->DataLoc.Mapping) ? UDFGetExtentLength((FileInfo)->Dloc->DataLoc.Mapping)   \
+    (((FileInfo)->Dloc->DataLoc.Mapping) ? UDFGetCachedExtentLength((FileInfo)->Dloc->DataLoc.Mapping) \
                                          : Vcb->SectorSize)
 // check if the directory is empty
 BOOLEAN

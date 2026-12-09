@@ -27,6 +27,10 @@ typedef struct _UDF_EXT_CACHE_ENTRY
     PEXTENT_MAP Map;
     uint32 AnchorIndex[4];
     uint32 AnchorBlock[4];
+    int64 TotalLength;
+    ULONG Generation;
+    BOOLEAN AnchorsValid;
+    BOOLEAN TotalLengthValid;
     LONG Lock;
 } UDF_EXT_CACHE_ENTRY, *PUDF_EXT_CACHE_ENTRY;
 
@@ -44,7 +48,12 @@ UDFInvalidateExtentCache(IN PEXTENT_MAP Map)
     while (InterlockedCompareExchange(&Entry->Lock, 1, 0) != 0)
         ;
     if (Entry->Map == Map)
+    {
         Entry->Map = NULL;
+        Entry->AnchorsValid = FALSE;
+        Entry->TotalLengthValid = FALSE;
+        Entry->Generation++;
+    }
     InterlockedExchange(&Entry->Lock, 0);
 }
 
@@ -120,9 +129,12 @@ UDFExtentOffsetToLba(IN PVCB Vcb,
     {
         if (CacheEntry->Map == BaseExtent)
         {
-            RtlCopyMemory(AnchorIndex, CacheEntry->AnchorIndex, sizeof(AnchorIndex));
-            RtlCopyMemory(AnchorBlock, CacheEntry->AnchorBlock, sizeof(AnchorBlock));
-            CacheHit = TRUE;
+            if (CacheEntry->AnchorsValid)
+            {
+                RtlCopyMemory(AnchorIndex, CacheEntry->AnchorIndex, sizeof(AnchorIndex));
+                RtlCopyMemory(AnchorBlock, CacheEntry->AnchorBlock, sizeof(AnchorBlock));
+                CacheHit = TRUE;
+            }
         }
         InterlockedExchange(&CacheEntry->Lock, 0);
     }
@@ -170,9 +182,15 @@ UDFExtentOffsetToLba(IN PVCB Vcb,
         UDFBuildExtentCache(BaseExtent, BSh, AnchorIndex, AnchorBlock) &&
         InterlockedCompareExchange(&CacheEntry->Lock, 1, 0) == 0)
     {
+        if (CacheEntry->Map != BaseExtent)
+        {
+            CacheEntry->Generation++;
+            CacheEntry->TotalLengthValid = FALSE;
+        }
         RtlCopyMemory(CacheEntry->AnchorIndex, AnchorIndex, sizeof(AnchorIndex));
         RtlCopyMemory(CacheEntry->AnchorBlock, AnchorBlock, sizeof(AnchorBlock));
         CacheEntry->Map = BaseExtent;
+        CacheEntry->AnchorsValid = TRUE;
         InterlockedExchange(&CacheEntry->Lock, 0);
     }
 
@@ -436,6 +454,49 @@ UDFGetExtentLength(IN PEXTENT_MAP Extent // Extent array
     return i;
 } // UDFGetExtentLength()
 
+int64
+UDFGetCachedExtentLength(IN PEXTENT_MAP Extent)
+{
+    PUDF_EXT_CACHE_ENTRY Entry;
+    ULONG Generation;
+    int64 Length;
+
+    if (!Extent)
+        return 0;
+
+    Entry = &g_ExtCache[((ULONG_PTR)Extent >> 4) & (EXT_CACHE_SLOTS - 1)];
+    while (InterlockedCompareExchange(&Entry->Lock, 1, 0) != 0)
+        ;
+    if (Entry->Map == Extent && Entry->TotalLengthValid)
+    {
+        Length = Entry->TotalLength;
+        InterlockedExchange(&Entry->Lock, 0);
+        return Length;
+    }
+    Generation = Entry->Generation;
+    InterlockedExchange(&Entry->Lock, 0);
+
+    Length = UDFGetExtentLength(Extent);
+
+    while (InterlockedCompareExchange(&Entry->Lock, 1, 0) != 0)
+        ;
+    if (Entry->Generation == Generation)
+    {
+        if (Entry->Map != Extent)
+        {
+            Entry->Generation++;
+            Entry->Map = Extent;
+            Entry->AnchorsValid = FALSE;
+            RtlZeroMemory(Entry->AnchorIndex, sizeof(Entry->AnchorIndex));
+            RtlZeroMemory(Entry->AnchorBlock, sizeof(Entry->AnchorBlock));
+        }
+        Entry->TotalLength = Length;
+        Entry->TotalLengthValid = TRUE;
+    }
+    InterlockedExchange(&Entry->Lock, 0);
+    return Length;
+} // end UDFGetCachedExtentLength()
+
 /*
     This routine appends Zero-terminator to single Extent-entry.
     Such operation makes it compatible with other internal routines
@@ -510,6 +571,7 @@ __fastcall UDFMergeMappings(IN PEXTENT_MAP Extent, IN PEXTENT_MAP Extent2)
     {
         return Extent;
     }
+    UDFInvalidateExtentCache(Extent);
     if (MyReallocPool__((int8 *)Extent, len, (int8 **)(&NewExt), len + len2 - sizeof(EXTENT_MAP)))
     {
         RtlCopyMemory(((int8 *)NewExt) + len - sizeof(EXTENT_MAP), (int8 *)Extent2, len2);

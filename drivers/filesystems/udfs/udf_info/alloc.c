@@ -814,6 +814,8 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     Vcb->MetadataMirrorFileInfo->Dloc->AllocLoc.Modified = TRUE;
     UDFSetFileSize(Vcb->MetadataFileInfo, ((int64)newBlocks) << Vcb->SectorShift);
     UDFSetFileSize(Vcb->MetadataMirrorFileInfo, ((int64)newBlocks) << Vcb->SectorShift);
+    UDFInvalidateExtentCache(oldMainMap);
+    UDFInvalidateExtentCache(oldMirrorMap);
     MyFreePool__(oldMainMap);
     MyFreePool__(oldMirrorMap);
     mainMap = mirrorMap = NULL;
