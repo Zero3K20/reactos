@@ -1388,14 +1388,22 @@ UDFFindDloc(IN PVCB Vcb, IN uint32 Lba)
 {
     ULONG Low = 0;
     ULONG High = Vcb->DlocLbaCount;
+    ULONG Index;
 
     if (!Vcb->DlocList || !Vcb->DlocLbaIndex || !Lba)
         return -1;
 
+    if (Vcb->DlocLookupHint && Vcb->DlocLookupHint <= Vcb->DlocCount)
+    {
+        Index = Vcb->DlocLookupHint - 1;
+        if (Vcb->DlocList[Index].Dloc && Vcb->DlocList[Index].Lba == Lba)
+            return (LONG)Index;
+    }
+
     while (Low < High)
     {
         ULONG Mid = Low + (High - Low) / 2;
-        ULONG Index = Vcb->DlocLbaIndex[Mid];
+        Index = Vcb->DlocLbaIndex[Mid];
 
         if (Vcb->DlocList[Index].Lba < Lba)
             Low = Mid + 1;
@@ -1404,7 +1412,11 @@ UDFFindDloc(IN PVCB Vcb, IN uint32 Lba)
     }
 
     if (Low < Vcb->DlocLbaCount && Vcb->DlocList[Vcb->DlocLbaIndex[Low]].Lba == Lba)
-        return Vcb->DlocLbaIndex[Low];
+    {
+        Index = Vcb->DlocLbaIndex[Low];
+        Vcb->DlocLookupHint = Index + 1;
+        return (LONG)Index;
+    }
     return -1;
 } // end UDFFindDloc()
 
@@ -1510,6 +1522,7 @@ UDFFindFreeDloc(IN PVCB Vcb, IN uint32 Lba)
         Vcb->DlocLbaCount = 0;
         Vcb->DlocCount = DLOC_LIST_GRANULARITY;
         Vcb->DlocFreeHint = 0;
+        Vcb->DlocLookupHint = 0;
     }
     /* DlocResource protects this lower bound. Retain first-free selection,
      * but do not rescan the occupied prefix. Store advances the hint only
@@ -1776,6 +1789,7 @@ UDFReleaseDlocList(IN PVCB Vcb)
     Vcb->DlocCount = 0;
     Vcb->DlocFreeHint = 0;
     Vcb->DlocLbaCount = 0;
+    Vcb->DlocLookupHint = 0;
     UDFReleaseResource(&(Vcb->DlocResource));
 } // end UDFReleaseDlocList()
 

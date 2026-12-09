@@ -885,6 +885,7 @@ struct VCB
     ULONG DlocFreeHint; // all earlier slots are occupied
     PULONG DlocLbaIndex;
     ULONG DlocLbaCount;
+    ULONG DlocLookupHint; // one-based DlocList index of the last successful LBA lookup
     // FS compatibility
     BOOLEAN LowFreeSpace;
     enum UDFFSD_MEDIA_TYPE MediaTypeEx;
