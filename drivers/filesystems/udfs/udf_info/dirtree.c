@@ -771,7 +771,7 @@ UDFIndexDirectory(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN OUT PUDF_FILE_INFO
             BrutePoint();
             FileId->fileCharacteristics |= FILE_DELETED;
         }
-#endif // UDF_CHECK_DISK_ALLOCATION                                                                \
+#endif // UDF_CHECK_DISK_ALLOCATION
     //        prevOffset = Offset;
         Offset += DirNdx->Length;
         FileId = (PFILE_IDENT_DESC)(((int8 *)FileId) + DirNdx->Length);
