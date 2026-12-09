@@ -1497,7 +1497,7 @@ UDFBuildExtAllocDescs(IN PIRP_CONTEXT IrpContext,
                       IN OUT PUDF_FILE_INFO FileInfo)
 {
     uint32 i, j, len = 0, ac, len2, tagLba = 0, previousTagLba = 0;
-    uint32 LBS = Vcb->LBlockSize, LBSh = Vcb->BlockSizeBits;
+    uint32 LBS = Vcb->SectorSize, LBSh = Vcb->SectorShift;
     uint32 bufferOffset, bufferCapacity, newLength, tagLength = 0;
     PEXTENT_MAP Extent = NULL;
     PUDF_DATA_EXTENT_INFO AllocExtent = &FileInfo->Dloc->AllocLoc;
