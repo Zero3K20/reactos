@@ -566,17 +566,17 @@ static NTSTATUS
 UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 RequestedBlocks)
 {
     uint32 unit, align, grow, preferredGrow, minGrow, maxGrow, nextGrow, fallbacks = 0;
-    uint32 oldBlocks, newBlocks, oldMapBytes;
+    uint32 oldBlocks, newBlocks;
     uint32 newBitmapBytes, physStart, physEnd, candidate, mirrorCandidate, i;
     uint32 mainMapBytes, mirrorMapBytes;
     BOOLEAN duplicate;
     PCHAR newBitmap = NULL;
     PCHAR newPendingAlloc = NULL;
     int8 *zeroBuffer = NULL;
-    PEXTENT_MAP mainMap = NULL, mirrorMap = NULL;
-    PEXTENT_MAP oldMainMap = NULL, oldMirrorMap = NULL;
+    PUDF_EXTENT_NODE mainNode, mirrorNode;
     UDF_DATA_EXTENT_INFO newMain = {0}, newMirror = {0};
     EXTENT_INFO physical, physicalMirror;
+    EXTENT_AD newExtent;
     SIZE_T written;
     NTSTATUS status = STATUS_DISK_FULL;
     UDF_METADATA_GROWTH_PROFILE profile;
@@ -594,30 +594,32 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
         oldBlocks != (uint32)(UDFGetFileSize(Vcb->MetadataMirrorFileInfo) >> Vcb->SectorShift))
         return STATUS_FILE_CORRUPT_ERROR;
 
-    oldMainMap = UDFDataExtentToMapping(&Vcb->MetadataFileInfo->Dloc->DataLoc);
-    oldMirrorMap = UDFDataExtentToMapping(&Vcb->MetadataMirrorFileInfo->Dloc->DataLoc);
     mainMapBytes = UDFDataExtentMappingLength(&Vcb->MetadataFileInfo->Dloc->DataLoc);
     mirrorMapBytes = UDFDataExtentMappingLength(&Vcb->MetadataMirrorFileInfo->Dloc->DataLoc);
-    if (!oldMainMap || !oldMirrorMap)
-    {
-        status = STATUS_INSUFFICIENT_RESOURCES;
-        goto cleanup;
-    }
     if (!mainMapBytes || mirrorMapBytes != mainMapBytes)
     {
         status = STATUS_NOT_SUPPORTED;
         goto cleanup;
     }
-    for (i = 0; i < mainMapBytes / sizeof(EXTENT_MAP); i++)
+    mainNode = UDFExtentTreeFirst(&Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping);
+    mirrorNode = UDFExtentTreeFirst(&Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping);
+    while (mainNode && mirrorNode)
     {
-        if (oldMainMap[i].extLength != oldMirrorMap[i].extLength ||
-            (duplicate && oldMainMap[i].extLength &&
-             oldMainMap[i].extLocation == oldMirrorMap[i].extLocation) ||
-            (!duplicate && oldMainMap[i].extLocation != oldMirrorMap[i].extLocation))
+        if (mainNode->Extent.extLength != mirrorNode->Extent.extLength ||
+            (duplicate && mainNode->Extent.extLength &&
+             mainNode->Extent.extLocation == mirrorNode->Extent.extLocation) ||
+            (!duplicate && mainNode->Extent.extLocation != mirrorNode->Extent.extLocation))
         {
             status = STATUS_NOT_SUPPORTED;
             goto cleanup;
         }
+        mainNode = UDFExtentTreeNext(mainNode);
+        mirrorNode = UDFExtentTreeNext(mirrorNode);
+    }
+    if (mainNode || mirrorNode)
+    {
+        status = STATUS_NOT_SUPPORTED;
+        goto cleanup;
     }
 
     unit = Vcb->MetadataAllocUnit ? Vcb->MetadataAllocUnit : 1;
@@ -664,13 +666,7 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     newBitmap = (PCHAR)DbgAllocatePool(NonPagedPool, newBitmapBytes);
     newPendingAlloc = (PCHAR)DbgAllocatePool(NonPagedPool, newBitmapBytes);
     zeroBuffer = (int8 *)DbgAllocatePool(NonPagedPool, Vcb->SectorSize * 8);
-    mainMap = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool,
-                                               mainMapBytes + sizeof(EXTENT_MAP),
-                                               MEM_EXTMAP_TAG);
-    mirrorMap = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool,
-                                                 mirrorMapBytes + sizeof(EXTENT_MAP),
-                                                 MEM_EXTMAP_TAG);
-    if (!newBitmap || !newPendingAlloc || !zeroBuffer || !mainMap || !mirrorMap)
+    if (!newBitmap || !newPendingAlloc || !zeroBuffer)
     {
         status = STATUS_INSUFFICIENT_RESOURCES;
         goto cleanup;
@@ -824,22 +820,22 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     }
     profile.ZeroTicks += KeQueryPerformanceCounter(NULL).QuadPart - phaseStart.QuadPart;
 
-    RtlCopyMemory(mainMap, oldMainMap, mainMapBytes - sizeof(EXTENT_MAP));
-    RtlCopyMemory(mirrorMap, oldMirrorMap, mirrorMapBytes - sizeof(EXTENT_MAP));
-    oldMapBytes = mainMapBytes - sizeof(EXTENT_MAP);
-    mainMap[oldMapBytes / sizeof(EXTENT_MAP)].extLocation = candidate;
-    mainMap[oldMapBytes / sizeof(EXTENT_MAP)].extLength = grow << Vcb->SectorShift;
-    mirrorMap[oldMapBytes / sizeof(EXTENT_MAP)] = mainMap[oldMapBytes / sizeof(EXTENT_MAP)];
-    mirrorMap[oldMapBytes / sizeof(EXTENT_MAP)].extLocation = mirrorCandidate;
-    RtlZeroMemory((int8 *)mainMap + mainMapBytes, sizeof(EXTENT_MAP));
-    RtlZeroMemory((int8 *)mirrorMap + mirrorMapBytes, sizeof(EXTENT_MAP));
+    status = UDFDataExtentClone(&newMain, &Vcb->MetadataFileInfo->Dloc->DataLoc);
+    if (!NT_SUCCESS(status))
+        goto release_physical;
+    status = UDFDataExtentClone(&newMirror, &Vcb->MetadataMirrorFileInfo->Dloc->DataLoc);
+    if (!NT_SUCCESS(status))
+        goto release_physical;
+    newExtent.extLocation = candidate;
+    newExtent.extLength = grow << Vcb->SectorShift;
+    status = UDFDataExtentAppend(&newMain, &newExtent);
+    if (!NT_SUCCESS(status))
+        goto release_physical;
+    newExtent.extLocation = mirrorCandidate;
+    status = UDFDataExtentAppend(&newMirror, &newExtent);
+    if (!NT_SUCCESS(status))
+        goto release_physical;
 
-    status = UDFDataExtentSetMapping(&newMain, mainMap);
-    if (!NT_SUCCESS(status))
-        goto release_physical;
-    status = UDFDataExtentSetMapping(&newMirror, mirrorMap);
-    if (!NT_SUCCESS(status))
-        goto release_physical;
     UDFDataExtentDestroy(&Vcb->MetadataFileInfo->Dloc->DataLoc);
     UDFDataExtentDestroy(&Vcb->MetadataMirrorFileInfo->Dloc->DataLoc);
     Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping = newMain.Mapping;
@@ -854,7 +850,6 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     Vcb->MetadataMirrorFileInfo->Dloc->AllocLoc.Modified = TRUE;
     UDFSetFileSize(Vcb->MetadataFileInfo, ((int64)newBlocks) << Vcb->SectorShift);
     UDFSetFileSize(Vcb->MetadataMirrorFileInfo, ((int64)newBlocks) << Vcb->SectorShift);
-    mainMap = mirrorMap = NULL;
     MyFreePool__(physical.Mapping);
     physical.Mapping = NULL;
     if (physicalMirror.Mapping)
@@ -960,14 +955,6 @@ cleanup:
         DbgFreePool(newPendingAlloc);
     if (zeroBuffer)
         DbgFreePool(zeroBuffer);
-    if (mainMap)
-        MyFreePool__(mainMap);
-    if (mirrorMap)
-        MyFreePool__(mirrorMap);
-    if (oldMainMap)
-        MyFreePool__(oldMainMap);
-    if (oldMirrorMap)
-        MyFreePool__(oldMirrorMap);
     UDFDataExtentDestroy(&newMain);
     UDFDataExtentDestroy(&newMirror);
     return status;
