@@ -620,7 +620,6 @@ UDFDataExtentClone(OUT PUDF_DATA_EXTENT_INFO Destination, IN PUDF_DATA_EXTENT_IN
 {
     UDF_EXTENT_TREE NewTree;
     PUDF_EXTENT_NODE Node, Copy;
-    NTSTATUS Status;
 
     if (!Destination || !Source)
         return STATUS_INVALID_PARAMETER;
