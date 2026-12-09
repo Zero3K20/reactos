@@ -4262,7 +4262,7 @@ UDFMarkDataExtentNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,
     {
         Next = UDFExtentTreeNext(AllocNode);
         UDFExtentTreeRemove(&AllocTree, AllocNode);
-        if (AllocNode->LogicalOffset > MAXULONGLONG - AlignedStart)
+        if (AllocNode->LogicalOffset > (uint64)-1 - AlignedStart)
         {
             UDFExtentTreeInsert(&AllocTree, AllocNode);
             Status = STATUS_DATA_ERROR;
