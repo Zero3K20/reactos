@@ -1538,15 +1538,16 @@ CowDataEligible(PVCB Vcb, PFCB Fcb)
  * write of [Offset, Offset + Length). Moves the recorded part of that range
  * to new blocks so the write does not overwrite data the last checkpoint
  * still points to. Returns the replaced blocks, to be handed to
- * UDFCowRelocateDone after the write, or NULL when nothing moved (the
- * write then goes in place as before).
+ * UDFCowRelocateDone after the write, or NULL when nothing moved. The
+ * status output distinguishes that no-op from a relocation failure.
  */
 PUDF_COW_FREE
 UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN PFCB Fcb,
                    IN LONGLONG Offset,
-                   IN ULONG Length)
+                   IN ULONG Length,
+                   OUT PNTSTATUS RelocationStatus)
 {
     PUDF_DATALOC_INFO dloc;
     PUDF_EXTENT_NODE mapNode;
@@ -1556,6 +1557,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     uint32 first, count, need = 0, pos = 0, ref, BSh = Vcb->SectorShift;
     NTSTATUS status;
 
+    *RelocationStatus = STATUS_SUCCESS;
     if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
         return NULL;
     dloc = Fcb->FileInfo->Dloc;
@@ -1581,7 +1583,10 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         if (!mapNode->Extent.extLocation ||
             CowInRuns(Vcb->Cow, mapNode->Extent.extLocation) ||
             CowInRuns(Vcb->Cow, mapNode->Extent.extLocation + blocks - 1))
+        {
+            *RelocationStatus = STATUS_DATA_ERROR;
             return NULL;
+        }
         need += min(e, first + count) - max(s, first);
     }
     if (!need)
@@ -1599,7 +1604,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     {
         if (alloc.Mapping)
             MyFreePool__(alloc.Mapping);
-        return NULL; // no room for a copy: write in place
+        *RelocationStatus = NT_SUCCESS(status) ? STATUS_DISK_FULL : status;
+        return NULL;
     }
     status = UDFExtentTreeFromMapping(alloc.Mapping, &allocTree);
     if (NT_SUCCESS(status))
@@ -1615,6 +1621,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
         UDFExtentTreeDestroy(&allocTree);
+        *RelocationStatus = status;
         return NULL;
     }
     node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool, sizeof(UDF_COW_FREE));
@@ -1625,6 +1632,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         UDFExtentTreeDestroy(&allocTree);
         UDFExtentTreeDestroy(&newTree);
         UDFExtentTreeDestroy(&freedTree);
+        *RelocationStatus = STATUS_INSUFFICIENT_RESOURCES;
         return NULL;
     }
     RtlZeroMemory(node, sizeof(*node));

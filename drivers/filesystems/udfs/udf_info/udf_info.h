@@ -187,6 +187,14 @@ uint32
 UDFDataExtentMappingLength(IN PUDF_DATA_EXTENT_INFO ExtInfo);
 #define UDFDataExtentHasMapping(ExtInfo) ((ExtInfo)->Mapping.Count != 0)
 #define UDFDataExtentAt(ExtInfo, Index) (&UDFDataExtentGetNode((ExtInfo), (Index))->Extent)
+#define UDFAllocExtentHasMapping(ExtInfo) UDFDataExtentHasMapping(ExtInfo)
+#define UDFAllocExtentAt(ExtInfo, Index) UDFDataExtentAt((ExtInfo), (Index))
+#define UDFAllocExtentSetMapping UDFDataExtentSetMapping
+#define UDFAllocExtentAppend UDFDataExtentAppend
+#define UDFAllocExtentToMapping UDFDataExtentToMapping
+#define UDFAllocExtentDestroy UDFDataExtentDestroy
+#define UDFAllocExtentLength UDFDataExtentLength
+#define UDFAllocExtentMappingLength UDFDataExtentMappingLength
 uint32
 UDFDataExtentOffsetToLba(IN PVCB Vcb,
                          IN PUDF_DATA_EXTENT_INFO ExtInfo,
@@ -557,6 +565,13 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
                        OUT int8 **Buff, // data for AllocLoc
                        IN uint32 InitSz,
                        IN OUT PUDF_FILE_INFO FileInfo);
+NTSTATUS
+UDFBuildExtAllocDescs(IN PIRP_CONTEXT IrpContext,
+                      IN PVCB Vcb,
+                      IN uint32 PartNum,
+                      OUT int8 **Buff,
+                      IN uint32 InitSz,
+                      IN OUT PUDF_FILE_INFO FileInfo);
 
 // builds FileEntry & associated AllocDescs for specified extent.
 NTSTATUS
@@ -597,7 +612,7 @@ UDFLoadExtInfo(IN PIRP_CONTEXT IrpContext,
                IN PFILE_ENTRY fe,
                IN PLONG_AD fe_loc,
                IN OUT PUDF_DATA_EXTENT_INFO FExtInfo,
-               IN OUT PEXTENT_INFO AExtInfo);
+               IN OUT PUDF_DATA_EXTENT_INFO AExtInfo);
 
 // convert standard Unicode to compressed
 void __fastcall UDFCompressUnicode(IN PUNICODE_STRING UName,

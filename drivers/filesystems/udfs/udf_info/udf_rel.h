@@ -318,7 +318,7 @@ typedef struct _UDF_DATALOC_INFO
     structure must be zero-filled
 */
 
-    EXTENT_INFO AllocLoc; // allocation descriptors (if any)
+    UDF_DATA_EXTENT_INFO AllocLoc; // allocation descriptors (if any)
                           /**
     Describes on-disk location the  FileEntry.  This  is  on-disk
     metadata block describing file location.

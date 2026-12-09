@@ -194,14 +194,14 @@ UDFFlushDirectoryAppend(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileIn
     UDFAcquireResourceExclusive(&cache->Resource, TRUE);
     if (cache->Length)
     {
-        status = UDFWriteExtent(IrpContext,
-                                Vcb,
-                                &FileInfo->Dloc->DataLoc,
-                                cache->Offset,
-                                cache->Length,
-                                FALSE,
-                                cache->Buffer,
-                                &written);
+        status = UDFWriteDataExtent(IrpContext,
+                                    Vcb,
+                                    &FileInfo->Dloc->DataLoc,
+                                    cache->Offset,
+                                    cache->Length,
+                                    FALSE,
+                                    cache->Buffer,
+                                    &written);
         if (NT_SUCCESS(status) && written != cache->Length)
             status = STATUS_IO_DEVICE_ERROR;
         if (NT_SUCCESS(status))
@@ -764,37 +764,37 @@ UDFReadDirectoryAppend(PIRP_CONTEXT IrpContext,
     last = min(end, cache->Offset + cache->Length);
     if (!cache->Length || first >= last)
     {
-        status = UDFReadExtent(IrpContext,
-                               Vcb,
-                               &FileInfo->Dloc->DataLoc,
-                               Offset,
-                               Length,
-                               Direct,
-                               Buffer);
+        status = UDFReadDataExtent(IrpContext,
+                                   Vcb,
+                                   &FileInfo->Dloc->DataLoc,
+                                   Offset,
+                                   Length,
+                                   Direct,
+                                   Buffer);
     }
     else
     {
         prefix = (SIZE_T)(first - Offset);
         middle = (SIZE_T)(last - first);
         if (prefix)
-            status = UDFReadExtent(IrpContext,
-                                   Vcb,
-                                   &FileInfo->Dloc->DataLoc,
-                                   Offset,
-                                   prefix,
-                                   Direct,
-                                   Buffer);
+            status = UDFReadDataExtent(IrpContext,
+                                       Vcb,
+                                       &FileInfo->Dloc->DataLoc,
+                                       Offset,
+                                       prefix,
+                                       Direct,
+                                       Buffer);
         if (NT_SUCCESS(status))
         {
             RtlCopyMemory(Buffer + prefix, cache->Buffer + first - cache->Offset, middle);
             if (last < end)
-                status = UDFReadExtent(IrpContext,
-                                       Vcb,
-                                       &FileInfo->Dloc->DataLoc,
-                                       last,
-                                       (SIZE_T)(end - last),
-                                       Direct,
-                                       Buffer + prefix + middle);
+                status = UDFReadDataExtent(IrpContext,
+                                           Vcb,
+                                           &FileInfo->Dloc->DataLoc,
+                                           last,
+                                           (SIZE_T)(end - last),
+                                           Direct,
+                                           Buffer + prefix + middle);
         }
     }
     UDFReleaseResource(&cache->Resource);
