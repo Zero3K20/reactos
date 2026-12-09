@@ -1388,10 +1388,10 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         /* process Non-allocatable */
         if (NT_SUCCESS(Status))
         {
-            UDFMarkSpaceAsXXX(Vcb,
-                              Vcb->NonAllocFileInfo->Dloc,
-                              Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping,
-                              AS_USED); // used
+            UDFMarkDataExtentSpace(Vcb,
+                                   Vcb->NonAllocFileInfo->Dloc,
+                                   &Vcb->NonAllocFileInfo->Dloc->DataLoc,
+                                   AS_USED);
             UDFDirIndex(UDFGetDirIndexByFileInfo(Vcb->NonAllocFileInfo),
                         Vcb->NonAllocFileInfo->Index)
                 ->FI_Flags |= UDF_FI_FLAG_FI_INTERNAL;
@@ -1414,10 +1414,10 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
             }
             if (NT_SUCCESS(Status))
             {
-                UDFMarkSpaceAsXXX(Vcb,
-                                  Vcb->NonAllocFileInfo->Dloc,
-                                  Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping,
-                                  AS_USED); // used
+                UDFMarkDataExtentSpace(Vcb,
+                                       Vcb->NonAllocFileInfo->Dloc,
+                                       &Vcb->NonAllocFileInfo->Dloc->DataLoc,
+                                       AS_USED);
                 UDFDirIndex(UDFGetDirIndexByFileInfo(Vcb->NonAllocFileInfo),
                             Vcb->NonAllocFileInfo->Index)
                     ->FI_Flags |= UDF_FI_FLAG_FI_INTERNAL;
@@ -1439,10 +1439,10 @@ UDFCompleteMount(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
                 }
                 if (NT_SUCCESS(Status))
                 {
-                    UDFMarkSpaceAsXXX(Vcb,
-                                      Vcb->NonAllocFileInfo->Dloc,
-                                      Vcb->NonAllocFileInfo->Dloc->DataLoc.Mapping,
-                                      AS_USED); // used
+                    UDFMarkDataExtentSpace(Vcb,
+                                           Vcb->NonAllocFileInfo->Dloc,
+                                           &Vcb->NonAllocFileInfo->Dloc->DataLoc,
+                                           AS_USED);
                     // UDFDirIndex(UDFGetDirIndexByFileInfo(Vcb->NonAllocFileInfo),
                     //             Vcb->NonAllocFileInfo->Index)->FI_Flags |=
                     //             UDF_FI_FLAG_FI_INTERNAL;

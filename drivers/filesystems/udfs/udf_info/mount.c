@@ -1368,8 +1368,7 @@ UDFUpdateNonAllocated(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
     uint32 plen, pstart, pend;
     int8 *bad_bm;
     EXTENT_AD Ext;
-    PEXTENT_MAP Map = NULL;
-    PEXTENT_INFO DataLoc;
+    PUDF_DATA_EXTENT_INFO DataLoc;
     NTSTATUS status;
 
     UDFPrint(("UDFUpdateNonAllocated:\n"));
@@ -1405,7 +1404,7 @@ UDFUpdateNonAllocated(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         // Convert LBN back to PSN for extent operations
         uint32 psn = i + pstart;
         // if the block is already in NonAllocatable, ignore it
-        if (UDFLocateLbaInExtent(Vcb, DataLoc->Mapping, psn) != LBA_OUT_OF_EXTENT)
+        if (UDFDataExtentLocateLba(Vcb, DataLoc, psn) != LBA_OUT_OF_EXTENT)
         {
             UDFPrint(("lba %#x is already in NonAllocFileInfo\n", psn));
             continue;
@@ -1414,17 +1413,18 @@ UDFUpdateNonAllocated(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         DataLoc->Modified = TRUE;
         Ext.extLength = Vcb->SectorSize;
         Ext.extLocation = psn;
-        Map = UDFExtentToMapping(&Ext);
-        DataLoc->Mapping = UDFMergeMappings(DataLoc->Mapping, Map);
+        status = UDFDataExtentAppend(DataLoc, &Ext);
+        if (!NT_SUCCESS(status))
+            return status;
     }
-    UDFPackMapping(Vcb, DataLoc);
-    DataLoc->Length = UDFGetExtentLength(DataLoc->Mapping);
+    UDFPackDataExtent(Vcb, DataLoc);
+    DataLoc->Length = UDFDataExtentLength(DataLoc);
     status = UDFFlushFile__(IrpContext, Vcb, Vcb->NonAllocFileInfo, 0);
     if (!NT_SUCCESS(status))
         return status;
 
     // ensure that BAD space is marked as USED
-    UDFMarkSpaceAsXXX(Vcb, 0, &(DataLoc->Mapping[0]), AS_USED); // mark as used
+    UDFMarkDataExtentSpace(Vcb, 0, DataLoc, AS_USED);
 
     UDFPrint(("UDFUpdateNonAllocated: done\n"));
     return STATUS_SUCCESS;

@@ -751,23 +751,26 @@ CowFree(PUDF_COW Cow)
 static BOOLEAN
 CowBuildRuns(PVCB Vcb, PUDF_FILE_INFO FileInfo, PUDF_COW_RUN Runs, uint32 *Count)
 {
-    PEXTENT_MAP map = FileInfo->Dloc->DataLoc.Mapping;
+    PUDF_EXTENT_NODE Node;
     uint16 allocMode = ((PFILE_ENTRY)FileInfo->Dloc->FileEntry)->icbTag.flags & ICB_FLAG_ALLOC_MASK;
     uint32 adSize, i, lbn = 0;
 
-    if (!map || !FileInfo->Dloc->FELoc.Mapping ||
+    if (!UDFDataExtentHasMapping(&FileInfo->Dloc->DataLoc) || !FileInfo->Dloc->FELoc.Mapping ||
         (allocMode != ICB_FLAG_AD_SHORT && allocMode != ICB_FLAG_AD_LONG))
         return FALSE;
     adSize = allocMode == ICB_FLAG_AD_SHORT ? sizeof(SHORT_AD) : sizeof(LONG_AD);
-    for (i = 0; map[i].extLength & UDF_EXTENT_LENGTH_MASK; i++)
+    for (i = 0, Node = UDFExtentTreeFirst(&FileInfo->Dloc->DataLoc.Mapping);
+         Node;
+         i++, Node = UDFExtentTreeNext(Node))
     {
-        uint32 bytes = map[i].extLength & UDF_EXTENT_LENGTH_MASK;
-        if (i == UDF_COW_MAX_RUNS || (map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED ||
-            (bytes & (Vcb->SectorSize - 1)) || !map[i].extLocation)
+        uint32 bytes = Node->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+        if (i == UDF_COW_MAX_RUNS ||
+            (Node->Extent.extLength >> 30) != EXTENT_RECORDED_ALLOCATED ||
+            (bytes & (Vcb->SectorSize - 1)) || !Node->Extent.extLocation)
             return FALSE;
         Runs[i].Lbn = lbn;
         Runs[i].Blocks = bytes >> Vcb->SectorShift;
-        Runs[i].Lba[0] = map[i].extLocation;
+        Runs[i].Lba[0] = Node->Extent.extLocation;
         Runs[i].Lba[1] = 0;
         lbn += Runs[i].Blocks;
     }
@@ -1391,7 +1394,8 @@ CowDataEligible(PVCB Vcb, PFCB Fcb)
     PUDF_FILE_INFO fi = Fcb->FileInfo;
     PUDF_DATALOC_INFO dloc;
 
-    if (!Vcb->Cow || !fi || !(dloc = fi->Dloc) || !dloc->DataLoc.Mapping || dloc->DataLoc.Offset ||
+    if (!Vcb->Cow || !fi || !(dloc = fi->Dloc) ||
+        !UDFDataExtentHasMapping(&dloc->DataLoc) || dloc->DataLoc.Offset ||
         !dloc->FileEntry || Fcb == Vcb->VolumeDasdFcb ||
         FlagOn(Fcb->FcbState, UDF_FCB_DIRECTORY | UDF_FCB_EMBEDDED_DATA | UDF_FCB_PAGING_FILE) ||
         /* a new file has no committed old contents to keep */
@@ -1426,7 +1430,9 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
         return NULL;
     dloc = Fcb->FileInfo->Dloc;
-    map = dloc->DataLoc.Mapping;
+    map = UDFDataExtentToMapping(&dloc->DataLoc);
+    if (!map)
+        return NULL;
     first = (uint32)(Offset >> BSh);
     count = (Length + Vcb->SectorSize - 1) >> BSh;
 
@@ -1443,11 +1449,17 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             continue;
         if (!map[i].extLocation || CowInRuns(Vcb->Cow, map[i].extLocation) ||
             CowInRuns(Vcb->Cow, map[i].extLocation + blocks - 1))
+        {
+            MyFreePool__(map);
             return NULL;
+        }
         need += min(e, first + count) - max(s, first);
     }
     if (!need)
+    {
+        MyFreePool__(map);
         return NULL;
+    }
 
     ref = Vcb->MetadataPhysRef;
     status = UDFAllocFreeExtent(IrpContext,
@@ -1461,6 +1473,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     {
         if (alloc.Mapping)
             MyFreePool__(alloc.Mapping);
+        MyFreePool__(map);
         return NULL; // no room for a copy: write in place
     }
     status = CowBuildRelocatedMap(map, first, count, alloc.Mapping, BSh, &newMap, &freed);
@@ -1468,6 +1481,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
+        MyFreePool__(map);
         return NULL;
     }
     for (n = 0; freed[n].extLength; n++)
@@ -1480,18 +1494,27 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         MyFreePool__(alloc.Mapping);
         MyFreePool__(newMap);
         MyFreePool__(freed);
+        MyFreePool__(map);
         return NULL;
     }
     RtlCopyMemory(node->Map, freed, (n + 1) * sizeof(EXTENT_MAP));
     node->Next = NULL;
     MyFreePool__(freed);
-    MyFreePool__(alloc.Mapping);
 
     /* Switch the mapping; the new generation makes the next file entry
      * flush rebuild its allocation descriptors. */
-    dloc->DataLoc.Mapping = newMap;
+    status = UDFDataExtentSetMapping(&dloc->DataLoc, newMap);
+    MyFreePool__(newMap);
     MyFreePool__(map);
-    UDFPackMapping(Vcb, &dloc->DataLoc);
+    if (!NT_SUCCESS(status))
+    {
+        UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
+        MyFreePool__(alloc.Mapping);
+        MyFreePool__(node);
+        return NULL;
+    }
+    MyFreePool__(alloc.Mapping);
+    UDFPackDataExtent(Vcb, &dloc->DataLoc);
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
     dloc->DataLoc.Modified = TRUE;
     dloc->AllocLoc.Modified = TRUE;

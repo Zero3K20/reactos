@@ -167,6 +167,107 @@ PEXTENT_MAP
 UDFExtentTreeToMapping(IN PUDF_EXTENT_TREE Tree);
 VOID
 UDFExtentTreeDestroy(IN OUT PUDF_EXTENT_TREE Tree);
+NTSTATUS
+UDFDataExtentSetMapping(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo, IN PEXTENT_MAP Mapping);
+NTSTATUS
+UDFDataExtentAppend(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo, IN PEXTENT_AD Extent);
+VOID
+UDFDataExtentKeepFirst(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo);
+NTSTATUS
+UDFDataExtentClone(OUT PUDF_DATA_EXTENT_INFO Destination, IN PUDF_DATA_EXTENT_INFO Source);
+PEXTENT_MAP
+UDFDataExtentToMapping(IN PUDF_DATA_EXTENT_INFO ExtInfo);
+VOID
+UDFDataExtentDestroy(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo);
+PUDF_EXTENT_NODE
+UDFDataExtentGetNode(IN PUDF_DATA_EXTENT_INFO ExtInfo, IN ULONG Index);
+int64
+UDFDataExtentLength(IN PUDF_DATA_EXTENT_INFO ExtInfo);
+uint32
+UDFDataExtentMappingLength(IN PUDF_DATA_EXTENT_INFO ExtInfo);
+#define UDFDataExtentHasMapping(ExtInfo) ((ExtInfo)->Mapping.Count != 0)
+#define UDFDataExtentAt(ExtInfo, Index) (&UDFDataExtentGetNode((ExtInfo), (Index))->Extent)
+uint32
+UDFDataExtentOffsetToLba(IN PVCB Vcb,
+                         IN PUDF_DATA_EXTENT_INFO ExtInfo,
+                         IN int64 Offset,
+                         OUT uint32 *SectorOffset,
+                         OUT SIZE_T *Available,
+                         OUT uint32 *Flags,
+                         OUT uint32 *Index);
+ULONG
+UDFDataExtentLocateLba(IN PVCB Vcb, IN PUDF_DATA_EXTENT_INFO ExtInfo, IN lba_t Lba);
+VOID
+UDFCheckDataExtentSpace(IN PVCB Vcb,
+                        IN PVOID FileInfo,
+                        IN PUDF_DATA_EXTENT_INFO ExtInfo,
+                        IN uint32 State);
+VOID
+UDFMarkDataExtentSpace(IN PVCB Vcb,
+                       IN PVOID FileInfo,
+                       IN PUDF_DATA_EXTENT_INFO ExtInfo,
+                       IN uint32 State);
+VOID
+UDFMarkDataExtentSpaceFrom(IN PVCB Vcb,
+                           IN PVOID FileInfo,
+                           IN PUDF_DATA_EXTENT_INFO ExtInfo,
+                           IN ULONG FirstIndex,
+                           IN uint32 State);
+NTSTATUS
+UDFReadDataExtent(IN PIRP_CONTEXT IrpContext,
+                  IN PVCB Vcb,
+                  IN PUDF_DATA_EXTENT_INFO ExtInfo,
+                  IN int64 Offset,
+                  IN SIZE_T Length,
+                  IN BOOLEAN Direct,
+                  OUT int8 *Buffer);
+NTSTATUS
+UDFReadDataExtentLocation(IN PVCB Vcb,
+                          IN PUDF_DATA_EXTENT_INFO ExtInfo,
+                          IN int64 Offset,
+                          OUT PEXTENT_MAP *SubExtInfo,
+                          IN OUT uint32 *SubExtInfoSz,
+                          OUT int64 *NextOffset);
+NTSTATUS
+UDFWriteDataExtent(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN OUT PUDF_DATA_EXTENT_INFO ExtInfo,
+                   IN int64 Offset,
+                   IN SIZE_T Length,
+                   IN BOOLEAN Direct,
+                   IN int8 *Buffer,
+                   OUT PSIZE_T WrittenBytes);
+NTSTATUS
+UDFZeroDataExtent(IN PIRP_CONTEXT IrpContext,
+                  IN PVCB Vcb,
+                  IN OUT PUDF_DATA_EXTENT_INFO ExtInfo,
+                  IN int64 Offset,
+                  IN SIZE_T Length,
+                  IN BOOLEAN Deallocate,
+                  IN BOOLEAN Direct,
+                  OUT PSIZE_T WrittenBytes);
+NTSTATUS
+UDFMarkDataExtentAllocatedAsRecorded(IN PVCB Vcb,
+                                     IN int64 Offset,
+                                     IN uint32 Length,
+                                     IN OUT PUDF_DATA_EXTENT_INFO ExtInfo);
+NTSTATUS
+UDFMarkDataExtentNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,
+                                         IN PVCB Vcb,
+                                         IN int64 Offset,
+                                         IN uint32 Length,
+                                         IN OUT PUDF_DATA_EXTENT_INFO ExtInfo);
+NTSTATUS
+UDFResizeDataExtent(IN PIRP_CONTEXT IrpContext,
+                    IN PVCB Vcb,
+                    IN uint32 PartNum,
+                    IN int64 Length,
+                    IN BOOLEAN AlwaysInIcb,
+                    IN OUT PUDF_DATA_EXTENT_INFO ExtInfo);
+VOID
+UDFPackDataExtent(IN PVCB Vcb, IN OUT PUDF_DATA_EXTENT_INFO ExtInfo);
+NTSTATUS
+UDFUnPackDataExtent(IN PVCB Vcb, IN OUT PUDF_DATA_EXTENT_INFO ExtInfo);
 // merge 2 sequencial file mappings
 PEXTENT_MAP
 __fastcall UDFMergeMappings(IN PEXTENT_MAP Extent, IN PEXTENT_MAP Extent2);
@@ -489,7 +590,7 @@ UDFLoadExtInfo(IN PIRP_CONTEXT IrpContext,
                IN PVCB Vcb,
                IN PFILE_ENTRY fe,
                IN PLONG_AD fe_loc,
-               IN OUT PEXTENT_INFO FExtInfo,
+               IN OUT PUDF_DATA_EXTENT_INFO FExtInfo,
                IN OUT PEXTENT_INFO AExtInfo);
 
 // convert standard Unicode to compressed
@@ -835,7 +936,13 @@ UDFReadFile__(IN PIRP_CONTEXT IrpContext,
         return status;
     if (FileInfo->Dloc->DirectoryAppend)
         return UDFReadDirectoryAppend(IrpContext, Vcb, FileInfo, Offset, Length, Direct, Buffer);
-    return UDFReadExtent(IrpContext, Vcb, &FileInfo->Dloc->DataLoc, Offset, Length, Direct, Buffer);
+    return UDFReadDataExtent(IrpContext,
+                             Vcb,
+                             &FileInfo->Dloc->DataLoc,
+                             Offset,
+                             Length,
+                             Direct,
+                             Buffer);
 } // end UDFReadFile__()*/
 
 /*
@@ -853,18 +960,13 @@ UDFReadFileLocation__(IN PVCB Vcb,
 {
     ValidateFileInfo(FileInfo);
 
-    return UDFReadExtentLocation(Vcb,
-                                 &(FileInfo->Dloc->DataLoc),
-                                 Offset,
-                                 SubExtInfo,
-                                 SubExtInfoSz,
-                                 NextOffset);
+    return UDFReadDataExtentLocation(Vcb,
+                                     &(FileInfo->Dloc->DataLoc),
+                                     Offset,
+                                     SubExtInfo,
+                                     SubExtInfoSz,
+                                     NextOffset);
 } // end UDFReadFile__()*/
-
-/*
-#define UDFReadFile__(Vcb, FileInfo, Offset, Length, Direct, Buffer, ReadBytes)  \
-    (UDFReadExtent(Vcb, &((FileInfo)->Dloc->DataLoc), Offset, Length, Direct, Buffer, ReadBytes))
-*/
 
 // pad sector tail with zeros
 NTSTATUS
@@ -1006,7 +1108,8 @@ UDFGetDirIndexByFileInfo(IN PUDF_FILE_INFO FileInfo);
 /*int64 UDFGetFileAllocationSize(IN PVCB Vcb,
                                   IN PUDF_FILE_INFO FileInfo);*/
 #define UDFGetFileAllocationSize(Vcb, FileInfo)                                                    \
-    (((FileInfo)->Dloc->DataLoc.Mapping) ? UDFGetExtentLength((FileInfo)->Dloc->DataLoc.Mapping)   \
+    (((FileInfo)->Dloc->DataLoc.Mapping.Count) ?                                                    \
+         UDFDataExtentLength(&(FileInfo)->Dloc->DataLoc)                                           \
                                          : Vcb->SectorSize)
 // check if the directory is empty
 BOOLEAN

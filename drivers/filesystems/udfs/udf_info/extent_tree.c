@@ -279,13 +279,21 @@ BOOLEAN
 UDFExtentTreeInsert(IN OUT PUDF_EXTENT_TREE Tree, IN PUDF_EXTENT_NODE Node)
 {
     PUDF_EXTENT_NODE Parent = NULL, Current = Tree->Root;
+    uint64 NodeEnd, CurrentEnd;
+    uint32 NodeLength = Node->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+
+    if (!NodeLength || Node->LogicalOffset > ((uint64)-1) - NodeLength)
+        return FALSE;
+    NodeEnd = Node->LogicalOffset + NodeLength;
 
     while (Current)
     {
         Parent = Current;
-        if (Node->LogicalOffset < Current->LogicalOffset)
+        CurrentEnd = Current->LogicalOffset +
+                     (Current->Extent.extLength & UDF_EXTENT_LENGTH_MASK);
+        if (NodeEnd <= Current->LogicalOffset)
             Current = Current->Left;
-        else if (Node->LogicalOffset > Current->LogicalOffset)
+        else if (Node->LogicalOffset >= CurrentEnd)
             Current = Current->Right;
         else
             return FALSE;
@@ -420,6 +428,12 @@ UDFExtentTreeFromMapping(IN PEXTENT_MAP Mapping, OUT PUDF_EXTENT_TREE Tree)
 
     while ((Length = Mapping->extLength & UDF_EXTENT_LENGTH_MASK) != 0)
     {
+        if (LogicalOffset > ((uint64)-1) - Length)
+        {
+            UDFExtentTreeDestroy(Tree);
+            return STATUS_DATA_ERROR;
+        }
+
         Node = UDFExtentTreeAllocateNode();
         if (!Node)
         {
@@ -486,4 +500,133 @@ UDFExtentTreeDestroy(IN OUT PUDF_EXTENT_TREE Tree)
         UDFExtentTreeRemove(Tree, Node);
         UDFExtentTreeFreeNode(Node);
     }
+}
+
+NTSTATUS
+UDFDataExtentSetMapping(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo, IN PEXTENT_MAP Mapping)
+{
+    UDF_EXTENT_TREE NewTree;
+    NTSTATUS Status;
+
+    Status = UDFExtentTreeFromMapping(Mapping, &NewTree);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    UDFExtentTreeDestroy(&ExtInfo->Mapping);
+    ExtInfo->Mapping = NewTree;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+UDFDataExtentAppend(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo, IN PEXTENT_AD Extent)
+{
+    PUDF_EXTENT_NODE Node;
+    int64 Length;
+
+    if (!ExtInfo || !Extent || !(Extent->extLength & UDF_EXTENT_LENGTH_MASK))
+        return STATUS_INVALID_PARAMETER;
+
+    Length = UDFDataExtentLength(ExtInfo);
+    if (Length < 0)
+        return STATUS_DATA_ERROR;
+
+    Node = UDFExtentTreeAllocateNode();
+    if (!Node)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Node->LogicalOffset = (uint64)Length;
+    Node->Extent = *Extent;
+    if (!UDFExtentTreeInsert(&ExtInfo->Mapping, Node))
+    {
+        UDFExtentTreeFreeNode(Node);
+        return STATUS_DATA_ERROR;
+    }
+    return STATUS_SUCCESS;
+}
+
+VOID
+UDFDataExtentKeepFirst(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo)
+{
+    PUDF_EXTENT_NODE Node, Next;
+    PUDF_EXTENT_NODE First = UDFExtentTreeFirst(&ExtInfo->Mapping);
+
+    if (!First)
+        return;
+
+    First->LogicalOffset = 0;
+    for (Node = UDFExtentTreeNext(First); Node; Node = Next)
+    {
+        Next = UDFExtentTreeNext(Node);
+        UDFExtentTreeRemove(&ExtInfo->Mapping, Node);
+        UDFExtentTreeFreeNode(Node);
+    }
+}
+
+NTSTATUS
+UDFDataExtentClone(OUT PUDF_DATA_EXTENT_INFO Destination, IN PUDF_DATA_EXTENT_INFO Source)
+{
+    PEXTENT_MAP Mapping;
+    NTSTATUS Status;
+
+    if (!Destination || !Source)
+        return STATUS_INVALID_PARAMETER;
+
+    Mapping = UDFDataExtentToMapping(Source);
+    if (!Mapping)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Status = UDFDataExtentSetMapping(Destination, Mapping);
+    if (Mapping)
+        MyFreePool__(Mapping);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Destination->Offset = Source->Offset;
+    Destination->Length = Source->Length;
+    Destination->Modified = Source->Modified;
+    Destination->Flags = Source->Flags;
+    return STATUS_SUCCESS;
+}
+
+PEXTENT_MAP
+UDFDataExtentToMapping(IN PUDF_DATA_EXTENT_INFO ExtInfo)
+{
+    if (!ExtInfo)
+        return NULL;
+    return UDFExtentTreeToMapping(&ExtInfo->Mapping);
+}
+
+VOID
+UDFDataExtentDestroy(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo)
+{
+    if (ExtInfo)
+        UDFExtentTreeDestroy(&ExtInfo->Mapping);
+}
+
+PUDF_EXTENT_NODE
+UDFDataExtentGetNode(IN PUDF_DATA_EXTENT_INFO ExtInfo, IN ULONG Index)
+{
+    PUDF_EXTENT_NODE Node;
+
+    if (!ExtInfo || Index >= ExtInfo->Mapping.Count)
+        return NULL;
+
+    Node = UDFExtentTreeFirst(&ExtInfo->Mapping);
+    while (Index-- && Node)
+        Node = UDFExtentTreeNext(Node);
+    return Node;
+}
+
+int64
+UDFDataExtentLength(IN PUDF_DATA_EXTENT_INFO ExtInfo)
+{
+    PUDF_EXTENT_NODE Node;
+    int64 Length = 0;
+
+    if (!ExtInfo)
+        return 0;
+
+    for (Node = UDFExtentTreeFirst(&ExtInfo->Mapping);
+         Node;
+         Node = UDFExtentTreeNext(Node))
+        Length += Node->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+    return Length;
 }

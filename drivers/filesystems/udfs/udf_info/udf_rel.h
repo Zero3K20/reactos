@@ -82,6 +82,15 @@ typedef struct _UDF_EXTENT_TREE
     ULONG Count;
 } UDF_EXTENT_TREE, *PUDF_EXTENT_TREE;
 
+typedef struct _UDF_DATA_EXTENT_INFO
+{
+    uint32 Offset;
+    UDF_EXTENT_TREE Mapping;
+    int64 Length;
+    BOOLEAN Modified;
+    UCHAR Flags;
+} UDF_DATA_EXTENT_INFO, *PUDF_DATA_EXTENT_INFO;
+
 #define EXTENT_FLAG_ALLOC_STD 0x00
 #define EXTENT_FLAG_ALLOC_SEQUENTIAL 0x01
 #define EXTENT_FLAG_ALLOC_MASK 0x03
@@ -297,7 +306,7 @@ typedef struct _UDF_DATALOC_INFO
     same LBA as #FELoc, but with non-zero offset  inside  logical
     block
 */
-    EXTENT_INFO DataLoc;   // user data
+    UDF_DATA_EXTENT_INFO DataLoc; // user data
                            /**
     Describes on-disk location of  allocation  descriptors.  They
     are part of metadata  associated  with  given  file  If  this

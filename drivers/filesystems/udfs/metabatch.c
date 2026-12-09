@@ -197,11 +197,11 @@ static BOOLEAN
 UDFParallelDataOwner(PVCB Vcb, PFCB Fcb)
 {
     PUDF_DATALOC_INFO dloc;
-    PEXTENT_MAP map;
+    PUDF_EXTENT_NODE node;
     uint32 i;
     if (!Fcb || !Fcb->FcbNonpaged || !UDFNewFileCacheable(Vcb, Fcb->FileInfo) ||
         !(dloc = Fcb->FileInfo->Dloc) || !FlagOn(dloc->FE_Flags, UDF_FE_FLAG_CACHED_DATA_PENDING) ||
-        dloc->DataLoc.Offset || !dloc->DataLoc.Mapping ||
+        dloc->DataLoc.Offset || !UDFDataExtentHasMapping(&dloc->DataLoc) ||
         FlagOn(Fcb->FcbState, UDF_FCB_EMBEDDED_DATA) || Fcb->Header.FileSize.QuadPart <= 0 ||
         Fcb->Header.ValidDataLength.QuadPart < Fcb->Header.FileSize.QuadPart ||
         Fcb->Header.PagingIoResource != &Fcb->FcbNonpaged->FcbPagingIoResource ||
@@ -211,10 +211,13 @@ UDFParallelDataOwner(PVCB Vcb, PFCB Fcb)
     /* No allocation/namespace/parent work may be introduced by a helper.
      * Already-allocated recording conversion remains protected by this
      * file's original Main/Paging resources in the normal paging path. */
-    for (i = 0, map = dloc->DataLoc.Mapping; map[i].extLength & UDF_EXTENT_LENGTH_MASK; i++)
+    for (i = 0, node = UDFExtentTreeFirst(&dloc->DataLoc.Mapping);
+         node;
+         i++, node = UDFExtentTreeNext(node))
     {
-        if (!map[i].extLocation || (map[i].extLength >> 30) == EXTENT_NOT_RECORDED_NOT_ALLOCATED ||
-            (map[i].extLength >> 30) == EXTENT_NEXT_EXTENT_ALLOCDESC)
+        if (!node->Extent.extLocation ||
+            (node->Extent.extLength >> 30) == EXTENT_NOT_RECORDED_NOT_ALLOCATED ||
+            (node->Extent.extLength >> 30) == EXTENT_NEXT_EXTENT_ALLOCDESC)
             return FALSE;
     }
     return i != 0;
@@ -611,13 +614,13 @@ UDFNewFidRecorded(PVCB Vcb, PUDF_FILE_INFO Directory, int64 Offset, SIZE_T Lengt
         return FALSE;
     while (Length)
     {
-        lba = UDFExtentOffsetToLba(Vcb,
-                                   Directory->Dloc->DataLoc.Mapping,
-                                   Offset,
-                                   NULL,
-                                   &available,
-                                   &flags,
-                                   NULL);
+        lba = UDFDataExtentOffsetToLba(Vcb,
+                                       &Directory->Dloc->DataLoc,
+                                       Offset,
+                                       NULL,
+                                       &available,
+                                       &flags,
+                                       NULL);
         if (lba == LBA_OUT_OF_EXTENT || !available || flags != EXTENT_RECORDED_ALLOCATED)
             return FALSE;
         available = min(available, Length);
@@ -763,7 +766,7 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
                     {
                         uint32 end = i + 1, length = window->Item[i].Length;
                         SIZE_T written = 0;
-                        PEXTENT_MAP mapping;
+                        PUDF_EXTENT_NODE mappingRoot;
                         int64 logicalLength;
                         BOOLEAN previous =
                             FlagOn(context->Flags, IRP_CONTEXT_FLAG_METADATA_PUBLISH) != 0;
@@ -807,13 +810,13 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
                                 status = STATUS_FILE_CORRUPT_ERROR;
                                 break;
                             }
-                            lba = UDFExtentOffsetToLba(vcb,
-                                                       directory->Dloc->DataLoc.Mapping,
-                                                       item->Offset,
-                                                       NULL,
-                                                       NULL,
-                                                       NULL,
-                                                       NULL);
+                            lba = UDFDataExtentOffsetToLba(vcb,
+                                                           &directory->Dloc->DataLoc,
+                                                           item->Offset,
+                                                           NULL,
+                                                           NULL,
+                                                           NULL,
+                                                           NULL);
                             RtlCopyMemory(fid, owner->FileInfo->FileIdent, item->Length);
                             fid->fileCharacteristics = item->Index->FileCharacteristics;
                             UDFSetUpTag(vcb,
@@ -825,7 +828,7 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
                         }
                         if (!NT_SUCCESS(status))
                             break;
-                        mapping = directory->Dloc->DataLoc.Mapping;
+                        mappingRoot = directory->Dloc->DataLoc.Mapping.Root;
                         logicalLength = directory->Dloc->DataLoc.Length;
                         if (FlagOn(context->Flags, IRP_CONTEXT_FLAG_METADATA_WRITER) ||
                             context->MajorFunction == IRP_MJ_FLUSH_BUFFERS)
@@ -851,7 +854,7 @@ UDFPublishNewVolumeIdentifiers(UDF_FE_WRITEBACK *Batch)
                             status = STATUS_IO_DEVICE_ERROR;
                         if (!NT_SUCCESS(status))
                             break; // Every FI in this window remains dirty/NEW.
-                        if (directory->Dloc->DataLoc.Mapping != mapping ||
+                        if (directory->Dloc->DataLoc.Mapping.Root != mappingRoot ||
                             directory->Dloc->DataLoc.Length != logicalLength)
                         {
                             status = STATUS_FILE_CORRUPT_ERROR;

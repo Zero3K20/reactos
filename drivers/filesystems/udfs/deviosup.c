@@ -169,12 +169,12 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
         return STATUS_DRIVER_INTERNAL_ERROR;
     }
 
-    PEXTENT_INFO ExtInfo = &FileInfo->Dloc->DataLoc;
+    PUDF_DATA_EXTENT_INFO ExtInfo = &FileInfo->Dloc->DataLoc;
 
     //  Embedded (in-ICB) data must be handled by the caller before
     //  reaching this point.  Assert that we have a real disk mapping.
 
-    ASSERT(ExtInfo->Offset == 0 && ExtInfo->Mapping != NULL);
+    ASSERT(ExtInfo->Offset == 0 && UDFDataExtentHasMapping(ExtInfo));
 
     //  Get the mapped system address for the user buffer.
 
@@ -457,16 +457,15 @@ UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
 {
     PVCB Vcb = Fcb->Vcb;
     PUDF_FILE_INFO FileInfo = Fcb->FileInfo;
-    PEXTENT_INFO ExtInfo = &FileInfo->Dloc->DataLoc;
-    PEXTENT_MAP Extent = ExtInfo->Mapping;
+    PUDF_DATA_EXTENT_INFO ExtInfo = &FileInfo->Dloc->DataLoc;
 
     uint32 SectorOff, Flags, Index;
     SIZE_T AvailLength;
 
     UNREFERENCED_PARAMETER(IrpContext);
 
-    uint32 Lba =
-        UDFExtentOffsetToLba(Vcb, Extent, FileOffset, &SectorOff, &AvailLength, &Flags, &Index);
+    uint32 Lba = UDFDataExtentOffsetToLba(
+        Vcb, ExtInfo, FileOffset, &SectorOff, &AvailLength, &Flags, &Index);
 
     if (Lba == LBA_OUT_OF_EXTENT)
     {
@@ -551,8 +550,7 @@ UDFConvertToRecorded(_In_ PIRP_CONTEXT IrpContext,
 {
     NTSTATUS Status;
     PVCB Vcb = Fcb->Vcb;
-    PEXTENT_INFO ExtInfo = &Fcb->FileInfo->Dloc->DataLoc;
-    PEXTENT_MAP Extent;
+    PUDF_DATA_EXTENT_INFO ExtInfo = &Fcb->FileInfo->Dloc->DataLoc;
 
     LONGLONG CurrentOffset = StartingOffset;
     ULONG Remaining = ByteCount;
@@ -564,9 +562,8 @@ UDFConvertToRecorded(_In_ PIRP_CONTEXT IrpContext,
     while (Remaining != 0)
     {
 
-        Extent = ExtInfo->Mapping;
-
-        UDFExtentOffsetToLba(Vcb, Extent, CurrentOffset, &SectorOff, &AvailLength, &Flags, &Index);
+        UDFDataExtentOffsetToLba(
+            Vcb, ExtInfo, CurrentOffset, &SectorOff, &AvailLength, &Flags, &Index);
 
         ThisByteCount = (ULONG)AvailLength;
 
@@ -578,11 +575,11 @@ UDFConvertToRecorded(_In_ PIRP_CONTEXT IrpContext,
         if (Flags == EXTENT_NOT_RECORDED_NOT_ALLOCATED)
         {
 
-            Status = UDFMarkNotAllocatedAsAllocated(IrpContext,
-                                                    Vcb,
-                                                    CurrentOffset,
-                                                    ThisByteCount,
-                                                    ExtInfo);
+            Status = UDFMarkDataExtentNotAllocatedAsAllocated(IrpContext,
+                                                              Vcb,
+                                                              CurrentOffset,
+                                                              ThisByteCount,
+                                                              ExtInfo);
 
             if (!NT_SUCCESS(Status))
             {
@@ -591,21 +588,15 @@ UDFConvertToRecorded(_In_ PIRP_CONTEXT IrpContext,
 
             //  Mapping pointer may have changed — re-read flags.
 
-            Extent = ExtInfo->Mapping;
-
-            UDFExtentOffsetToLba(Vcb,
-                                 Extent,
-                                 CurrentOffset,
-                                 &SectorOff,
-                                 &AvailLength,
-                                 &Flags,
-                                 &Index);
+            UDFDataExtentOffsetToLba(
+                Vcb, ExtInfo, CurrentOffset, &SectorOff, &AvailLength, &Flags, &Index);
         }
 
         if (Flags == EXTENT_NOT_RECORDED_ALLOCATED)
         {
 
-            Status = UDFMarkAllocatedAsRecorded(Vcb, CurrentOffset, ThisByteCount, ExtInfo);
+            Status =
+                UDFMarkDataExtentAllocatedAsRecorded(Vcb, CurrentOffset, ThisByteCount, ExtInfo);
 
             if (!NT_SUCCESS(Status))
             {

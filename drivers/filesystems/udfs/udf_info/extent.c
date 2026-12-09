@@ -1051,7 +1051,7 @@ UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
 {
     uint32 i, j;
     uint32 len = 0;
-    PEXTENT_MAP Extent = FileInfo->Dloc->DataLoc.Mapping;
+    PEXTENT_MAP Extent = NULL;
     PEXTENT_INFO AllocExtent = &(FileInfo->Dloc->AllocLoc);
     PSHORT_AD Alloc;
     uint32 NewLen;
@@ -1072,6 +1072,9 @@ UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
 #endif //UDF_ALLOW_FRAG_AD
 
     ValidateFileInfo(FileInfo);
+    Extent = UDFDataExtentToMapping(&FileInfo->Dloc->DataLoc);
+    if (!Extent)
+        return STATUS_INSUFFICIENT_RESOURCES;
     ExtPrint(("UDFBuildShortAllocDescs: FE %x\n", FileInfo->Dloc->FELoc.Mapping[0].extLocation));
     // calculate length
     for (len = 0; (i = (Extent[len].extLength & UDF_EXTENT_LENGTH_MASK)); len++, ph_len += i)
@@ -1086,6 +1089,7 @@ UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
     if (!Alloc)
     {
         BrutePoint();
+        MyFreePool__(Extent);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     // fill contiguous AllocDesc buffer (decribing UserData)
@@ -1113,6 +1117,7 @@ UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
         {
             BrutePoint();
             MyFreePool__(Alloc);
+            MyFreePool__(Extent);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
         // allocation descriptors are located in the same sector as FileEntry
@@ -1137,6 +1142,8 @@ UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
     {
 #ifndef UDF_ALLOW_FRAG_AD
         AdPrint(("  DISK_FULL\n"));
+        MyFreePool__(Alloc);
+        MyFreePool__(Extent);
         return STATUS_DISK_FULL;
 #else  //UDF_ALLOW_FRAG_AD
         AdPrint(("multi-block AllocDescs, j=%x\n", j));
@@ -1168,6 +1175,7 @@ UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
                 BrutePoint();
             sh_alloc_err:
                 MyFreePool__(Alloc);
+                MyFreePool__(Extent);
                 return status;
             }
         }
@@ -1243,6 +1251,7 @@ UDFBuildShortAllocDescs(IN PIRP_CONTEXT IrpContext,
 #endif //UDF_ALLOW_FRAG_AD
     }
     status = UDFResizeExtent(IrpContext, Vcb, PartNum, NewLen, TRUE, AllocExtent);
+    MyFreePool__(Extent);
     return status;
 } // end UDFBuildShortAllocDescs()
 
@@ -1260,7 +1269,7 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
 {
     uint32 i, j;
     uint32 len = 0;
-    PEXTENT_MAP Extent = FileInfo->Dloc->DataLoc.Mapping;
+    PEXTENT_MAP Extent = NULL;
     PEXTENT_INFO AllocExtent = &(FileInfo->Dloc->AllocLoc);
     PLONG_AD Alloc;
     uint32 NewLen;
@@ -1280,6 +1289,9 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
 #endif //UDF_ALLOW_FRAG_AD
 
     ValidateFileInfo(FileInfo);
+    Extent = UDFDataExtentToMapping(&FileInfo->Dloc->DataLoc);
+    if (!Extent)
+        return STATUS_INSUFFICIENT_RESOURCES;
     ExtPrint(("UDFBuildLongAllocDescs: FE %x\n", FileInfo->Dloc->FELoc.Mapping[0].extLocation));
 
     // calculate length
@@ -1294,6 +1306,7 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
     Alloc = (PLONG_AD)MyAllocatePoolTag__(NonPagedPool, (len + 1) * sizeof(LONG_AD), MEM_LNGAD_TAG);
     if (!Alloc)
     {
+        MyFreePool__(Extent);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -1308,6 +1321,7 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
             if (DataPartNum == LBA_OUT_OF_EXTENT)
             {
                 MyFreePool__(Alloc);
+                MyFreePool__(Extent);
                 return STATUS_FILE_CORRUPT_ERROR;
             }
         }
@@ -1337,6 +1351,7 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
         if (!(FileInfo->Dloc->AllocLoc.Mapping))
         {
             MyFreePool__(Alloc);
+            MyFreePool__(Extent);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
         // allocation descriptors are located in the same sector as FileEntry
@@ -1360,6 +1375,8 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
     {
 #ifndef UDF_ALLOW_FRAG_AD
         AdPrint(("  DISK_FULL\n"));
+        MyFreePool__(Alloc);
+        MyFreePool__(Extent);
         return STATUS_DISK_FULL;
 #else  //UDF_ALLOW_FRAG_AD
         BufOffs = 0;
@@ -1386,6 +1403,7 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
             {
             lad_alloc_err:
                 MyFreePool__(Alloc);
+                MyFreePool__(Extent);
                 return status;
             }
         }
@@ -1468,6 +1486,7 @@ UDFBuildLongAllocDescs(IN PIRP_CONTEXT IrpContext,
 #endif //UDF_ALLOW_FRAG_AD
     }
     status = UDFResizeExtent(IrpContext, Vcb, PartNum, NewLen, TRUE, AllocExtent);
+    MyFreePool__(Extent);
     return status;
 } // end UDFBuildLongAllocDescs()
 
@@ -2896,6 +2915,39 @@ UDFResizeExtent(IN PIRP_CONTEXT IrpContext,
     return STATUS_SUCCESS;
 } // end UDFResizeExtent()
 
+NTSTATUS
+UDFResizeDataExtent(IN PIRP_CONTEXT IrpContext,
+                    IN PVCB Vcb,
+                    IN uint32 PartNum,
+                    IN int64 Length,
+                    IN BOOLEAN AlwaysInIcb,
+                    IN OUT PUDF_DATA_EXTENT_INFO ExtInfo)
+{
+    EXTENT_INFO LegacyInfo = {0};
+    NTSTATUS Status, MapStatus;
+
+    LegacyInfo.Mapping = UDFDataExtentToMapping(ExtInfo);
+    if (!LegacyInfo.Mapping)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    LegacyInfo.Offset = ExtInfo->Offset;
+    LegacyInfo.Length = ExtInfo->Length;
+    LegacyInfo.Modified = ExtInfo->Modified;
+    LegacyInfo.Flags = ExtInfo->Flags;
+
+    Status = UDFResizeExtent(IrpContext, Vcb, PartNum, Length, AlwaysInIcb, &LegacyInfo);
+    MapStatus = UDFDataExtentSetMapping(ExtInfo, LegacyInfo.Mapping);
+    if (LegacyInfo.Mapping)
+        MyFreePool__(LegacyInfo.Mapping);
+
+    if (!NT_SUCCESS(MapStatus))
+        return MapStatus;
+    ExtInfo->Offset = LegacyInfo.Offset;
+    ExtInfo->Length = LegacyInfo.Length;
+    ExtInfo->Modified = LegacyInfo.Modified;
+    ExtInfo->Flags = LegacyInfo.Flags;
+    return Status;
+}
+
 /*
     This routine (re)builds AllocDescs data for all allocation modes except
     in-ICB & resizes associated extent (FileInfo->Dloc->AllocLoc) for
@@ -2909,7 +2961,6 @@ UDFBuildAllocDescs(IN PIRP_CONTEXT IrpContext,
                    IN OUT PUDF_FILE_INFO FileInfo,
                    OUT int8 **AllocData)
 {
-    //    PEXTENT_MAP InMap;
     //    uint32 i=0;
     int8 *Allocs;
     uint16 AllocMode;
@@ -2928,9 +2979,6 @@ UDFBuildAllocDescs(IN PIRP_CONTEXT IrpContext,
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     RtlZeroMemory(Allocs, InitSz);
-    //    InMap = FileInfo->Dloc->DataLoc.Mapping;
-    UDFCheckSpaceAllocation(Vcb, 0, InMap, AS_USED); // check if used
-
     // TODO: move data from mapped locations here
 
     AllocMode = ((PFILE_ENTRY)(FileInfo->Dloc->FileEntry))->icbTag.flags & ICB_FLAG_ALLOC_MASK;
@@ -2967,7 +3015,7 @@ UDFBuildAllocDescs(IN PIRP_CONTEXT IrpContext,
     }
 
     *AllocData = Allocs;
-    UDFCheckSpaceAllocation(Vcb, 0, FileInfo->Dloc->DataLoc.Mapping, AS_USED); // check if used
+    UDFCheckDataExtentSpace(Vcb, 0, &FileInfo->Dloc->DataLoc, AS_USED);
 
     return status;
 } // end UDFBuildAllocDescs()
@@ -2981,18 +3029,16 @@ UDFFreeFileAllocation(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PUDF_FILE_INFO 
     if (FileInfo->Dloc->DataLoc.Offset)
     {
         // in-ICB data
-        if (FileInfo->Dloc->DataLoc.Mapping)
+        if (UDFDataExtentHasMapping(&FileInfo->Dloc->DataLoc))
         {
             ASSERT(FileInfo->Dloc->FELoc.Mapping[0].extLocation ==
-                   FileInfo->Dloc->DataLoc.Mapping[0].extLocation);
-            UDFMarkSpaceAsXXX(Vcb,
-                              FileInfo->Dloc,
-                              &(FileInfo->Dloc->DataLoc.Mapping[1]),
-                              AS_DISCARDED); // free
-            FileInfo->Dloc->DataLoc.Mapping[1].extLocation =
-                FileInfo->Dloc->DataLoc.Mapping[1].extLength = 0;
-            FileInfo->Dloc->DataLoc.Mapping[0].extLocation = 0;
-            FileInfo->Dloc->DataLoc.Mapping[0].extLength = EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30;
+                   UDFDataExtentAt(&FileInfo->Dloc->DataLoc, 0)->extLocation);
+            UDFMarkDataExtentSpaceFrom(Vcb,
+                                       FileInfo->Dloc,
+                                       &FileInfo->Dloc->DataLoc,
+                                       1,
+                                       AS_DISCARDED);
+            UDFDataExtentDestroy(&FileInfo->Dloc->DataLoc);
         }
         if (FileInfo->Dloc->AllocLoc.Mapping)
         {
@@ -3025,10 +3071,11 @@ UDFFreeFileAllocation(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PUDF_FILE_INFO 
             FileInfo->Dloc->AllocLoc.Mapping[0].extLength = EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30;
         }
         UDFFreeFESpace(Vcb, DirInfo, &(FileInfo->Dloc->FELoc));
-        UDFMarkSpaceAsXXX(Vcb,
-                          FileInfo->Dloc,
-                          FileInfo->Dloc->DataLoc.Mapping,
-                          AS_DISCARDED); // free
+        UDFMarkDataExtentSpace(Vcb,
+                               FileInfo->Dloc,
+                               &FileInfo->Dloc->DataLoc,
+                               AS_DISCARDED);
+        UDFDataExtentDestroy(&FileInfo->Dloc->DataLoc);
     }
     FileInfo->Dloc->DataLoc.Modified = FileInfo->Dloc->AllocLoc.Modified =
         FileInfo->Dloc->FELoc.Modified = FALSE;
@@ -3202,6 +3249,71 @@ __fastcall UDFUnPackMapping(IN PVCB Vcb,
     return STATUS_SUCCESS;
 } // end UDFUnPackMapping()
 
+VOID
+UDFPackDataExtent(IN PVCB Vcb, IN OUT PUDF_DATA_EXTENT_INFO ExtInfo)
+{
+    EXTENT_INFO LegacyInfo = {0};
+    PEXTENT_MAP Mapping;
+
+    if (!ExtInfo || !UDFDataExtentHasMapping(ExtInfo))
+        return;
+    Mapping = UDFDataExtentToMapping(ExtInfo);
+    if (!Mapping)
+        return;
+
+    LegacyInfo.Mapping = Mapping;
+    LegacyInfo.Offset = ExtInfo->Offset;
+    LegacyInfo.Length = ExtInfo->Length;
+    LegacyInfo.Modified = ExtInfo->Modified;
+    LegacyInfo.Flags = ExtInfo->Flags;
+    UDFPackMapping(Vcb, &LegacyInfo);
+
+    if (NT_SUCCESS(UDFDataExtentSetMapping(ExtInfo, LegacyInfo.Mapping)))
+    {
+        ExtInfo->Offset = LegacyInfo.Offset;
+        ExtInfo->Length = LegacyInfo.Length;
+        ExtInfo->Modified = LegacyInfo.Modified;
+        ExtInfo->Flags = LegacyInfo.Flags;
+    }
+    if (LegacyInfo.Mapping)
+        MyFreePool__(LegacyInfo.Mapping);
+}
+
+NTSTATUS
+UDFUnPackDataExtent(IN PVCB Vcb, IN OUT PUDF_DATA_EXTENT_INFO ExtInfo)
+{
+    EXTENT_INFO LegacyInfo = {0};
+    PEXTENT_MAP Mapping;
+    NTSTATUS Status;
+
+    if (!ExtInfo || !UDFDataExtentHasMapping(ExtInfo))
+        return STATUS_SUCCESS;
+    Mapping = UDFDataExtentToMapping(ExtInfo);
+    if (!Mapping)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    LegacyInfo.Mapping = Mapping;
+    LegacyInfo.Offset = ExtInfo->Offset;
+    LegacyInfo.Length = ExtInfo->Length;
+    LegacyInfo.Modified = ExtInfo->Modified;
+    LegacyInfo.Flags = ExtInfo->Flags;
+    Status = UDFUnPackMapping(Vcb, &LegacyInfo);
+    if (NT_SUCCESS(Status))
+    {
+        Status = UDFDataExtentSetMapping(ExtInfo, LegacyInfo.Mapping);
+        if (NT_SUCCESS(Status))
+        {
+            ExtInfo->Offset = LegacyInfo.Offset;
+            ExtInfo->Length = LegacyInfo.Length;
+            ExtInfo->Modified = LegacyInfo.Modified;
+            ExtInfo->Flags = LegacyInfo.Flags;
+        }
+    }
+    if (LegacyInfo.Mapping)
+        MyFreePool__(LegacyInfo.Mapping);
+    return Status;
+}
+
 /*
     Relocate a part of extent that starts from relative (inside extent)
     block number 'ExtBlock' and has length of 'BC' blocks to continuous
@@ -3335,6 +3447,295 @@ UDFReadExtent(IN PIRP_CONTEXT IrpContext,
     }
     return STATUS_SUCCESS;
 } // end UDFReadExtent()
+
+NTSTATUS
+UDFReadDataExtent(IN PIRP_CONTEXT IrpContext,
+                  IN PVCB Vcb,
+                  IN PUDF_DATA_EXTENT_INFO ExtInfo,
+                  IN int64 Offset,
+                  IN SIZE_T Length,
+                  IN BOOLEAN Direct,
+                  OUT int8 *Buffer)
+{
+    EXTENT_INFO LegacyInfo = {0};
+    NTSTATUS Status;
+
+    LegacyInfo.Mapping = UDFDataExtentToMapping(ExtInfo);
+    if (!LegacyInfo.Mapping)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    LegacyInfo.Offset = ExtInfo->Offset;
+    LegacyInfo.Length = ExtInfo->Length;
+    LegacyInfo.Modified = ExtInfo->Modified;
+    LegacyInfo.Flags = ExtInfo->Flags;
+    Status = UDFReadExtent(IrpContext, Vcb, &LegacyInfo, Offset, Length, Direct, Buffer);
+    MyFreePool__(LegacyInfo.Mapping);
+    return Status;
+}
+
+NTSTATUS
+UDFReadDataExtentLocation(IN PVCB Vcb,
+                          IN PUDF_DATA_EXTENT_INFO ExtInfo,
+                          IN int64 Offset,
+                          OUT PEXTENT_MAP *SubExtInfo,
+                          IN OUT uint32 *SubExtInfoSz,
+                          OUT int64 *NextOffset)
+{
+    EXTENT_INFO LegacyInfo = {0};
+    NTSTATUS Status;
+
+    LegacyInfo.Mapping = UDFDataExtentToMapping(ExtInfo);
+    if (!LegacyInfo.Mapping)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    LegacyInfo.Offset = ExtInfo->Offset;
+    LegacyInfo.Length = ExtInfo->Length;
+    LegacyInfo.Modified = ExtInfo->Modified;
+    LegacyInfo.Flags = ExtInfo->Flags;
+    Status = UDFReadExtentLocation(Vcb,
+                                   &LegacyInfo,
+                                   Offset,
+                                   SubExtInfo,
+                                   SubExtInfoSz,
+                                   NextOffset);
+    MyFreePool__(LegacyInfo.Mapping);
+    return Status;
+}
+
+static NTSTATUS
+UDFCommitLegacyDataExtent(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo,
+                          IN OUT PEXTENT_INFO LegacyInfo,
+                          IN NTSTATUS OperationStatus)
+{
+    NTSTATUS MapStatus = UDFDataExtentSetMapping(ExtInfo, LegacyInfo->Mapping);
+
+    if (NT_SUCCESS(MapStatus))
+    {
+        ExtInfo->Offset = LegacyInfo->Offset;
+        ExtInfo->Length = LegacyInfo->Length;
+        ExtInfo->Modified = LegacyInfo->Modified;
+        ExtInfo->Flags = LegacyInfo->Flags;
+    }
+    if (LegacyInfo->Mapping)
+        MyFreePool__(LegacyInfo->Mapping);
+    return NT_SUCCESS(MapStatus) ? OperationStatus : MapStatus;
+}
+
+NTSTATUS
+UDFWriteDataExtent(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN OUT PUDF_DATA_EXTENT_INFO ExtInfo,
+                   IN int64 Offset,
+                   IN SIZE_T Length,
+                   IN BOOLEAN Direct,
+                   IN int8 *Buffer,
+                   OUT PSIZE_T WrittenBytes)
+{
+    EXTENT_INFO LegacyInfo = {0};
+    NTSTATUS Status;
+
+    LegacyInfo.Mapping = UDFDataExtentToMapping(ExtInfo);
+    if (!LegacyInfo.Mapping)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    LegacyInfo.Offset = ExtInfo->Offset;
+    LegacyInfo.Length = ExtInfo->Length;
+    LegacyInfo.Modified = ExtInfo->Modified;
+    LegacyInfo.Flags = ExtInfo->Flags;
+    Status = UDFWriteExtent(IrpContext,
+                            Vcb,
+                            &LegacyInfo,
+                            Offset,
+                            Length,
+                            Direct,
+                            Buffer,
+                            WrittenBytes);
+    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Status);
+}
+
+NTSTATUS
+UDFZeroDataExtent(IN PIRP_CONTEXT IrpContext,
+                  IN PVCB Vcb,
+                  IN OUT PUDF_DATA_EXTENT_INFO ExtInfo,
+                  IN int64 Offset,
+                  IN SIZE_T Length,
+                  IN BOOLEAN Deallocate,
+                  IN BOOLEAN Direct,
+                  OUT PSIZE_T WrittenBytes)
+{
+    EXTENT_INFO LegacyInfo = {0};
+    NTSTATUS Status;
+
+    LegacyInfo.Mapping = UDFDataExtentToMapping(ExtInfo);
+    if (!LegacyInfo.Mapping)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    LegacyInfo.Offset = ExtInfo->Offset;
+    LegacyInfo.Length = ExtInfo->Length;
+    LegacyInfo.Modified = ExtInfo->Modified;
+    LegacyInfo.Flags = ExtInfo->Flags;
+    Status = UDFZeroExtent(IrpContext,
+                           Vcb,
+                           &LegacyInfo,
+                           Offset,
+                           Length,
+                           Deallocate,
+                           Direct,
+                           WrittenBytes);
+    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Status);
+}
+
+NTSTATUS
+UDFMarkDataExtentAllocatedAsRecorded(IN PVCB Vcb,
+                                     IN int64 Offset,
+                                     IN uint32 Length,
+                                     IN OUT PUDF_DATA_EXTENT_INFO ExtInfo)
+{
+    EXTENT_INFO LegacyInfo = {0};
+    NTSTATUS Status;
+
+    LegacyInfo.Mapping = UDFDataExtentToMapping(ExtInfo);
+    if (!LegacyInfo.Mapping)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    LegacyInfo.Offset = ExtInfo->Offset;
+    LegacyInfo.Length = ExtInfo->Length;
+    LegacyInfo.Modified = ExtInfo->Modified;
+    LegacyInfo.Flags = ExtInfo->Flags;
+    Status = UDFMarkAllocatedAsRecorded(Vcb, Offset, Length, &LegacyInfo);
+    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Status);
+}
+
+NTSTATUS
+UDFMarkDataExtentNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,
+                                         IN PVCB Vcb,
+                                         IN int64 Offset,
+                                         IN uint32 Length,
+                                         IN OUT PUDF_DATA_EXTENT_INFO ExtInfo)
+{
+    EXTENT_INFO LegacyInfo = {0};
+    NTSTATUS Status;
+
+    LegacyInfo.Mapping = UDFDataExtentToMapping(ExtInfo);
+    if (!LegacyInfo.Mapping)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    LegacyInfo.Offset = ExtInfo->Offset;
+    LegacyInfo.Length = ExtInfo->Length;
+    LegacyInfo.Modified = ExtInfo->Modified;
+    LegacyInfo.Flags = ExtInfo->Flags;
+    Status = UDFMarkNotAllocatedAsAllocated(IrpContext, Vcb, Offset, Length, &LegacyInfo);
+    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Status);
+}
+
+uint32
+UDFDataExtentMappingLength(IN PUDF_DATA_EXTENT_INFO ExtInfo)
+{
+    if (!ExtInfo)
+        return 0;
+    if (ExtInfo->Mapping.Count > (MAXULONG / sizeof(EXTENT_MAP)) - 1)
+        return 0;
+    return (ExtInfo->Mapping.Count + 1) * sizeof(EXTENT_MAP);
+}
+
+uint32
+UDFDataExtentOffsetToLba(IN PVCB Vcb,
+                         IN PUDF_DATA_EXTENT_INFO ExtInfo,
+                         IN int64 Offset,
+                         OUT uint32 *SectorOffset,
+                         OUT SIZE_T *Available,
+                         OUT uint32 *Flags,
+                         OUT uint32 *Index)
+{
+    PUDF_EXTENT_NODE Node, Next;
+    PUDF_EXTENT_NODE Previous = NULL;
+    uint32 BlockOffset, BlocksBefore = 0, EntryIndex = 0;
+    uint32 Length, Blocks, OffsetInExtent;
+
+    if (!ExtInfo)
+        return LBA_OUT_OF_EXTENT;
+
+    BlockOffset = (uint32)(Offset >> Vcb->SectorShift);
+    for (Node = UDFExtentTreeFirst(&ExtInfo->Mapping); Node; Node = Next)
+    {
+        Next = UDFExtentTreeNext(Node);
+        Length = Node->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+        Blocks = Length >> Vcb->SectorShift;
+        if (BlocksBefore + Blocks <= BlockOffset)
+        {
+            if (!Length)
+                break;
+            if (!Next)
+            {
+                if (Index)
+                    *Index = EntryIndex;
+                if (Flags)
+                    *Flags = Node->Extent.extLength >> 30;
+                return LBA_OUT_OF_EXTENT;
+            }
+            if (!Blocks)
+                break;
+            BlocksBefore += Blocks;
+            EntryIndex++;
+            Previous = Node;
+            continue;
+        }
+        break;
+    }
+
+    if (!Node)
+    {
+        if (Index)
+            *Index = EntryIndex ? EntryIndex - 1 : 0;
+        if (Flags && Previous)
+            *Flags = Previous->Extent.extLength >> 30;
+        return LBA_OUT_OF_EXTENT;
+    }
+
+    OffsetInExtent = (uint32)Offset - (BlocksBefore << Vcb->SectorShift);
+    if (SectorOffset)
+        *SectorOffset = OffsetInExtent & (Vcb->SectorSize - 1);
+    if (Available)
+        *Available = Length - OffsetInExtent;
+    if (Flags)
+        *Flags = Node->Extent.extLength >> 30;
+    if (Index)
+        *Index = EntryIndex;
+    return Node->Extent.extLocation + (BlockOffset - BlocksBefore);
+}
+
+ULONG
+UDFDataExtentLocateLba(IN PVCB Vcb, IN PUDF_DATA_EXTENT_INFO ExtInfo, IN lba_t Lba)
+{
+    PUDF_EXTENT_NODE Node;
+    ULONG Index = 0, Blocks;
+
+    if (!ExtInfo)
+        return LBA_OUT_OF_EXTENT;
+    for (Node = UDFExtentTreeFirst(&ExtInfo->Mapping); Node;
+         Node = UDFExtentTreeNext(Node), ++Index)
+    {
+        Blocks = (Node->Extent.extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
+        if (Blocks && Node->Extent.extLocation <= Lba &&
+            (uint64)Node->Extent.extLocation + Blocks > Lba)
+            return Index;
+    }
+    return LBA_OUT_OF_EXTENT;
+}
+
+VOID
+UDFCheckDataExtentSpace(IN PVCB Vcb,
+                        IN PVOID FileInfo,
+                        IN PUDF_DATA_EXTENT_INFO ExtInfo,
+                        IN uint32 State)
+{
+    PUDF_EXTENT_NODE Node;
+    EXTENT_MAP Mapping[2];
+
+    if (!ExtInfo)
+        return;
+    for (Node = UDFExtentTreeFirst(&ExtInfo->Mapping); Node;
+         Node = UDFExtentTreeNext(Node))
+    {
+        Mapping[0] = Node->Extent;
+        Mapping[1].extLength = Mapping[1].extLocation = 0;
+        UDFCheckSpaceAllocation(Vcb, FileInfo, Mapping, State);
+    }
+}
 
 /*
     This routine reads and builds mapping for

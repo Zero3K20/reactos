@@ -425,7 +425,6 @@ UDFReadWriteSectors(IN PIRP_CONTEXT IrpContext,
 {
     NTSTATUS status;
     uint32 firstLba, count, i, metadataLbn, mirrorLba, mirrorFlags;
-    PEXTENT_MAP mirrorMap;
 
     /* With copy-on-write, metadata sectors are buffered and redirected to
      * the committed region; cow.c also writes the mirror copies. */
@@ -450,8 +449,8 @@ UDFReadWriteSectors(IN PIRP_CONTEXT IrpContext,
         !Vcb->MetadataFileInfo || !Vcb->MetadataMirrorFileInfo)
         return status;
 
-    mirrorMap = Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping;
-    if (!mirrorMap || (StartingOffset & (Vcb->SectorSize - 1)) ||
+    if (!UDFDataExtentHasMapping(&Vcb->MetadataMirrorFileInfo->Dloc->DataLoc) ||
+        (StartingOffset & (Vcb->SectorSize - 1)) ||
         (ByteCount & (Vcb->SectorSize - 1)))
         return STATUS_FILE_CORRUPT_ERROR;
 
@@ -463,13 +462,14 @@ UDFReadWriteSectors(IN PIRP_CONTEXT IrpContext,
         if (metadataLbn == LBA_OUT_OF_EXTENT)
             continue;
 
-        mirrorLba = UDFExtentOffsetToLba(Vcb,
-                                         mirrorMap,
-                                         ((int64)metadataLbn) << Vcb->SectorShift,
-                                         NULL,
-                                         NULL,
-                                         &mirrorFlags,
-                                         NULL);
+        mirrorLba = UDFDataExtentOffsetToLba(
+            Vcb,
+            &Vcb->MetadataMirrorFileInfo->Dloc->DataLoc,
+            ((int64)metadataLbn) << Vcb->SectorShift,
+            NULL,
+            NULL,
+            &mirrorFlags,
+            NULL);
         if (mirrorLba == LBA_OUT_OF_EXTENT || mirrorFlags != EXTENT_RECORDED_ALLOCATED)
         {
             status = STATUS_FILE_CORRUPT_ERROR;

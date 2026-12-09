@@ -28,13 +28,13 @@ UDFDirectoryAppendAllocated(PVCB Vcb, PUDF_DATALOC_INFO Dloc, int64 Offset, SIZE
     uint32 flags, lba;
     while (Length)
     {
-        lba = UDFExtentOffsetToLba(Vcb,
-                                   Dloc->DataLoc.Mapping,
-                                   Offset,
-                                   NULL,
-                                   &available,
-                                   &flags,
-                                   NULL);
+        lba = UDFDataExtentOffsetToLba(Vcb,
+                                       &Dloc->DataLoc,
+                                       Offset,
+                                       NULL,
+                                       &available,
+                                       &flags,
+                                       NULL);
         if (lba == LBA_OUT_OF_EXTENT || !available ||
             (flags != EXTENT_RECORDED_ALLOCATED && flags != EXTENT_NOT_RECORDED_ALLOCATED))
             return FALSE;
@@ -311,7 +311,7 @@ UDFTryDirectoryAppendInternal(PIRP_CONTEXT IrpContext,
         return STATUS_SUCCESS;
     if (IrpContext->Irp)
         fileObject = IoGetCurrentIrpStackLocation(IrpContext->Irp)->FileObject;
-    allocated = dloc->DataLoc.Mapping ? UDFGetExtentLength(dloc->DataLoc.Mapping) : 0;
+    allocated = UDFDataExtentLength(&dloc->DataLoc);
     /* DataLoc.Offset describes the current storage. INIT_IN_ICB retains
      * the previous tag mode until retag; it does not make a fully allocated
      * external append an overwrite. Drain payload before retag and FE/AD
@@ -454,10 +454,11 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
 {
     PUDF_DATALOC_INFO dloc = Directory->Dloc;
     UDF_DIR_APPEND_CACHE *cache = dloc->DirectoryAppend;
-    int64 allocated = dloc->DataLoc.Mapping ? UDFGetExtentLength(dloc->DataLoc.Mapping) : 0;
+    int64 allocated = UDFDataExtentLength(&dloc->DataLoc);
     NTSTATUS status;
     EXTENT_INFO extra;
-    PEXTENT_MAP newMap;
+    PEXTENT_MAP newMap, oldMap;
+    UDF_DATA_EXTENT_INFO newExtent = {0};
     uint32 part, lba, mapBytes;
     BOOLEAN ownsRange;
 
@@ -494,7 +495,7 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
     RtlCopyMemory(cache->Buffer, Buffer, Length);
     UDFReleaseResource(&cache->Resource);
 
-    mapBytes = UDFGetMappingLength(dloc->DataLoc.Mapping);
+    mapBytes = UDFDataExtentMappingLength(&dloc->DataLoc);
     if (mapBytes < 2 * sizeof(EXTENT_MAP) || mapBytes > MAXULONG - sizeof(EXTENT_MAP))
     {
         status = STATUS_FILE_CORRUPT_ERROR;
@@ -509,6 +510,15 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
             UDFReturnDirectoryAppendBuffer(Vcb, cache);
             UDFReleaseResource(&cache->Resource);
             return STATUS_SUCCESS;
+        }
+        oldMap = UDFDataExtentToMapping(&dloc->DataLoc);
+        if (!oldMap)
+        {
+            MyFreePool__(newMap);
+            UDFAcquireResourceExclusive(&cache->Resource, TRUE);
+            UDFReturnDirectoryAppendBuffer(Vcb, cache);
+            UDFReleaseResource(&cache->Resource);
+            return STATUS_INSUFFICIENT_RESOURCES;
         }
         RtlZeroMemory(&extra, sizeof(extra));
         status = UDFOpenIntegrityForWrite(IrpContext, Vcb, FALSE);
@@ -530,23 +540,27 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
             /* Both storage allocations preceded the one-sector bitmap
              * reservation. Installing this mapping needs no late realloc;
              * never lose a reserved block in an unchecked merge failure. */
-            RtlCopyMemory(newMap, dloc->DataLoc.Mapping, mapBytes - sizeof(EXTENT_MAP));
+            RtlCopyMemory(newMap, oldMap, mapBytes - sizeof(EXTENT_MAP));
             newMap[mapBytes / sizeof(EXTENT_MAP) - 1] = extra.Mapping[0];
             RtlZeroMemory((int8 *)newMap + mapBytes, sizeof(EXTENT_MAP));
-            MyFreePool__(dloc->DataLoc.Mapping);
-            dloc->DataLoc.Mapping = newMap;
-            newMap = NULL;
-            dloc->DataLoc.Length = Offset + Length;
-            UDFSetFileSize(Directory, dloc->DataLoc.Length);
+            status = UDFDataExtentSetMapping(&newExtent, newMap);
+            if (NT_SUCCESS(status))
+            {
+                UDFDataExtentDestroy(&dloc->DataLoc);
+                dloc->DataLoc.Mapping = newExtent.Mapping;
+                UDFExtentTreeInitialize(&newExtent.Mapping);
+                dloc->DataLoc.Length = Offset + Length;
+                UDFSetFileSize(Directory, dloc->DataLoc.Length);
+            }
         }
-        else if (extra.Mapping)
-        {
+        if (!NT_SUCCESS(status) && extra.Mapping)
             UDFMarkSpaceAsXXX(Vcb, 0, extra.Mapping, AS_DISCARDED);
-        }
         if (extra.Mapping)
             MyFreePool__(extra.Mapping);
+        MyFreePool__(oldMap);
         if (newMap)
             MyFreePool__(newMap);
+        UDFDataExtentDestroy(&newExtent);
     }
     ownsRange = dloc->DataLoc.Length >= 0 &&
                 (uint64)Offset + Length <= (uint64)dloc->DataLoc.Length &&
@@ -555,7 +569,13 @@ UDFGrowReservedDirectoryFid(PIRP_CONTEXT IrpContext,
         status = STATUS_FILE_CORRUPT_ERROR;
     if (ownsRange)
     {
-        lba = UDFExtentOffsetToLba(Vcb, dloc->DataLoc.Mapping, Offset, NULL, NULL, NULL, NULL);
+        lba = UDFDataExtentOffsetToLba(Vcb,
+                                       &dloc->DataLoc,
+                                       Offset,
+                                       NULL,
+                                       NULL,
+                                       NULL,
+                                       NULL);
     }
     UDFAcquireResourceExclusive(&cache->Resource, TRUE);
     ASSERT(!cache->Length);
@@ -834,7 +854,8 @@ UDFDirectoryFECheckpointOwner(PUDF_FILE_INFO FileInfo)
     PFCB fcb;
     PUDF_DATALOC_INFO dloc;
     return FileInfo && (dloc = FileInfo->Dloc) && (fcb = FileInfo->Fcb) && dloc->DirIndex &&
-           dloc->FileEntry && dloc->FELoc.Mapping && dloc->DataLoc.Mapping &&
+           dloc->FileEntry && dloc->FELoc.Mapping &&
+           UDFDataExtentHasMapping(&dloc->DataLoc) &&
            FileInfo->Index >= 2 && FileInfo->ParentFile && FileInfo->NextLinkedFile == FileInfo &&
            fcb->FileInfo == FileInfo && dloc->CommonFcb == fcb && fcb->FcbReference > 0 &&
            FlagOn(fcb->FcbState, FCB_STATE_IN_FCB_TABLE) &&

@@ -382,16 +382,17 @@ uint32 __fastcall UDFMetadataLbaToPhys(IN PVCB Vcb, IN uint32 Lbn, OUT PSIZE_T A
     SIZE_T avail;
     uint32 lba, flags;
 
-    if (!Vcb->MetadataFileInfo || !Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping)
+    if (!Vcb->MetadataFileInfo ||
+        !UDFDataExtentHasMapping(&Vcb->MetadataFileInfo->Dloc->DataLoc))
         return LBA_OUT_OF_EXTENT;
 
-    lba = UDFExtentOffsetToLba(Vcb,
-                               Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping,
-                               ((int64)Lbn) << Vcb->SectorShift,
-                               NULL,
-                               &avail,
-                               &flags,
-                               NULL);
+    lba = UDFDataExtentOffsetToLba(Vcb,
+                                   &Vcb->MetadataFileInfo->Dloc->DataLoc,
+                                   ((int64)Lbn) << Vcb->SectorShift,
+                                   NULL,
+                                   &avail,
+                                   &flags,
+                                   NULL);
 
     if ((lba == LBA_OUT_OF_EXTENT) || (flags == EXTENT_NOT_RECORDED_NOT_ALLOCATED))
     {
@@ -407,20 +408,25 @@ uint32 __fastcall UDFMetadataLbaToPhys(IN PVCB Vcb, IN uint32 Lbn, OUT PSIZE_T A
 
 uint32 __fastcall UDFPhysLbaToMetadata(IN PVCB Vcb, IN uint32 Lba)
 {
-    PEXTENT_MAP Map;
+    PUDF_EXTENT_NODE Node;
 
-    if (!Vcb->MetadataFileInfo || !(Map = Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping))
+    if (!Vcb->MetadataFileInfo ||
+        !UDFDataExtentHasMapping(&Vcb->MetadataFileInfo->Dloc->DataLoc))
         return LBA_OUT_OF_EXTENT;
 
     uint32 len, off = 0;
 
-    for (; Map->extLength; Map++)
+    for (Node = UDFExtentTreeFirst(&Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping);
+         Node;
+         Node = UDFExtentTreeNext(Node))
     {
-        len = (Map->extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
+        uint32 ExtentLength = Node->Extent.extLength;
+        len = (ExtentLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
 
-        if (((Map->extLength >> 30) != EXTENT_NOT_RECORDED_NOT_ALLOCATED) &&
-            (Map->extLocation <= Lba) && (Lba < Map->extLocation + len))
-            return off + (Lba - Map->extLocation);
+        if (((ExtentLength >> 30) != EXTENT_NOT_RECORDED_NOT_ALLOCATED) &&
+            (Node->Extent.extLocation <= Lba) &&
+            (Lba < Node->Extent.extLocation + len))
+            return off + (Lba - Node->Extent.extLocation);
 
         off += len;
     }
@@ -568,7 +574,8 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     PCHAR newPendingAlloc = NULL;
     int8 *zeroBuffer = NULL;
     PEXTENT_MAP mainMap = NULL, mirrorMap = NULL;
-    PEXTENT_MAP oldMainMap, oldMirrorMap;
+    PEXTENT_MAP oldMainMap = NULL, oldMirrorMap = NULL;
+    UDF_DATA_EXTENT_INFO newMain = {0}, newMirror = {0};
     EXTENT_INFO physical, physicalMirror;
     SIZE_T written;
     NTSTATUS status = STATUS_DISK_FULL;
@@ -587,19 +594,30 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
         oldBlocks != (uint32)(UDFGetFileSize(Vcb->MetadataMirrorFileInfo) >> Vcb->SectorShift))
         return STATUS_FILE_CORRUPT_ERROR;
 
-    oldMainMap = Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping;
-    oldMirrorMap = Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping;
-    mainMapBytes = UDFGetMappingLength(oldMainMap);
-    mirrorMapBytes = UDFGetMappingLength(oldMirrorMap);
+    oldMainMap = UDFDataExtentToMapping(&Vcb->MetadataFileInfo->Dloc->DataLoc);
+    oldMirrorMap = UDFDataExtentToMapping(&Vcb->MetadataMirrorFileInfo->Dloc->DataLoc);
+    mainMapBytes = UDFDataExtentMappingLength(&Vcb->MetadataFileInfo->Dloc->DataLoc);
+    mirrorMapBytes = UDFDataExtentMappingLength(&Vcb->MetadataMirrorFileInfo->Dloc->DataLoc);
+    if (!oldMainMap || !oldMirrorMap)
+    {
+        status = STATUS_INSUFFICIENT_RESOURCES;
+        goto cleanup;
+    }
     if (!mainMapBytes || mirrorMapBytes != mainMapBytes)
-        return STATUS_NOT_SUPPORTED;
+    {
+        status = STATUS_NOT_SUPPORTED;
+        goto cleanup;
+    }
     for (i = 0; i < mainMapBytes / sizeof(EXTENT_MAP); i++)
     {
         if (oldMainMap[i].extLength != oldMirrorMap[i].extLength ||
             (duplicate && oldMainMap[i].extLength &&
              oldMainMap[i].extLocation == oldMirrorMap[i].extLocation) ||
             (!duplicate && oldMainMap[i].extLocation != oldMirrorMap[i].extLocation))
-            return STATUS_NOT_SUPPORTED;
+        {
+            status = STATUS_NOT_SUPPORTED;
+            goto cleanup;
+        }
     }
 
     unit = Vcb->MetadataAllocUnit ? Vcb->MetadataAllocUnit : 1;
@@ -609,10 +627,16 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     // Prefer geometric growth to bound AD count, but a fragmented disk may
     // have only smaller aligned runs. Fall back before reporting ENOSPC.
     if (!RequestedBlocks)
-        return STATUS_INVALID_PARAMETER;
+    {
+        status = STATUS_INVALID_PARAMETER;
+        goto cleanup;
+    }
     grow = max(RequestedBlocks, max((uint32)512, oldBlocks / 2));
     if (grow > MAXULONG - (unit - 1))
-        return STATUS_DISK_FULL;
+    {
+        status = STATUS_DISK_FULL;
+        goto cleanup;
+    }
     minGrow = ((RequestedBlocks + unit - 1) / unit) * unit;
     grow = ((grow + unit - 1) / unit) * unit;
     /* A metadata-file AD stores the byte length in 30 bits. Keep each
@@ -621,12 +645,18 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     maxGrow = (UDF_EXTENT_LENGTH_MASK >> Vcb->SectorShift);
     maxGrow -= maxGrow % unit;
     if (!maxGrow || minGrow > maxGrow)
-        return STATUS_NOT_SUPPORTED;
+    {
+        status = STATUS_NOT_SUPPORTED;
+        goto cleanup;
+    }
     if (grow > maxGrow)
         grow = maxGrow;
     preferredGrow = grow;
     if (oldBlocks > MAXULONG - grow)
-        return STATUS_DISK_FULL;
+    {
+        status = STATUS_DISK_FULL;
+        goto cleanup;
+    }
     newBlocks = oldBlocks + grow;
     newBitmapBytes = (newBlocks >> 3) + ((newBlocks & 7) != 0);
     newBitmapBytes = max(newBitmapBytes, Vcb->MetadataBitmapByteCount);
@@ -804,8 +834,18 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     RtlZeroMemory((int8 *)mainMap + mainMapBytes, sizeof(EXTENT_MAP));
     RtlZeroMemory((int8 *)mirrorMap + mirrorMapBytes, sizeof(EXTENT_MAP));
 
-    Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping = mainMap;
-    Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping = mirrorMap;
+    status = UDFDataExtentSetMapping(&newMain, mainMap);
+    if (!NT_SUCCESS(status))
+        goto release_physical;
+    status = UDFDataExtentSetMapping(&newMirror, mirrorMap);
+    if (!NT_SUCCESS(status))
+        goto release_physical;
+    UDFDataExtentDestroy(&Vcb->MetadataFileInfo->Dloc->DataLoc);
+    UDFDataExtentDestroy(&Vcb->MetadataMirrorFileInfo->Dloc->DataLoc);
+    Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping = newMain.Mapping;
+    Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping = newMirror.Mapping;
+    UDFExtentTreeInitialize(&newMain.Mapping);
+    UDFExtentTreeInitialize(&newMirror.Mapping);
     Vcb->MetadataFileInfo->Dloc->DataLoc.Length =
         Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Length = ((int64)newBlocks) << Vcb->SectorShift;
     Vcb->MetadataFileInfo->Dloc->DataLoc.Modified = TRUE;
@@ -814,8 +854,6 @@ UDFGrowMetadataFile(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Requested
     Vcb->MetadataMirrorFileInfo->Dloc->AllocLoc.Modified = TRUE;
     UDFSetFileSize(Vcb->MetadataFileInfo, ((int64)newBlocks) << Vcb->SectorShift);
     UDFSetFileSize(Vcb->MetadataMirrorFileInfo, ((int64)newBlocks) << Vcb->SectorShift);
-    MyFreePool__(oldMainMap);
-    MyFreePool__(oldMirrorMap);
     mainMap = mirrorMap = NULL;
     MyFreePool__(physical.Mapping);
     physical.Mapping = NULL;
@@ -926,6 +964,12 @@ cleanup:
         MyFreePool__(mainMap);
     if (mirrorMap)
         MyFreePool__(mirrorMap);
+    if (oldMainMap)
+        MyFreePool__(oldMainMap);
+    if (oldMirrorMap)
+        MyFreePool__(oldMirrorMap);
+    UDFDataExtentDestroy(&newMain);
+    UDFDataExtentDestroy(&newMirror);
     return status;
 }
 
@@ -1648,10 +1692,11 @@ UDFMarkBadSpaceAsUsed(IN PVCB Vcb, IN lba_t lba, IN ULONG len)
 /*
     This routine marks space described by Mapping as Used/Freed (optionaly)
  */
-void
-UDFMarkSpaceAsXXXNoProtect_(IN PVCB Vcb,
-                            IN PEXTENT_MAP Map,
-                            IN uint32 asXXX
+static void
+UDFMarkSpaceAsXXXNoProtectInternal(IN PVCB Vcb,
+                                   IN PEXTENT_MAP Map,
+                                   IN uint32 asXXX,
+                                   IN BOOLEAN metadataFileMap
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
                             ,
                             IN uint32 FE_lba,
@@ -1665,7 +1710,6 @@ UDFMarkSpaceAsXXXNoProtect_(IN PVCB Vcb,
     uint32 root;
     BOOLEAN asUsed = (asXXX == AS_USED || (asXXX & AS_BAD));
     BOOLEAN physicalMarked = FALSE;
-    BOOLEAN metadataFileMap;
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
     BOOLEAN bit_before, bit_after;
 #endif //UDF_TRACK_ONDISK_ALLOCATION
@@ -1681,9 +1725,6 @@ UDFMarkSpaceAsXXXNoProtect_(IN PVCB Vcb,
 
     BS = Vcb->SectorSize;
     BSh = Vcb->SectorShift;
-    metadataFileMap = Vcb->MetadataFileInfo && Map == Vcb->MetadataFileInfo->Dloc->DataLoc.Mapping;
-    if (Vcb->MetadataMirrorFileInfo && Map == Vcb->MetadataMirrorFileInfo->Dloc->DataLoc.Mapping)
-        metadataFileMap = TRUE;
     uint32 partRoot = Vcb->Partitions[0].PartitionRoot;
     // walk through all frags in data area specified
     while (Map[i].extLength & UDF_EXTENT_LENGTH_MASK)
@@ -1936,6 +1977,25 @@ UDFMarkSpaceAsXXXNoProtect_(IN PVCB Vcb,
     }
 
     UDFUnpinBitmapPage(Vcb);
+}
+
+void
+UDFMarkSpaceAsXXXNoProtect_(IN PVCB Vcb,
+                            IN PEXTENT_MAP Map,
+                            IN uint32 asXXX
+#ifdef UDF_TRACK_ONDISK_ALLOCATION
+                            ,
+                            IN uint32 FE_lba,
+                            IN uint32 BugCheckId,
+                            IN uint32 Line
+#endif //UDF_TRACK_ONDISK_ALLOCATION
+)
+{
+#ifdef UDF_TRACK_ONDISK_ALLOCATION
+    UDFMarkSpaceAsXXXNoProtectInternal(Vcb, Map, asXXX, FALSE, FE_lba, BugCheckId, Line);
+#else
+    UDFMarkSpaceAsXXXNoProtectInternal(Vcb, Map, asXXX, FALSE);
+#endif
 } // end UDFMarkSpaceAsXXXNoProtect_()
 
 /*
@@ -1973,6 +2033,70 @@ UDFMarkSpaceAsXXX_(IN PVCB Vcb,
     UDFReleaseResource(&(Vcb->BitMapResource1));
 
 } // end UDFMarkSpaceAsXXX_()
+
+VOID
+UDFMarkDataExtentSpace(IN PVCB Vcb,
+                       IN PVOID FileInfo,
+                       IN PUDF_DATA_EXTENT_INFO ExtInfo,
+                       IN uint32 asXXX)
+{
+    UDFMarkDataExtentSpaceFrom(Vcb, FileInfo, ExtInfo, 0, asXXX);
+}
+
+VOID
+UDFMarkDataExtentSpaceFrom(IN PVCB Vcb,
+                           IN PVOID FileInfo,
+                           IN PUDF_DATA_EXTENT_INFO ExtInfo,
+                           IN ULONG FirstIndex,
+                           IN uint32 asXXX)
+{
+    PUDF_EXTENT_NODE Node;
+    EXTENT_MAP Mapping[2];
+    BOOLEAN MetadataFileMap;
+    ULONG Index = 0;
+    uint64 LogicalOffset = 0;
+
+    if (!ExtInfo || !ExtInfo->Mapping.Count)
+        return;
+
+    MetadataFileMap =
+        (Vcb->MetadataFileInfo && Vcb->MetadataFileInfo->Dloc &&
+         ExtInfo == &Vcb->MetadataFileInfo->Dloc->DataLoc) ||
+        (Vcb->MetadataMirrorFileInfo && Vcb->MetadataMirrorFileInfo->Dloc &&
+         ExtInfo == &Vcb->MetadataMirrorFileInfo->Dloc->DataLoc);
+
+    UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
+    for (Node = UDFExtentTreeFirst(&ExtInfo->Mapping);
+         Node;
+         Node = UDFExtentTreeNext(Node))
+    {
+        if (Index++ < FirstIndex)
+            continue;
+        Mapping[0] = Node->Extent;
+        Mapping[1].extLength = 0;
+        Mapping[1].extLocation = 0;
+#ifdef UDF_TRACK_ONDISK_ALLOCATION
+        UDFMarkSpaceAsXXXNoProtectInternal(Vcb,
+                                           Mapping,
+                                           asXXX,
+                                           MetadataFileMap,
+                                           (uint32)FileInfo,
+                                           UDF_BUG_CHECK_ID,
+                                           __LINE__);
+#else
+        UDFMarkSpaceAsXXXNoProtectInternal(Vcb, Mapping, asXXX, MetadataFileMap);
+#endif
+        Node->Extent = Mapping[0];
+    }
+    for (Node = UDFExtentTreeFirst(&ExtInfo->Mapping);
+         Node;
+         Node = UDFExtentTreeNext(Node))
+    {
+        Node->LogicalOffset = LogicalOffset;
+        LogicalOffset += Node->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+    }
+    UDFReleaseResource(&(Vcb->BitMapResource1));
+} // end UDFMarkDataExtentSpace()
 
 /*
     This routine builds mapping for Length bytes in FreeSpace

@@ -485,7 +485,7 @@ UDFFindNextFI(IN int8 *buff, IN uint32 prevOffset, IN uint32 Length)
  * variable part so a corrupt record cannot move the scan beyond the extent. */
 static NTSTATUS
 UDFValidateDirectoryFid(IN PVCB Vcb,
-                        IN PEXTENT_INFO ExtInfo,
+                        IN PUDF_DATA_EXTENT_INFO ExtInfo,
                         IN const int8 *Buffer,
                         IN uint32 Offset,
                         IN uint32 Length,
@@ -520,7 +520,7 @@ UDFValidateDirectoryFid(IN PVCB Vcb,
             FileId->descTag.descCRC)
         return STATUS_CRC_ERROR;
 
-    PhysicalLba = UDFExtentOffsetToLba(Vcb, ExtInfo->Mapping, Offset, NULL, NULL, NULL, NULL);
+    PhysicalLba = UDFDataExtentOffsetToLba(Vcb, ExtInfo, Offset, NULL, NULL, NULL, NULL);
     if (PhysicalLba == LBA_OUT_OF_EXTENT)
         return STATUS_FILE_CORRUPT_ERROR;
     RefPartNum = UDFGetRefPartNumByPhysLba(Vcb, PhysicalLba);
@@ -550,7 +550,7 @@ UDFIndexDirectory(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN OUT PUDF_FILE_INFO
     uint_di Count = 0;
     NTSTATUS status;
     int8 *buff;
-    PEXTENT_INFO ExtInfo; // Extent array for directory
+    PUDF_DATA_EXTENT_INFO ExtInfo;
     uint16 PartNum;
     uint16 valueCRC;
 
@@ -951,13 +951,13 @@ UDFReTagDirectoryWindows(PIRP_CONTEXT IrpContext,
         for (i = 0; i < count; i++)
         {
             entry = Window->Entry[i];
-            lba = UDFExtentOffsetToLba(Vcb,
-                                       FileInfo->Dloc->DataLoc.Mapping,
-                                       entry->Offset,
-                                       NULL,
-                                       NULL,
-                                       NULL,
-                                       NULL);
+            lba = UDFDataExtentOffsetToLba(Vcb,
+                                           &FileInfo->Dloc->DataLoc,
+                                           entry->Offset,
+                                           NULL,
+                                           NULL,
+                                           NULL,
+                                           NULL);
             if (lba == LBA_OUT_OF_EXTENT)
             {
                 UDFReTagFailureReason(Vcb,
@@ -1144,13 +1144,13 @@ UDFReTagDirectory(IN PIRP_CONTEXT IrpContext,
                     (uint16)l,
                     UDFPhysLbaToPart(Vcb,
                                      RefPartNum,
-                                     UDFExtentOffsetToLba(Vcb,
-                                                          FileInfo->Dloc->DataLoc.Mapping,
-                                                          Offset,
-                                                          NULL,
-                                                          NULL,
-                                                          NULL,
-                                                          NULL)),
+                                     UDFDataExtentOffsetToLba(Vcb,
+                                                              &FileInfo->Dloc->DataLoc,
+                                                              Offset,
+                                                              NULL,
+                                                              NULL,
+                                                              NULL,
+                                                              NULL)),
                     0);
 
         if (curFileInfo && curFileInfo->FileIdent)
@@ -1728,6 +1728,7 @@ UDFFreeDloc(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
     }
     UDFReleaseResource(&(Vcb->DlocResource));
     UDFReleaseDirectoryFECheckpoint(Vcb, Dloc);
+    UDFDataExtentDestroy(&Dloc->DataLoc);
     MyFreePool__(Dloc);
 } // end UDFFreeDloc()
 
