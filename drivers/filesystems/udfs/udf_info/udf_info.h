@@ -998,8 +998,9 @@ UDFGetDirIndexByFileInfo(IN PUDF_FILE_INFO FileInfo);
 /*int64 UDFGetFileAllocationSize(IN PVCB Vcb,
                                   IN PUDF_FILE_INFO FileInfo);*/
 #define UDFGetFileAllocationSize(Vcb, FileInfo)                                                    \
-    (((FileInfo)->Dloc->DataLoc.Mapping) ? UDFGetCachedExtentLength((FileInfo)->Dloc->DataLoc.Mapping) \
-                                         : Vcb->SectorSize)
+    (((FileInfo)->Dloc->DataLoc.Mapping)                                                           \
+         ? UDFGetCachedExtentLength((FileInfo)->Dloc->DataLoc.Mapping)                             \
+         : Vcb->SectorSize)
 // check if the directory is empty
 BOOLEAN
 UDFIsDirEmpty(IN PDIR_INDEX_HDR hCurDirNdx);
