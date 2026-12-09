@@ -6749,7 +6749,7 @@ retry_flush_FE:
 #ifdef UDF_DBG
         ASSERT(UDFGetFileSize(FileInfo) <= UDFDataExtentLength(&FileInfo->Dloc->DataLoc));
         AllocMode = ((PFILE_ENTRY)(FileInfo->Dloc->FileEntry))->icbTag.flags & ICB_FLAG_ALLOC_MASK;
-#endif // UDF_DBG                                                                                  \
+#endif // UDF_DBG
     // initiate update of lengthAllocDescs
         FileInfo->Dloc->FE_Flags |= UDF_FE_FLAG_FE_MODIFIED;
         if (NewAllocDescs && UDFAllocDescsInFEBlock(Vcb, FileInfo))
