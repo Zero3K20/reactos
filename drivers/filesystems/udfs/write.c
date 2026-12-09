@@ -852,9 +852,9 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                               Vcb,
                                               Fcb->FileInfo,
                                               UDFGetRefPartNumByPhysLba(Vcb,
-                                                                        Fcb->FileInfo->Dloc->FELoc
-                                                                            .Mapping[0]
-                                                                            .extLocation));
+                                                                        UDFFeExtentAt(&Fcb->FileInfo->Dloc->FELoc,
+                                                                                      0)
+                                                                            ->extLocation));
                             if (Taken)
                                 ExReleaseResourceLite(Main);
                         }
