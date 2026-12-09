@@ -68,6 +68,35 @@ CowHomeToLbn(PUDF_COW Cow, uint32 Lba, uint32 *RunEnd, BOOLEAN *Mirror)
     return LBA_OUT_OF_EXTENT;
 }
 
+/* Find the first home metadata sector at or after Lba in this request.
+ * Called with CowResource held. */
+static uint32
+CowNextHome(PUDF_COW Cow, uint32 Lba, uint32 Count)
+{
+    uint32 i, pass, next = Count;
+
+    for (pass = 0; pass < (Cow->Duplicated ? 2u : 1u); pass++)
+    {
+        PUDF_COW_RUN runs = pass ? Cow->Mirror : Cow->Main;
+        uint32 nr = pass ? Cow->MirrorRuns : Cow->MainRuns;
+
+        for (i = 0; i < nr; i++)
+        {
+            uint32 start = runs[i].Lba[0];
+            if (Lba >= start)
+            {
+                if (Lba - start < runs[i].Blocks)
+                    return 0;
+            }
+            else if (start - Lba < next && runs[i].Blocks)
+            {
+                next = start - Lba;
+            }
+        }
+    }
+    return next;
+}
+
 /* Physical address of metadata block Lbn in Region; Avail receives the
  * blocks left in that extent. */
 static uint32
@@ -169,21 +198,22 @@ CowLoadUnit(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Unit, int8 *
                        FALSE);
 }
 
-/* Write one unit image to Region, main copy and (if separate) mirror. */
+/* Write consecutive metadata blocks to Region, including the mirror if
+ * the layout stores a separate copy. */
 static NTSTATUS
-CowStoreUnit(PIRP_CONTEXT IrpContext,
-             PVCB Vcb,
-             PUDF_COW Cow,
-             uint32 Unit,
-             uint8 Region,
-             int8 *Buffer)
+CowStoreUnits(PIRP_CONTEXT IrpContext,
+              PVCB Vcb,
+              PUDF_COW Cow,
+              uint32 First,
+              uint32 Blocks,
+              uint8 Region,
+              int8 *Buffer)
 {
-    uint32 first = Unit * Cow->UnitBlocks, count = CowUnitCount(Cow, Unit);
     NTSTATUS status;
 
-    status = CowRegionIo(IrpContext, Vcb, Cow, FALSE, Region, first, count, Buffer, TRUE);
+    status = CowRegionIo(IrpContext, Vcb, Cow, FALSE, Region, First, Blocks, Buffer, TRUE);
     if (NT_SUCCESS(status) && Cow->Duplicated)
-        status = CowRegionIo(IrpContext, Vcb, Cow, TRUE, Region, first, count, Buffer, TRUE);
+        status = CowRegionIo(IrpContext, Vcb, Cow, TRUE, Region, First, Blocks, Buffer, TRUE);
     return status;
 }
 
@@ -297,7 +327,7 @@ UDFCowIo(IN PIRP_CONTEXT IrpContext,
 {
     PUDF_COW cow;
     NTSTATUS status = STATUS_SUCCESS;
-    uint32 lba, count, i, n, lbn, unit, offset, runEnd, end, dummy;
+    uint32 lba, count, i, n, lbn, unit, offset, runEnd, end;
     BOOLEAN mirror, touches = FALSE, kick;
     int8 *p;
 
@@ -309,10 +339,7 @@ UDFCowIo(IN PIRP_CONTEXT IrpContext,
     CowLock(Vcb, IsWrite);
     cow = Vcb->Cow;
     if (cow)
-    {
-        for (i = 0; i < count && !touches; i++)
-            touches = CowHomeToLbn(cow, lba + i, &runEnd, &mirror) != LBA_OUT_OF_EXTENT;
-    }
+        touches = CowNextHome(cow, lba, count) < count;
     if (!touches)
     {
         CowUnlock(Vcb);
@@ -325,10 +352,13 @@ UDFCowIo(IN PIRP_CONTEXT IrpContext,
         lbn = CowHomeToLbn(cow, lba + i, &runEnd, &mirror);
         if (lbn == LBA_OUT_OF_EXTENT)
         {
-            for (n = 1; i + n < count &&
-                        CowHomeToLbn(cow, lba + i + n, &dummy, &mirror) == LBA_OUT_OF_EXTENT;
-                 n++)
-                ;
+            n = CowNextHome(cow, lba + i, count - i);
+            ASSERT(n != 0);
+            if (!n)
+            {
+                status = STATUS_FILE_CORRUPT_ERROR;
+                break;
+            }
             status = CowRaw(IrpContext, Vcb, lba + i, n, p, IsWrite);
             continue;
         }
@@ -495,16 +525,25 @@ static VOID
 CowApplyFrees(PVCB Vcb, PUDF_COW Cow, PUDF_COW_FREE List)
 {
     PUDF_COW_FREE node;
+    ULONG dataHint;
 
     if (!List)
         return;
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
+    dataHint = Vcb->SectorHint;
     if (Cow)
         Cow->ApplyThread = PsGetCurrentThread();
     for (node = List; node; node = node->Next)
         UDFMarkSpaceAsXXXNoProtect(Vcb, 0, node->Map, AS_DISCARDED);
     if (Cow)
+    {
         Cow->ApplyThread = NULL;
+        if (Vcb->TargetDeviceObject->DeviceType == FILE_DEVICE_DISK &&
+            !Vcb->Vat && !Vcb->SparingTable && !Vcb->CDR_Mode)
+        {
+            Vcb->SectorHint = dataHint;
+        }
+    }
     UDFReleaseResource(&(Vcb->BitMapResource1));
     if (Cow)
         CowTrim(Vcb, Cow, List);
@@ -532,7 +571,7 @@ CowCheckpointLocked(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
 {
     uint8 target = Cow->Region ^ 1;
     int8 *scratch;
-    uint32 u;
+    uint32 u, maxUnits;
     NTSTATUS status = STATUS_SUCCESS;
 
     if (!Cow->DirtyUnits)
@@ -545,21 +584,47 @@ CowCheckpointLocked(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
         if (!NT_SUCCESS(status))
             return status;
     }
-    scratch = (int8 *)MyAllocatePool__(NonPagedPool, Cow->UnitBytes);
+    maxUnits = max(1u, (256u * 1024u) / Cow->UnitBytes);
+    scratch = (int8 *)MyAllocatePool__(NonPagedPool, maxUnits * Cow->UnitBytes);
+    if (!scratch && maxUnits > 1)
+    {
+        maxUnits = 1;
+        scratch = (int8 *)MyAllocatePool__(NonPagedPool, Cow->UnitBytes);
+    }
     if (!scratch)
         return STATUS_INSUFFICIENT_RESOURCES;
-    for (u = 0; u < Cow->Units && NT_SUCCESS(status); u++)
+    for (u = 0; u < Cow->Units && NT_SUCCESS(status);)
     {
-        int8 *image = Cow->Buffer[u];
-        if (!image && !CowStale(Cow, u))
-            continue;
-        if (!image)
+        uint32 first = u, units = 0, blocks = 0;
+
+        if (!Cow->Buffer[u] && !CowStale(Cow, u))
         {
-            status = CowLoadUnit(IrpContext, Vcb, Cow, u, scratch);
-            image = scratch;
+            u++;
+            continue;
+        }
+        while (u < Cow->Units && units < maxUnits &&
+               (Cow->Buffer[u] || CowStale(Cow, u)))
+        {
+            int8 *image = scratch + (SIZE_T)units * Cow->UnitBytes;
+
+            if (Cow->Buffer[u])
+                RtlCopyMemory(image, Cow->Buffer[u], Cow->UnitBytes);
+            else
+                status = CowLoadUnit(IrpContext, Vcb, Cow, u, image);
+            if (!NT_SUCCESS(status))
+                break;
+            blocks += CowUnitCount(Cow, u);
+            units++;
+            u++;
         }
         if (NT_SUCCESS(status))
-            status = CowStoreUnit(IrpContext, Vcb, Cow, u, target, image);
+            status = CowStoreUnits(IrpContext,
+                                   Vcb,
+                                   Cow,
+                                   first * Cow->UnitBlocks,
+                                   blocks,
+                                   target,
+                                   scratch);
     }
     MyFreePool__(scratch);
     if (NT_SUCCESS(status))
@@ -1249,7 +1314,13 @@ UDFCowStop(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
                 continue;
             status = CowLoadUnit(IrpContext, Vcb, cow, u, scratch);
             if (NT_SUCCESS(status))
-                status = CowStoreUnit(IrpContext, Vcb, cow, u, 0, scratch);
+                status = CowStoreUnits(IrpContext,
+                                       Vcb,
+                                       cow,
+                                       u * cow->UnitBlocks,
+                                       CowUnitCount(cow, u),
+                                       0,
+                                       scratch);
         }
         if (scratch)
             MyFreePool__(scratch);
@@ -1298,91 +1369,189 @@ UDFCowTeardown(IN PVCB Vcb)
  * File data copy-on-write.
  */
 
+static VOID
+CowAppendExtent(PEXTENT_MAP Map, uint32 *Used, uint32 Lba, uint32 Length, uint32 BSh)
+{
+    uint32 len = Length & UDF_EXTENT_LENGTH_MASK;
+    uint32 sector = 1u << BSh;
+    uint32 maxLen = UDF_EXTENT_LENGTH_MASK & ~(sector - 1);
+
+    if (*Used)
+    {
+        PEXTENT_MAP prev = &Map[*Used - 1];
+        uint32 prevLen = prev->extLength & UDF_EXTENT_LENGTH_MASK;
+        uint32 type = prev->extLength >> 30;
+
+        if (type == (Length >> 30) && !(prevLen & (sector - 1)) &&
+            (Lba == prev->extLocation + (prevLen >> BSh) ||
+             (!Lba && !prev->extLocation && type == EXTENT_NOT_RECORDED_NOT_ALLOCATED)) &&
+            prevLen <= maxLen && len <= maxLen - prevLen)
+        {
+            prev->extLength += len;
+            return;
+        }
+    }
+    Map[*Used].extLocation = Lba;
+    Map[(*Used)++].extLength = Length;
+}
+
 /* Rebuild Old so the recorded blocks of [First, First + Count) come from
- * New, in order. Freed receives the old blocks that were replaced. Both
- * outputs are terminated mappings allocated here. Pure, so it can be
- * tested on the host. */
+ * New, in order. Freed receives the old blocks that were replaced. */
 static NTSTATUS
 CowBuildRelocatedMap(PEXTENT_MAP Old,
                      uint32 First,
                      uint32 Count,
                      PEXTENT_MAP New,
                      uint32 BSh,
+                     uint32 Touched,
+                     uint32 FirstIndex,
+                     uint32 FirstPos,
                      PEXTENT_MAP *Result,
-                     PEXTENT_MAP *Freed)
+                     PUDF_COW_FREE *Freed)
 {
     uint32 oldCount, newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
-    uint32 pos = 0, end = First + Count;
-    PEXTENT_MAP res, fr;
+    uint32 pos, end = First + Count, sector = 1u << BSh;
+    SIZE_T capacity;
+    PEXTENT_MAP res;
+    PUDF_COW_FREE node;
 
-    for (oldCount = 0; Old[oldCount].extLength & UDF_EXTENT_LENGTH_MASK; oldCount++)
+    for (oldCount = FirstIndex; Old[oldCount].extLength & UDF_EXTENT_LENGTH_MASK; oldCount++)
         ;
     for (newCount = 0; New[newCount].extLength & UDF_EXTENT_LENGTH_MASK; newCount++)
         ;
-    res = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool,
-                                        (3 * oldCount + newCount + 4) * sizeof(EXTENT_MAP));
-    fr = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (oldCount + 1) * sizeof(EXTENT_MAP));
-    if (!res || !fr)
+    if (!Count || end < First || !Touched || Touched > oldCount || !newCount ||
+        newCount > MAXULONG - 4 || oldCount > MAXULONG - newCount - 4)
+        return STATUS_FILE_CORRUPT_ERROR;
+    capacity = (SIZE_T)oldCount + newCount + 4;
+    if (capacity > ((SIZE_T)-1) / sizeof(EXTENT_MAP) ||
+        (SIZE_T)Touched > (((SIZE_T)-1) - sizeof(UDF_COW_FREE)) / sizeof(EXTENT_MAP))
+        return STATUS_INSUFFICIENT_RESOURCES;
+    res = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, capacity * sizeof(EXTENT_MAP));
+    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
+                                           sizeof(UDF_COW_FREE) + (SIZE_T)Touched * sizeof(EXTENT_MAP));
+    if (!res || !node)
     {
         if (res)
             MyFreePool__(res);
-        if (fr)
-            MyFreePool__(fr);
+        if (node)
+            MyFreePool__(node);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+    node->Next = NULL;
 
+    /* A single contiguous replacement can splice the old extent directly. */
+    if (Touched == 1 && newCount == 1 && New[0].extLocation &&
+        !(New[0].extLength & (sector - 1)) &&
+        ((New[0].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh) == Count)
+    {
+        i = FirstIndex;
+        pos = FirstPos;
+        {
+            uint32 bytes = Old[i].extLength & UDF_EXTENT_LENGTH_MASK;
+            uint32 blocks = (bytes + sector - 1) >> BSh;
+            uint32 e = pos + blocks;
+
+            if (e >= pos && First >= pos && end <= e && !(bytes & (sector - 1)) &&
+                (Old[i].extLength >> 30) == EXTENT_RECORDED_ALLOCATED)
+            {
+                uint32 before = (First - pos) << BSh;
+                uint32 after = (e - end) << BSh;
+                uint32 retiredLba = Old[i].extLocation + (First - pos);
+
+                if (i)
+                    RtlCopyMemory(res, Old, (SIZE_T)i * sizeof(EXTENT_MAP));
+                out = i;
+                if (before)
+                    CowAppendExtent(res, &out, Old[i].extLocation, before, BSh);
+                CowAppendExtent(res, &out, New[0].extLocation, Count << BSh, BSh);
+                if (after)
+                    CowAppendExtent(res, &out, Old[i].extLocation + (end - pos), after, BSh);
+                if (i + 1 < oldCount)
+                {
+                    i++;
+                    CowAppendExtent(res, &out, Old[i].extLocation, Old[i].extLength, BSh);
+                }
+                RtlCopyMemory(res + out,
+                              Old + i + 1,
+                              (SIZE_T)(oldCount - i) * sizeof(EXTENT_MAP));
+                node->Map[0].extLocation = retiredLba;
+                node->Map[0].extLength = Count << BSh;
+                node->Map[1].extLocation = 0;
+                node->Map[1].extLength = 0;
+                *Result = res;
+                *Freed = node;
+                return STATUS_SUCCESS;
+            }
+        }
+    }
+
+    pos = 0;
     for (i = 0; i < oldCount; i++)
     {
         uint32 bytes = Old[i].extLength & UDF_EXTENT_LENGTH_MASK;
         uint32 flags = Old[i].extLength & ~UDF_EXTENT_LENGTH_MASK;
-        uint32 blocks = (bytes + (1 << BSh) - 1) >> BSh;
+        uint32 blocks = (bytes + sector - 1) >> BSh;
         uint32 s = pos, e = pos + blocks, a, b, left;
 
+        if (e < s)
+            goto corrupt;
         pos = e;
         if (e <= First || s >= end || flags != (EXTENT_RECORDED_ALLOCATED << 30))
         {
-            res[out++] = Old[i];
+            CowAppendExtent(res, &out, Old[i].extLocation, Old[i].extLength, BSh);
             continue;
         }
         a = max(s, First);
         b = min(e, end);
         if (a > s)
-        {
-            res[out].extLocation = Old[i].extLocation;
-            res[out++].extLength = ((a - s) << BSh) | flags;
-        }
-        fr[freed].extLocation = Old[i].extLocation + (a - s);
-        fr[freed++].extLength = (b - a) << BSh;
+            CowAppendExtent(res, &out, Old[i].extLocation, ((a - s) << BSh) | flags, BSh);
+        if (freed >= Touched)
+            goto corrupt;
+        node->Map[freed].extLocation = Old[i].extLocation + (a - s);
+        node->Map[freed++].extLength = (b - a) << BSh;
         /* bytes of this extent inside the range (a short tail stays short) */
         left = min(bytes, (b - s) << BSh) - ((a - s) << BSh);
         while (left)
         {
-            uint32 have = ((New[nr].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh) - nrUsed;
-            uint32 take = min(have << BSh, left);
-            uint32 used = (take + (1 << BSh) - 1) >> BSh;
-            res[out].extLocation = New[nr].extLocation + nrUsed;
-            res[out++].extLength = take; // recorded
+            uint32 have, take, used, newBlocks;
+
+            if (nr >= newCount)
+                goto corrupt;
+            newBlocks = (New[nr].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh;
+            if (!New[nr].extLocation || nrUsed >= newBlocks)
+                goto corrupt;
+            have = newBlocks - nrUsed;
+            take = min(have << BSh, left);
+            used = (take + sector - 1) >> BSh;
+            CowAppendExtent(res, &out, New[nr].extLocation + nrUsed, take, BSh);
             nrUsed += used;
             left -= take;
-            if (nrUsed == ((New[nr].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh))
+            if (nrUsed == newBlocks)
             {
                 nr++;
                 nrUsed = 0;
             }
         }
         if (b < e)
-        {
-            res[out].extLocation = Old[i].extLocation + (b - s);
-            res[out++].extLength = (bytes - ((b - s) << BSh)) | flags;
-        }
+            CowAppendExtent(res,
+                            &out,
+                            Old[i].extLocation + (b - s),
+                            (bytes - ((b - s) << BSh)) | flags,
+                            BSh);
     }
-    /* keep whatever follows the terminator (location of the last entry) */
+    if (nr != newCount || nrUsed || freed != Touched)
+        goto corrupt;
     res[out] = Old[oldCount];
-    fr[freed].extLocation = 0;
-    fr[freed].extLength = 0;
+    node->Map[freed].extLocation = 0;
+    node->Map[freed].extLength = 0;
     *Result = res;
-    *Freed = fr;
+    *Freed = node;
     return STATUS_SUCCESS;
+
+corrupt:
+    MyFreePool__(res);
+    MyFreePool__(node);
+    return STATUS_FILE_CORRUPT_ERROR;
 }
 
 static BOOLEAN
@@ -1417,18 +1586,23 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN ULONG Length)
 {
     PUDF_DATALOC_INFO dloc;
-    PEXTENT_MAP map, newMap = NULL, freed = NULL;
+    PEXTENT_MAP map, newMap = NULL;
     EXTENT_INFO alloc = {0};
-    PUDF_COW_FREE node;
-    uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
+    PUDF_COW_FREE node = NULL;
+    uint32 first, count, need = 0, touched = 0, pos = 0, i, ref, BSh = Vcb->SectorShift;
+    uint32 firstIndex = 0, firstPos = 0;
     NTSTATUS status;
 
     if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
         return NULL;
+    if (Offset < 0 || ((uint64)Offset >> BSh) > MAXULONG)
+        return NULL;
     dloc = Fcb->FileInfo->Dloc;
     map = dloc->DataLoc.Mapping;
     first = (uint32)(Offset >> BSh);
-    count = (Length + Vcb->SectorSize - 1) >> BSh;
+    count = (uint32)(((uint64)Length + Vcb->SectorSize - 1) >> BSh);
+    if (!count || count > MAXULONG - first)
+        return NULL;
 
     /* How much recorded data the range covers; data kept inside the
      * metadata area (old layouts) is left alone. */
@@ -1437,14 +1611,24 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         uint32 bytes = map[i].extLength & UDF_EXTENT_LENGTH_MASK;
         uint32 blocks = (bytes + Vcb->SectorSize - 1) >> BSh;
         uint32 s = pos, e = pos + blocks;
+
+        if (e < s)
+            return NULL;
         pos = e;
-        if (e <= first || s >= first + count ||
-            (map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
+        if (s >= first + count)
+            break;
+        if (e <= first || (map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
             continue;
         if (!map[i].extLocation || CowInRuns(Vcb->Cow, map[i].extLocation) ||
             CowInRuns(Vcb->Cow, map[i].extLocation + blocks - 1))
             return NULL;
         need += min(e, first + count) - max(s, first);
+        if (!touched)
+        {
+            firstIndex = i;
+            firstPos = s;
+        }
+        touched++;
     }
     if (!need)
         return NULL;
@@ -1463,40 +1647,59 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             MyFreePool__(alloc.Mapping);
         return NULL; // no room for a copy: write in place
     }
-    status = CowBuildRelocatedMap(map, first, count, alloc.Mapping, BSh, &newMap, &freed);
-    if (!NT_SUCCESS(status))
+
+    /* A whole-extent overwrite only needs to switch its physical address. */
+    if (touched == 1 && need == count && first == firstPos &&
+        !(Length & (Vcb->SectorSize - 1)) && map[firstIndex].extLength == Length &&
+        map[firstIndex].extLocation && alloc.Mapping[0].extLocation &&
+        (alloc.Mapping[0].extLength & UDF_EXTENT_LENGTH_MASK) == Length &&
+        !(alloc.Mapping[1].extLength & UDF_EXTENT_LENGTH_MASK))
     {
-        UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
+        node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
+                                               sizeof(UDF_COW_FREE) + sizeof(EXTENT_MAP));
+        if (!node)
+        {
+            UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
+            MyFreePool__(alloc.Mapping);
+            return NULL;
+        }
+        node->Next = NULL;
+        node->Map[0] = map[firstIndex];
+        node->Map[1].extLength = 0;
+        node->Map[1].extLocation = 0;
+        map[firstIndex].extLocation = alloc.Mapping[0].extLocation;
         MyFreePool__(alloc.Mapping);
-        return NULL;
     }
-    for (n = 0; freed[n].extLength; n++)
-        ;
-    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
-                                           sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
-    if (!node)
+    else
     {
-        UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
+        status = CowBuildRelocatedMap(map,
+                                      first,
+                                      count,
+                                      alloc.Mapping,
+                                      BSh,
+                                      touched,
+                                      firstIndex,
+                                      firstPos,
+                                      &newMap,
+                                      &node);
+        if (!NT_SUCCESS(status))
+        {
+            UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
+            MyFreePool__(alloc.Mapping);
+            return NULL;
+        }
         MyFreePool__(alloc.Mapping);
-        MyFreePool__(newMap);
-        MyFreePool__(freed);
-        return NULL;
+        dloc->DataLoc.Mapping = newMap;
+        MyFreePool__(map);
     }
-    RtlCopyMemory(node->Map, freed, (n + 1) * sizeof(EXTENT_MAP));
-    node->Next = NULL;
-    MyFreePool__(freed);
-    MyFreePool__(alloc.Mapping);
 
     /* Switch the mapping; the new generation makes the next file entry
      * flush rebuild its allocation descriptors. */
-    dloc->DataLoc.Mapping = newMap;
-    MyFreePool__(map);
-    UDFPackMapping(Vcb, &dloc->DataLoc);
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
     dloc->DataLoc.Modified = TRUE;
     dloc->AllocLoc.Modified = TRUE;
     if (Vcb->Cow)
-        Vcb->Cow->DataBlocksMoved += need;
+        InterlockedExchangeAdd((PLONG)&Vcb->Cow->DataBlocksMoved, (LONG)need);
     return node;
 }
 
