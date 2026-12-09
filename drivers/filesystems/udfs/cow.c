@@ -412,6 +412,8 @@ UDFCowDeferFree(IN PVCB Vcb, IN PEXTENT_MAP Map)
     node->Map[n].extLength = 0;
     node->Map[n].extLocation = 0;
     node->Private = NULL;
+    node->PrivateFirst = 0;
+    node->PrivateCount = 0;
     node->Next = cow->Pending;
     cow->Pending = node;
     return TRUE;
@@ -1423,20 +1425,142 @@ CowDataEligible(PVCB Vcb, PFCB Fcb)
 }
 
 static BOOLEAN
+CowMappingRangeEqual(PEXTENT_MAP A,
+                     uint32 BaseA,
+                     PEXTENT_MAP B,
+                     uint32 BaseB,
+                     uint32 First,
+                     uint32 Count,
+                     uint32 MappingCountA,
+                     uint32 MappingCountB,
+                     uint32 BSh)
+{
+    uint64 posA = BaseA, posB = BaseB, cursor = First, end = (uint64)First + Count;
+    uint32 i = 0, j = 0;
+
+    while (i < MappingCountA && (A[i].extLength & UDF_EXTENT_LENGTH_MASK))
+    {
+        uint64 blocks = ((uint64)(A[i].extLength & UDF_EXTENT_LENGTH_MASK) +
+                         ((1ULL << BSh) - 1)) >> BSh;
+        if (posA + blocks > cursor)
+            break;
+        posA += blocks;
+        i++;
+    }
+    while (j < MappingCountB && (B[j].extLength & UDF_EXTENT_LENGTH_MASK))
+    {
+        uint64 blocks = ((uint64)(B[j].extLength & UDF_EXTENT_LENGTH_MASK) +
+                         ((1ULL << BSh) - 1)) >> BSh;
+        if (posB + blocks > cursor)
+            break;
+        posB += blocks;
+        j++;
+    }
+
+    while (cursor < end)
+    {
+        uint64 endA, endB, next;
+        uint32 flagsA, flagsB;
+
+        if (i >= MappingCountA || j >= MappingCountB ||
+            !(A[i].extLength & UDF_EXTENT_LENGTH_MASK) ||
+            !(B[j].extLength & UDF_EXTENT_LENGTH_MASK))
+            return FALSE;
+        endA = posA + (((uint64)(A[i].extLength & UDF_EXTENT_LENGTH_MASK) +
+                        ((1ULL << BSh) - 1)) >> BSh);
+        endB = posB + (((uint64)(B[j].extLength & UDF_EXTENT_LENGTH_MASK) +
+                        ((1ULL << BSh) - 1)) >> BSh);
+        if (cursor < posA || cursor < posB || cursor >= endA || cursor >= endB)
+            return FALSE;
+        flagsA = A[i].extLength >> 30;
+        flagsB = B[j].extLength >> 30;
+        if (flagsA != flagsB ||
+            (flagsA != EXTENT_NOT_RECORDED_NOT_ALLOCATED &&
+             (uint64)A[i].extLocation + cursor - posA !=
+                 (uint64)B[j].extLocation + cursor - posB))
+            return FALSE;
+        next = min(end, min(endA, endB));
+        if (next <= cursor)
+            return FALSE;
+        cursor = next;
+        if (cursor == endA)
+        {
+            posA = endA;
+            i++;
+        }
+        if (cursor == endB)
+        {
+            posB = endB;
+            j++;
+        }
+    }
+    return TRUE;
+}
+
+static PEXTENT_MAP
+CowCopyMappingRange(PEXTENT_MAP Mapping,
+                    uint32 First,
+                    uint32 Count,
+                    uint32 MappingCount,
+                    uint32 BSh,
+                    uint32 *PrivateCount)
+{
+    uint64 pos = 0, end = (uint64)First + Count;
+    PEXTENT_MAP copy;
+    uint32 i, out = 0;
+
+    for (i = 0; i + 1 < MappingCount && pos < end; i++)
+    {
+        uint32 bytes = Mapping[i].extLength & UDF_EXTENT_LENGTH_MASK;
+        uint64 blocks = ((uint64)bytes + ((1ULL << BSh) - 1)) >> BSh;
+        uint64 first = max(pos, (uint64)First);
+        uint64 last = min(pos + blocks, end);
+
+        if (first < last)
+            out++;
+        pos += blocks;
+    }
+    if (!out)
+        return NULL;
+    copy = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (SIZE_T)(out + 1) * sizeof(EXTENT_MAP));
+    if (!copy)
+        return NULL;
+
+    pos = 0;
+    out = 0;
+    for (i = 0; i + 1 < MappingCount && pos < end; i++)
+    {
+        uint32 bytes = Mapping[i].extLength & UDF_EXTENT_LENGTH_MASK;
+        uint64 blocks = ((uint64)bytes + ((1ULL << BSh) - 1)) >> BSh;
+        uint64 first = max(pos, (uint64)First);
+        uint64 last = min(pos + blocks, end);
+
+        if (first < last)
+        {
+            copy[out].extLocation =
+                (Mapping[i].extLength >> 30) == EXTENT_NOT_RECORDED_NOT_ALLOCATED
+                    ? Mapping[i].extLocation
+                    : Mapping[i].extLocation + (uint32)(first - pos);
+            copy[out++].extLength = ((uint32)(last - first) << BSh) |
+                                    (Mapping[i].extLength & ~UDF_EXTENT_LENGTH_MASK);
+        }
+        pos += blocks;
+    }
+    copy[out].extLocation = 0;
+    copy[out].extLength = 0;
+    *PrivateCount = out + 1;
+    return copy;
+}
+
+static BOOLEAN
 CowDataRangePrivate(PVCB Vcb, PUDF_DATALOC_INFO Dloc, PEXTENT_MAP Mapping, uint32 First, uint32 Count)
 {
     PUDF_COW cow;
     PUDF_COW_PRIVATE priv;
-    uint32 mappingCount;
-    SIZE_T mappingBytes;
     BOOLEAN found = FALSE;
 
     if (!Count || !Mapping)
         return FALSE;
-    for (mappingCount = 0; Mapping[mappingCount].extLength & UDF_EXTENT_LENGTH_MASK; mappingCount++)
-        ;
-    mappingCount++;
-    mappingBytes = (SIZE_T)mappingCount * sizeof(EXTENT_MAP);
 
     CowLock(Vcb, FALSE);
     cow = Vcb->Cow;
@@ -1445,8 +1569,15 @@ CowDataRangePrivate(PVCB Vcb, PUDF_DATALOC_INFO Dloc, PEXTENT_MAP Mapping, uint3
         if (priv->Dloc == Dloc && First >= priv->First &&
             First - priv->First <= priv->Count &&
             Count <= priv->Count - (First - priv->First) &&
-            priv->MappingCount == mappingCount &&
-            RtlCompareMemory(priv->Mapping, Mapping, mappingBytes) == mappingBytes)
+            CowMappingRangeEqual(priv->Mapping,
+                                 priv->First,
+                                 Mapping,
+                                 0,
+                                 First,
+                                 Count,
+                                 priv->MappingCount,
+                                 MAXULONG,
+                                 Vcb->SectorShift))
         {
             found = TRUE;
             break;
@@ -1475,10 +1606,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     PEXTENT_MAP map, newMap = NULL, freed = NULL;
     EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
-    PUDF_COW_PRIVATE priv;
     uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
-    uint32 mappingCount;
-    SIZE_T privateBytes;
     NTSTATUS status;
 
     if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
@@ -1545,6 +1673,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     RtlCopyMemory(node->Map, freed, (n + 1) * sizeof(EXTENT_MAP));
     node->Next = NULL;
     node->Private = NULL;
+    node->PrivateFirst = first;
+    node->PrivateCount = count;
     MyFreePool__(freed);
     MyFreePool__(alloc.Mapping);
 
@@ -1553,24 +1683,6 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     dloc->DataLoc.Mapping = newMap;
     MyFreePool__(map);
     UDFPackMapping(Vcb, &dloc->DataLoc);
-    if (need)
-    {
-        for (mappingCount = 0; newMap[mappingCount].extLength & UDF_EXTENT_LENGTH_MASK; mappingCount++)
-            ;
-        mappingCount++;
-        privateBytes = sizeof(UDF_COW_PRIVATE) + (SIZE_T)(mappingCount - 1) * sizeof(EXTENT_MAP);
-        priv = (PUDF_COW_PRIVATE)MyAllocatePool__(NonPagedPool, privateBytes);
-        if (priv)
-        {
-            priv->Dloc = dloc;
-            priv->First = first;
-            priv->Count = count;
-            priv->MappingCount = mappingCount;
-            RtlCopyMemory(priv->Mapping, newMap, (SIZE_T)mappingCount * sizeof(EXTENT_MAP));
-            priv->Next = NULL;
-            node->Private = priv;
-        }
-    }
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
     dloc->DataLoc.Modified = TRUE;
     dloc->AllocLoc.Modified = TRUE;
@@ -1586,24 +1698,51 @@ UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old)
 {
     KIRQL irql;
     PUDF_COW cow;
+    PUDF_COW_PRIVATE priv;
+    PEXTENT_MAP privateMap;
+    SIZE_T privateBytes;
+    uint32 mappingCount, privateCount;
 
     if (!Old)
         return;
-    if (Old->Private)
+    if (Old->PrivateCount && Dloc->DataLoc.Mapping)
     {
-        CowLock(Vcb, TRUE);
-        cow = Vcb->Cow;
-        if (cow)
+        for (mappingCount = 0;
+             Dloc->DataLoc.Mapping[mappingCount].extLength & UDF_EXTENT_LENGTH_MASK;
+             mappingCount++)
+            ;
+        mappingCount++;
+        privateMap = CowCopyMappingRange(Dloc->DataLoc.Mapping,
+                                         Old->PrivateFirst,
+                                         Old->PrivateCount,
+                                         mappingCount,
+                                         Vcb->SectorShift,
+                                         &privateCount);
+        if (privateMap)
         {
-            Old->Private->Next = cow->Private;
-            cow->Private = Old->Private;
-            Old->Private = NULL;
-        }
-        CowUnlock(Vcb);
-        if (Old->Private)
-        {
-            MyFreePool__(Old->Private);
-            Old->Private = NULL;
+            privateBytes = sizeof(UDF_COW_PRIVATE) + (SIZE_T)(privateCount - 1) * sizeof(EXTENT_MAP);
+            priv = (PUDF_COW_PRIVATE)MyAllocatePool__(NonPagedPool, privateBytes);
+            if (priv)
+            {
+                priv->Dloc = Dloc;
+                priv->First = Old->PrivateFirst;
+                priv->Count = Old->PrivateCount;
+                priv->MappingCount = privateCount;
+                RtlCopyMemory(priv->Mapping, privateMap, (SIZE_T)privateCount * sizeof(EXTENT_MAP));
+                priv->Next = NULL;
+
+                CowLock(Vcb, TRUE);
+                cow = Vcb->Cow;
+                if (cow)
+                {
+                    priv->Next = cow->Private;
+                    cow->Private = priv;
+                }
+                CowUnlock(Vcb);
+                if (!cow)
+                    MyFreePool__(priv);
+            }
+            MyFreePool__(privateMap);
         }
     }
     KeAcquireSpinLock(&Vcb->CowDataLock, &irql);

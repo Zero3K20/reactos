@@ -28,11 +28,9 @@
  * The background checkpoint waits for the volume resource, so it never
  * records a create, delete or rename half done.
  *
- * File-data copy-on-write is optional and disabled by default because
- * relocating every overwritten range substantially degrades write
- * performance. Metadata copy-on-write remains enabled. Enabling
- * UDF_COW_FILE_DATA restores the stronger guarantee that a crash before the
- * new file entry is committed leaves the old file data intact.
+ * File-data copy-on-write relocates overwritten data and retains the old
+ * blocks until the new mapping is committed. A range already relocated
+ * since the last checkpoint reuses its private blocks for subsequent writes.
  */
 
 #define UDF_COW_UNIT_BLOCKS 8     // 4 KB units with 512-byte blocks
@@ -42,7 +40,7 @@
 #define UDF_COW_HEADROOM 131072   // 64 MB of free metadata blocks covered
 #define UDF_COW_QUIESCE_TRIES 150 // x 20 ms waiting for the volume resource
 #ifndef UDF_COW_FILE_DATA
-#define UDF_COW_FILE_DATA 0       // file-data COW reduces write performance
+#define UDF_COW_FILE_DATA 1
 #endif
 
 typedef struct _UDF_COW_RUN
@@ -57,6 +55,8 @@ typedef struct _UDF_COW_FREE
     struct _UDF_COW_FREE *Next;
     LONG Gen;          // file data: mapping generation that dropped them
     struct _UDF_COW_PRIVATE *Private;
+    uint32 PrivateFirst;
+    uint32 PrivateCount;
     EXTENT_MAP Map[1]; // terminated copy of a released mapping
 } UDF_COW_FREE, *PUDF_COW_FREE;
 
@@ -67,7 +67,7 @@ typedef struct _UDF_COW_PRIVATE
     uint32 First;
     uint32 Count;
     uint32 MappingCount;
-    EXTENT_MAP Mapping[1]; // mapping snapshot including its terminator
+    EXTENT_MAP Mapping[1]; // mapping slice for [First, First + Count), including terminator
 } UDF_COW_PRIVATE, *PUDF_COW_PRIVATE;
 
 typedef struct _UDF_COW
