@@ -895,7 +895,7 @@ UDFExtAllocDescToMapping(IN PIRP_CONTEXT IrpContext,
 #ifdef UDF_CHECK_EXTENT_SIZE_ALIGNMENT
         ASSERT(!(len & (Vcb->LBlockSize - 1)));
 #endif //UDF_CHECK_EXTENT_SIZE_ALIGNMENT
-    // Note: for compatibility Adaptec DirectCD we check 'len' here                                \
+    // Note: for compatibility Adaptec DirectCD we check 'len' here
     //       That strange implementation records bogus extLocation in terminal entries
         if (type != EXTENT_NOT_RECORDED_NOT_ALLOCATED && len)
         {
