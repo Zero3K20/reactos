@@ -3843,24 +3843,178 @@ UDFZeroDataExtent(IN PIRP_CONTEXT IrpContext,
     return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Vcb, Status);
 }
 
+static BOOLEAN
+UDFDataExtentCanPackRecorded(IN PUDF_EXTENT_NODE Left,
+                             IN PUDF_EXTENT_NODE Right,
+                             IN uint32 SectorShift,
+                             IN uint32 MaxExtentLength)
+{
+    uint32 LeftLength = Left->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+    uint32 RightLength = Right->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+
+    return (Left->Extent.extLength >> 30) == EXTENT_RECORDED_ALLOCATED &&
+           (Right->Extent.extLength >> 30) == EXTENT_RECORDED_ALLOCATED &&
+           Left->LogicalOffset + LeftLength == Right->LogicalOffset &&
+           (uint64)Left->Extent.extLocation + (LeftLength >> SectorShift) ==
+               Right->Extent.extLocation &&
+           (uint64)LeftLength + RightLength <= MaxExtentLength;
+}
+
 NTSTATUS
 UDFMarkDataExtentAllocatedAsRecorded(IN PVCB Vcb,
                                      IN int64 Offset,
                                      IN uint32 Length,
                                      IN OUT PUDF_DATA_EXTENT_INFO ExtInfo)
 {
-    EXTENT_INFO LegacyInfo = {0};
-    NTSTATUS Status;
+    PUDF_EXTENT_NODE Node, NewRecorded = NULL, NewSuffix = NULL;
+    PUDF_EXTENT_NODE Current, Next;
+    EXTENT_AD OriginalExtent;
+    uint64 RequestEnd, AlignedStart, AlignedEnd, NodeEnd;
+    uint64 PhysicalStart, PhysicalEnd;
+    uint32 SectorSize, SectorShift, OriginalLength;
+    uint32 PrefixLength, RecordedLength, SuffixLength;
+    uint32 MaxExtentLength;
+    BOOLEAN RecordedInserted = FALSE, SuffixInserted = FALSE;
+    NTSTATUS Status = STATUS_SUCCESS;
 
-    LegacyInfo.Mapping = UDFDataExtentToMapping(ExtInfo);
-    if (!LegacyInfo.Mapping)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    LegacyInfo.Offset = ExtInfo->Offset;
-    LegacyInfo.Length = ExtInfo->Length;
-    LegacyInfo.Modified = ExtInfo->Modified;
-    LegacyInfo.Flags = ExtInfo->Flags;
-    Status = UDFMarkAllocatedAsRecorded(Vcb, Offset, Length, &LegacyInfo);
-    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Vcb, Status);
+    if (!Vcb || !ExtInfo || Offset < 0)
+        return STATUS_INVALID_PARAMETER;
+    if (!Length)
+        return STATUS_SUCCESS;
+    if ((uint64)Offset > (uint64)MAXLONGLONG - Length)
+        return STATUS_INVALID_PARAMETER;
+
+    SectorSize = Vcb->SectorSize;
+    SectorShift = Vcb->SectorShift;
+    if (!SectorSize || (SectorSize & (SectorSize - 1)))
+        return STATUS_INVALID_PARAMETER;
+
+    RequestEnd = (uint64)Offset + Length;
+    AlignedStart = (uint64)Offset & ~((uint64)SectorSize - 1);
+    AlignedEnd = (RequestEnd + SectorSize - 1) & ~((uint64)SectorSize - 1);
+    Node = UDFExtentTreeFind(&ExtInfo->Mapping, (uint64)Offset);
+    if (!Node)
+        return STATUS_INVALID_PARAMETER;
+
+    OriginalExtent = Node->Extent;
+    OriginalLength = OriginalExtent.extLength & UDF_EXTENT_LENGTH_MASK;
+    NodeEnd = Node->LogicalOffset + OriginalLength;
+    if (AlignedStart < Node->LogicalOffset || RequestEnd > NodeEnd ||
+        AlignedEnd > NodeEnd || AlignedEnd <= AlignedStart)
+        return STATUS_INVALID_PARAMETER;
+
+    /* A recorded range is an idempotent success, as in the legacy routine. */
+    if ((OriginalExtent.extLength >> 30) == EXTENT_RECORDED_ALLOCATED)
+        return STATUS_SUCCESS;
+    if ((OriginalExtent.extLength >> 30) != EXTENT_NOT_RECORDED_ALLOCATED)
+        return STATUS_INVALID_PARAMETER;
+
+    PrefixLength = (uint32)(AlignedStart - Node->LogicalOffset);
+    RecordedLength = (uint32)(AlignedEnd - AlignedStart);
+    SuffixLength = OriginalLength - PrefixLength - RecordedLength;
+    MaxExtentLength = ALIGN_DOWN_BY(UDF_EXTENT_LENGTH_MASK, SectorSize);
+
+    PhysicalStart = (uint64)OriginalExtent.extLocation +
+                    (PrefixLength >> SectorShift);
+    PhysicalEnd = PhysicalStart + (RecordedLength >> SectorShift);
+    if (PhysicalStart > MAXULONG || (SuffixLength && PhysicalEnd > MAXULONG) ||
+        RecordedLength > UDF_EXTENT_LENGTH_MASK)
+        return STATUS_INVALID_PARAMETER;
+
+    if (PrefixLength)
+    {
+        NewRecorded = UDFExtentTreeAllocateNode();
+        if (!NewRecorded)
+            return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (SuffixLength)
+    {
+        NewSuffix = UDFExtentTreeAllocateNode();
+        if (!NewSuffix)
+        {
+            UDFExtentTreeFreeNode(NewRecorded);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+    }
+
+    if (PrefixLength)
+    {
+        Node->Extent.extLength = PrefixLength |
+                                 (EXTENT_NOT_RECORDED_ALLOCATED << 30);
+        NewRecorded->LogicalOffset = AlignedStart;
+        NewRecorded->Extent.extLocation = (uint32)PhysicalStart;
+        NewRecorded->Extent.extLength = RecordedLength;
+    }
+    else
+    {
+        Node->Extent.extLocation = (uint32)PhysicalStart;
+        Node->Extent.extLength = RecordedLength;
+    }
+
+    if (SuffixLength)
+    {
+        NewSuffix->LogicalOffset = AlignedEnd;
+        NewSuffix->Extent.extLocation = (uint32)PhysicalEnd;
+        NewSuffix->Extent.extLength = SuffixLength |
+                                     (EXTENT_NOT_RECORDED_ALLOCATED << 30);
+    }
+
+    if (NewRecorded)
+    {
+        if (!UDFExtentTreeInsert(&ExtInfo->Mapping, NewRecorded))
+        {
+            Status = STATUS_DATA_ERROR;
+            goto Rollback;
+        }
+        RecordedInserted = TRUE;
+    }
+    if (NewSuffix)
+    {
+        if (!UDFExtentTreeInsert(&ExtInfo->Mapping, NewSuffix))
+        {
+            Status = STATUS_DATA_ERROR;
+            goto Rollback;
+        }
+        SuffixInserted = TRUE;
+    }
+
+    ExtInfo->Modified = TRUE;
+
+    /*
+     * Match UDFPackMapping's recorded-extent rules without flattening:
+     * only physically sequential neighbors of the same type may merge,
+     * and their combined byte length must fit in one extent descriptor.
+     */
+    for (Current = UDFExtentTreeFirst(&ExtInfo->Mapping);
+         Current;
+         Current = Next)
+    {
+        Next = UDFExtentTreeNext(Current);
+        while (Next &&
+               UDFDataExtentCanPackRecorded(Current,
+                                            Next,
+                                            SectorShift,
+                                            MaxExtentLength))
+        {
+            Current->Extent.extLength +=
+                Next->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+            UDFExtentTreeRemove(&ExtInfo->Mapping, Next);
+            UDFExtentTreeFreeNode(Next);
+            Next = UDFExtentTreeNext(Current);
+        }
+    }
+
+    return STATUS_SUCCESS;
+
+Rollback:
+    if (SuffixInserted)
+        UDFExtentTreeRemove(&ExtInfo->Mapping, NewSuffix);
+    if (RecordedInserted)
+        UDFExtentTreeRemove(&ExtInfo->Mapping, NewRecorded);
+    Node->Extent = OriginalExtent;
+    UDFExtentTreeFreeNode(NewSuffix);
+    UDFExtentTreeFreeNode(NewRecorded);
+    return Status;
 }
 
 NTSTATUS
