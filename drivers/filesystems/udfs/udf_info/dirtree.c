@@ -1669,6 +1669,7 @@ UDFRemoveDloc(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
     RtlZeroMemory(&(Vcb->DlocList[i]), sizeof(UDF_DATALOC_INDEX));
     Vcb->DlocFreeHint = min(Vcb->DlocFreeHint, (ULONG)i);
     UDFReleaseResource(&(Vcb->DlocResource));
+    UDFCowDataDlocGone(Vcb, Dloc);
     UDFReleaseDirectoryFECheckpoint(Vcb, Dloc);
     MyFreePool__(Dloc);
     return STATUS_SUCCESS;
@@ -1714,8 +1715,7 @@ UDFFreeDloc(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
     if (!UDFReleaseDirectoryAppend(Vcb, Dloc))
         return;
     UDFAbandonDeletePrefreeDloc(Vcb, Dloc);
-    if (Dloc->CowDataFrees)
-        UDFCowDataDlocGone(Vcb, Dloc);
+    UDFCowDataDlocGone(Vcb, Dloc);
     UDFAcquireResourceExclusive(&(Vcb->DlocResource), TRUE);
 
     if ((i = UDFFindDlocInMem(Vcb, Dloc)) != (-1))

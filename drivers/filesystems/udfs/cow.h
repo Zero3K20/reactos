@@ -40,6 +40,7 @@
 #define UDF_COW_INTERVAL_SEC 5    // checkpoint period
 #define UDF_COW_DIRTY_KICK 2560   // ~10 MB changed: checkpoint early
 #define UDF_COW_MAX_RUNS 64       // Metadata File extents handled
+#define UDF_COW_MAX_DIRTY_DLOCS 64 // File entries deferred until checkpoint
 #define UDF_COW_HEADROOM 131072   // 64 MB of free metadata blocks covered
 #define UDF_COW_QUIESCE_TRIES 150 // x 20 ms waiting for the volume resource
 
@@ -75,6 +76,8 @@ typedef struct _UDF_COW
     int8 **Buffer; // per unit: contents changed since last checkpoint
     uint8 *Stale;  // per unit bit: the other region is out of date
     uint32 DirtyUnits;
+    PUDF_DATALOC_INFO DirtyDlocs[UDF_COW_MAX_DIRTY_DLOCS];
+    uint32 DirtyDlocCount; // guarded by CowDataLock
     // Frees wait two checkpoints: Pending collects them, Waiting holds the
     // ones detached at the previous checkpoint. Guarded by BitMapResource1.
     PUDF_COW_FREE Pending;
@@ -134,6 +137,9 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN struct FCB *Fcb,
                    IN LONGLONG Offset,
                    IN ULONG Length);
+
+BOOLEAN
+UDFCowDataDlocDeferred(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
 
 VOID
 UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old);

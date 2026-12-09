@@ -827,12 +827,12 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                                       : NULL;
                     Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength);
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
-                    /* Record the new mapping now so the next checkpoint
-                     * carries it, rather than when the file is closed
-                     * (a file can stay open for the whole session). Only
-                     * when the main resource is ours or free: taking it
-                     * after the paging resource must not block. */
-                    if (Replaced && NT_SUCCESS(Status))
+                    /* Keep the new mapping in memory until checkpoint time.
+                     * A full dirty-Dloc list falls back to the immediate FE
+                     * write. Only take the main resource when it is safe to
+                     * do so after the paging resource. */
+                    if (Replaced && NT_SUCCESS(Status) &&
+                        !UDFCowDataDlocDeferred(Vcb, Fcb->FileInfo->Dloc))
                     {
                         PERESOURCE Main = &Fcb->FcbNonpaged->FcbResource;
                         BOOLEAN Owned, Taken;
