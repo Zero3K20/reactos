@@ -823,7 +823,8 @@ struct VCB
      * The original release calls collect ranges here without making them
      * allocatable or issuing TRIM.  Only that thread may append entries. */
     PETHREAD TruncateTxnOwner;
-    PEXTENT_MAP TruncateTxnReleased;
+    UDF_EXTENT_TREE TruncateTxnReleased;
+    PUDF_EXTENT_NODE TruncateTxnFreeNodes;
     ULONG TruncateTxnCount;
     ULONG TruncateTxnCapacity;
     NTSTATUS TruncateTxnError;

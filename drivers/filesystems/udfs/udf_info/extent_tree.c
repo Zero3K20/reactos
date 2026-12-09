@@ -506,7 +506,61 @@ NTSTATUS
 UDFDataExtentSetMapping(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo, IN PEXTENT_MAP Mapping)
 {
     UDF_EXTENT_TREE NewTree;
+    PUDF_EXTENT_NODE Node, Next;
+    uint64 LogicalOffset = 0;
+    ULONG Count = 0;
     NTSTATUS Status;
+
+    if (!ExtInfo)
+        return STATUS_INVALID_PARAMETER;
+
+    if (Mapping && Mapping != UDF_NO_EXTENT_MAP)
+    {
+        while (Mapping[Count].extLength & UDF_EXTENT_LENGTH_MASK)
+        {
+            uint32 Length = Mapping[Count].extLength & UDF_EXTENT_LENGTH_MASK;
+            if (LogicalOffset > ((uint64)-1) - Length)
+                return STATUS_DATA_ERROR;
+            LogicalOffset += Length;
+            Count++;
+        }
+    }
+
+    /*
+     * Reuse existing nodes when replacing a mapping with an equal or
+     * smaller one. Resize/truncate callers may already have changed the
+     * allocation bitmap by the time they commit the shortened mapping, so
+     * this path must not introduce a new allocation-failure point.
+     */
+    if (Count <= ExtInfo->Mapping.Count)
+    {
+        Node = UDFExtentTreeFirst(&ExtInfo->Mapping);
+        for (ULONG i = 0; i < Count; i++)
+        {
+            ASSERT(Node);
+            Node->Extent = Mapping[i];
+            Node = UDFExtentTreeNext(Node);
+        }
+
+        /* Recompute logical keys in order; old keys need not match changed
+         * extent lengths, but the in-order tree shape remains valid. */
+        LogicalOffset = 0;
+        Node = UDFExtentTreeFirst(&ExtInfo->Mapping);
+        for (ULONG i = 0; i < Count; i++)
+        {
+            Node->LogicalOffset = LogicalOffset;
+            LogicalOffset += Node->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+            Node = UDFExtentTreeNext(Node);
+        }
+        while (Node)
+        {
+            Next = UDFExtentTreeNext(Node);
+            UDFExtentTreeRemove(&ExtInfo->Mapping, Node);
+            UDFExtentTreeFreeNode(Node);
+            Node = Next;
+        }
+        return STATUS_SUCCESS;
+    }
 
     Status = UDFExtentTreeFromMapping(Mapping, &NewTree);
     if (!NT_SUCCESS(Status))
@@ -564,20 +618,36 @@ UDFDataExtentKeepFirst(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo)
 NTSTATUS
 UDFDataExtentClone(OUT PUDF_DATA_EXTENT_INFO Destination, IN PUDF_DATA_EXTENT_INFO Source)
 {
-    PEXTENT_MAP Mapping;
+    UDF_EXTENT_TREE NewTree;
+    PUDF_EXTENT_NODE Node, Copy;
     NTSTATUS Status;
 
     if (!Destination || !Source)
         return STATUS_INVALID_PARAMETER;
 
-    Mapping = UDFDataExtentToMapping(Source);
-    if (!Mapping)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    Status = UDFDataExtentSetMapping(Destination, Mapping);
-    if (Mapping)
-        MyFreePool__(Mapping);
-    if (!NT_SUCCESS(Status))
-        return Status;
+    UDFExtentTreeInitialize(&NewTree);
+    for (Node = UDFExtentTreeFirst(&Source->Mapping);
+         Node;
+         Node = UDFExtentTreeNext(Node))
+    {
+        Copy = UDFExtentTreeAllocateNode();
+        if (!Copy)
+        {
+            UDFExtentTreeDestroy(&NewTree);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        Copy->LogicalOffset = Node->LogicalOffset;
+        Copy->Extent = Node->Extent;
+        if (!UDFExtentTreeInsert(&NewTree, Copy))
+        {
+            UDFExtentTreeFreeNode(Copy);
+            UDFExtentTreeDestroy(&NewTree);
+            return STATUS_DATA_ERROR;
+        }
+    }
+
+    UDFExtentTreeDestroy(&Destination->Mapping);
+    Destination->Mapping = NewTree;
 
     Destination->Offset = Source->Offset;
     Destination->Length = Source->Length;

@@ -5507,7 +5507,7 @@ UDFResizeFile__(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, int6
     NTSTATUS status;
     uint32 partNum;
     SIZE_T entries;
-    PEXTENT_MAP released;
+    PUDF_EXTENT_NODE freeNodes = NULL;
     BOOLEAN possiblyModified = FALSE;
     BOOLEAN txnInitialized = FALSE;
 
@@ -5530,12 +5530,22 @@ UDFResizeFile__(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, int6
               UDFGetMappingLength(FileInfo->Dloc->AllocLoc.Mapping) / sizeof(EXTENT_MAP) + 4;
     if (entries > 65536 || entries > ((SIZE_T)-1) / sizeof(EXTENT_MAP))
         return UDFResizeFileUnordered__(IrpContext, Vcb, FileInfo, NewLength);
-    released = (PEXTENT_MAP)MyAllocatePoolTag__(NonPagedPool,
-                                                entries * sizeof(EXTENT_MAP),
-                                                MEM_EXTMAP_TAG);
-    if (!released)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    RtlZeroMemory(released, entries * sizeof(EXTENT_MAP));
+    for (SIZE_T i = 1; i < entries; ++i)
+    {
+        PUDF_EXTENT_NODE node = UDFExtentTreeAllocateNode();
+        if (!node)
+        {
+            while (freeNodes)
+            {
+                PUDF_EXTENT_NODE next = freeNodes->Left;
+                UDFExtentTreeFreeNode(freeNodes);
+                freeNodes = next;
+            }
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        node->Left = freeNodes;
+        freeNodes = node;
+    }
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
     _SEH2_TRY
     {
@@ -5545,7 +5555,9 @@ UDFResizeFile__(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, int6
         }
         else
         {
-            Vcb->TruncateTxnReleased = released;
+            UDFExtentTreeInitialize(&Vcb->TruncateTxnReleased);
+            Vcb->TruncateTxnFreeNodes = freeNodes;
+            freeNodes = NULL;
             Vcb->TruncateTxnCapacity = (ULONG)(entries - 1);
             Vcb->TruncateTxnCount = 0;
             Vcb->TruncateTxnError = STATUS_SUCCESS;
@@ -5592,10 +5604,10 @@ UDFResizeFile__(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, int6
         if (txnInitialized)
         {
             Vcb->TruncateTxnOwner = NULL;
-            released[Vcb->TruncateTxnCount].extLength = 0;
-            released[Vcb->TruncateTxnCount].extLocation = 0;
             if (NT_SUCCESS(status) && Vcb->TruncateTxnCount)
-                UDFMarkSpaceAsXXX(Vcb, FileInfo->Dloc, released, AS_DISCARDED);
+                UDFMarkExtentTreeSpaceNoProtect(Vcb,
+                                                &Vcb->TruncateTxnReleased,
+                                                AS_DISCARDED);
         }
     }
     _SEH2_FINALLY
@@ -5605,12 +5617,19 @@ UDFResizeFile__(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, int6
         if (txnInitialized)
         {
             Vcb->TruncateTxnOwner = NULL;
-            Vcb->TruncateTxnReleased = NULL;
+            UDFExtentTreeDestroy(&Vcb->TruncateTxnReleased);
+            freeNodes = Vcb->TruncateTxnFreeNodes;
+            Vcb->TruncateTxnFreeNodes = NULL;
             Vcb->TruncateTxnCapacity = 0;
             Vcb->TruncateTxnCount = 0;
         }
         UDFReleaseResource(&(Vcb->BitMapResource1));
-        MyFreePool__(released);
+        while (freeNodes)
+        {
+            PUDF_EXTENT_NODE next = freeNodes->Left;
+            UDFExtentTreeFreeNode(freeNodes);
+            freeNodes = next;
+        }
     }
     _SEH2_END;
     return status;

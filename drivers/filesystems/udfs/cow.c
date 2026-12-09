@@ -391,29 +391,86 @@ UDFCowIo(IN PIRP_CONTEXT IrpContext,
 
 /* Called with BitMapResource1 held from the core free routine. Keeps the
  * blocks allocated until a checkpoint no longer refers to them. */
-BOOLEAN
+NTSTATUS
 UDFCowDeferFree(IN PVCB Vcb, IN PEXTENT_MAP Map)
 {
     PUDF_COW cow = Vcb->Cow;
     PUDF_COW_FREE node;
-    uint32 n;
+    NTSTATUS status;
 
     if (!cow || cow->ApplyThread == PsGetCurrentThread())
-        return FALSE;
-    for (n = 0; Map[n].extLength & UDF_EXTENT_LENGTH_MASK; n++)
-        ;
-    if (!n)
-        return TRUE;
-    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
-                                           sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
+        return STATUS_NOT_SUPPORTED;
+    if (!(Map[0].extLength & UDF_EXTENT_LENGTH_MASK))
+        return STATUS_SUCCESS;
+    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool, sizeof(UDF_COW_FREE));
     if (!node)
-        return FALSE;
-    RtlCopyMemory(node->Map, Map, (n + 1) * sizeof(EXTENT_MAP));
-    node->Map[n].extLength = 0;
-    node->Map[n].extLocation = 0;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(node, sizeof(*node));
+    status = UDFExtentTreeFromMapping(Map, &node->Map);
+    if (!NT_SUCCESS(status))
+    {
+        MyFreePool__(node);
+        return status;
+    }
     node->Next = cow->Pending;
     cow->Pending = node;
-    return TRUE;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+UDFCowDeferFreeTree(IN PVCB Vcb, IN PUDF_EXTENT_TREE Tree, IN ULONG FirstIndex)
+{
+    PUDF_COW cow = Vcb->Cow;
+    PUDF_COW_FREE node;
+    PUDF_EXTENT_NODE source;
+    uint64 logicalOffset = 0;
+    ULONG index = 0;
+    NTSTATUS status = STATUS_SUCCESS;
+
+    if (!cow || !Tree || cow->ApplyThread == PsGetCurrentThread())
+        return STATUS_NOT_SUPPORTED;
+    if (FirstIndex >= Tree->Count)
+        return STATUS_SUCCESS;
+    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool, sizeof(UDF_COW_FREE));
+    if (!node)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(node, sizeof(*node));
+    UDFExtentTreeInitialize(&node->Map);
+    for (source = UDFExtentTreeFirst(Tree); source; source = UDFExtentTreeNext(source), index++)
+    {
+        PUDF_EXTENT_NODE copy;
+        if (index < FirstIndex)
+            continue;
+        copy = UDFExtentTreeAllocateNode();
+        if (!copy)
+        {
+            status = STATUS_INSUFFICIENT_RESOURCES;
+            break;
+        }
+        copy->LogicalOffset = logicalOffset;
+        copy->Extent = source->Extent;
+        if (!UDFExtentTreeInsert(&node->Map, copy))
+        {
+            UDFExtentTreeFreeNode(copy);
+            status = STATUS_DATA_ERROR;
+            break;
+        }
+        logicalOffset += copy->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+    }
+    if (!NT_SUCCESS(status))
+    {
+        UDFExtentTreeDestroy(&node->Map);
+        MyFreePool__(node);
+        return status;
+    }
+    if (!node->Map.Count)
+    {
+        MyFreePool__(node);
+        return STATUS_SUCCESS;
+    }
+    node->Next = cow->Pending;
+    cow->Pending = node;
+    return STATUS_SUCCESS;
 }
 
 #define UDF_COW_TRIM_RANGES 256
@@ -429,7 +486,7 @@ CowTrim(PVCB Vcb, PUDF_COW Cow, PUDF_COW_FREE List)
 {
     PUDF_COW_TRIM request;
     PUDF_COW_FREE node;
-    uint32 count = 0, i, lba, len;
+    uint32 count = 0, lba, len;
     NTSTATUS status;
     IO_STATUS_BLOCK iosb;
 
@@ -440,12 +497,13 @@ CowTrim(PVCB Vcb, PUDF_COW Cow, PUDF_COW_FREE List)
         return;
     for (node = List; node; node = node->Next)
     {
-        for (i = 0; node->Map[i].extLength & UDF_EXTENT_LENGTH_MASK; i++)
+        PUDF_EXTENT_NODE extent;
+        for (extent = UDFExtentTreeFirst(&node->Map); extent; extent = UDFExtentTreeNext(extent))
         {
-            if ((node->Map[i].extLength >> 30) == EXTENT_NOT_RECORDED_NOT_ALLOCATED)
+            if ((extent->Extent.extLength >> 30) == EXTENT_NOT_RECORDED_NOT_ALLOCATED)
                 continue;
-            lba = node->Map[i].extLocation;
-            len = (node->Map[i].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
+            lba = extent->Extent.extLocation;
+            len = (extent->Extent.extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
             /* Freed metadata blocks share the metadata area; only data
              * blocks outside it are handed back to the device. */
             if (!len || CowInRuns(Cow, lba) || CowInRuns(Cow, lba + len - 1))
@@ -486,6 +544,7 @@ CowFreeList(PUDF_COW_FREE List)
     while (List)
     {
         PUDF_COW_FREE next = List->Next;
+        UDFExtentTreeDestroy(&List->Map);
         MyFreePool__(List);
         List = next;
     }
@@ -498,16 +557,16 @@ CowApplyFrees(PVCB Vcb, PUDF_COW Cow, PUDF_COW_FREE List)
 
     if (!List)
         return;
+    if (Cow)
+        CowTrim(Vcb, Cow, List);
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
     if (Cow)
         Cow->ApplyThread = PsGetCurrentThread();
     for (node = List; node; node = node->Next)
-        UDFMarkSpaceAsXXXNoProtect(Vcb, 0, node->Map, AS_DISCARDED);
+        UDFMarkExtentTreeSpaceNoProtect(Vcb, &node->Map, AS_DISCARDED);
     if (Cow)
         Cow->ApplyThread = NULL;
     UDFReleaseResource(&(Vcb->BitMapResource1));
-    if (Cow)
-        CowTrim(Vcb, Cow, List);
     CowFreeList(List);
 }
 
@@ -740,7 +799,7 @@ CowFree(PUDF_COW Cow)
     if (Cow->Stale)
         MyFreePool__(Cow->Stale);
     for (u = 0; u < Cow->AltMapCount; u++)
-        MyFreePool__(Cow->AltMaps[u]);
+        UDFExtentTreeDestroy(&Cow->AltMaps[u]);
     CowFreeList(Cow->Pending);
     CowFreeList(Cow->Waiting);
     MyFreePool__(Cow);
@@ -933,6 +992,7 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     NTSTATUS status = STATUS_NOT_SUPPORTED;
     uint32 i, u, ref, align, adSize;
     int8 *sector = NULL;
+    PEXTENT_MAP altMap = NULL;
     HANDLE thread;
     BOOLEAN bitmapUsable;
 
@@ -1009,9 +1069,19 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
                                     run->Blocks,
                                     align,
                                     &run->Lba[1],
-                                    &cow->AltMaps[cow->AltMapCount]);
+                                    &altMap);
         if (!NT_SUCCESS(status))
             goto fail;
+        status = UDFExtentTreeFromMapping(altMap, &cow->AltMaps[cow->AltMapCount]);
+        if (!NT_SUCCESS(status))
+        {
+            UDFMarkSpaceAsXXX(Vcb, 0, altMap, AS_DISCARDED);
+            MyFreePool__(altMap);
+            altMap = NULL;
+            goto fail;
+        }
+        MyFreePool__(altMap);
+        altMap = NULL;
         cow->AltMapCount++;
         cow->AltBlocks += run->Blocks;
     }
@@ -1068,8 +1138,13 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     return STATUS_SUCCESS;
 
 fail:
+    if (altMap)
+    {
+        UDFMarkSpaceAsXXX(Vcb, 0, altMap, AS_DISCARDED);
+        MyFreePool__(altMap);
+    }
     for (i = 0; i < cow->AltMapCount; i++)
-        UDFMarkSpaceAsXXX(Vcb, 0, cow->AltMaps[i], AS_DISCARDED);
+        UDFMarkExtentTreeSpace(Vcb, &cow->AltMaps[i], AS_DISCARDED);
     if (sector)
         MyFreePool__(sector);
     UDFPrint(("UDF COW: not used for this volume (%lx)\n", status));
@@ -1111,11 +1186,14 @@ static BOOLEAN
 CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
 {
     UDF_COW_RUN main[UDF_COW_MAX_RUNS], mirror[UDF_COW_MAX_RUNS];
-    PEXTENT_MAP maps[2 * UDF_COW_MAX_RUNS];
+    UDF_EXTENT_TREE maps[2 * UDF_COW_MAX_RUNS];
     uint32 mainRuns, mirrorRuns, limit, i, mapCount = 0, adSize, added = 0;
     int8 *sector;
     BOOLEAN ok = FALSE;
     NTSTATUS status;
+    PEXTENT_MAP map;
+
+    RtlZeroMemory(maps, sizeof(maps));
 
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
     limit = CowPickLimit(Vcb, Cow, Want);
@@ -1153,10 +1231,17 @@ CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
         uint32 align = Vcb->MetadataAlignUnit ? Vcb->MetadataAlignUnit : 1;
         if (run->Lbn < Cow->Limit || run->Lbn >= limit)
             continue;
-        status =
-            UDFAllocAlignedRun(IrpContext, Vcb, run->Blocks, align, &run->Lba[1], &maps[mapCount]);
+        status = UDFAllocAlignedRun(IrpContext, Vcb, run->Blocks, align, &run->Lba[1], &map);
         if (!NT_SUCCESS(status))
             goto done;
+        status = UDFExtentTreeFromMapping(map, &maps[mapCount]);
+        if (!NT_SUCCESS(status))
+        {
+            UDFMarkSpaceAsXXX(Vcb, 0, map, AS_DISCARDED);
+            MyFreePool__(map);
+            goto done;
+        }
+        MyFreePool__(map);
         mapCount++;
         added += run->Blocks;
         if (Cow->AltOnDisk && Cow->BitmapUsable &&
@@ -1171,7 +1256,10 @@ CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
     Cow->MainRuns = mainRuns;
     Cow->MirrorRuns = mirrorRuns;
     for (i = 0; i < mapCount; i++)
+    {
         Cow->AltMaps[Cow->AltMapCount++] = maps[i];
+        UDFExtentTreeInitialize(&maps[i]);
+    }
     Cow->AltBlocks += added;
     mapCount = 0;
     Cow->Limit = limit;
@@ -1182,8 +1270,8 @@ CowWidenInPlace(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow, uint32 Want)
 done:
     for (i = 0; i < mapCount; i++)
     {
-        UDFMarkSpaceAsXXX(Vcb, 0, maps[i], AS_DISCARDED);
-        MyFreePool__(maps[i]);
+        UDFMarkExtentTreeSpace(Vcb, &maps[i], AS_DISCARDED);
+        UDFExtentTreeDestroy(&maps[i]);
     }
     MyFreePool__(sector);
     return ok;
@@ -1276,7 +1364,7 @@ UDFCowStop(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
 
     CowApplyFrees(Vcb, NULL, all);
     for (i = 0; i < cow->AltMapCount; i++)
-        UDFMarkSpaceAsXXX(Vcb, 0, cow->AltMaps[i], AS_DISCARDED);
+        UDFMarkExtentTreeSpace(Vcb, &cow->AltMaps[i], AS_DISCARDED);
     UDFPrint(("UDF COW: off after %lu checkpoints, %lu file data blocks moved\n",
               (ULONG)cow->Checkpoints,
               (ULONG)cow->DataBlocksMoved));
@@ -1302,90 +1390,130 @@ UDFCowTeardown(IN PVCB Vcb)
  */
 
 /* Rebuild Old so the recorded blocks of [First, First + Count) come from
- * New, in order. Freed receives the old blocks that were replaced. Both
- * outputs are terminated mappings allocated here. Pure, so it can be
- * tested on the host. */
+ * New, in order. Freed receives the old blocks that were replaced. */
 static NTSTATUS
-CowBuildRelocatedMap(PEXTENT_MAP Old,
+CowTreeAppend(PUDF_EXTENT_TREE Tree, uint64 *LogicalOffset, uint32 Lba, uint32 Length)
+{
+    PUDF_EXTENT_NODE Node;
+
+    if (!Length)
+        return STATUS_SUCCESS;
+    Node = UDFExtentTreeAllocateNode();
+    if (!Node)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Node->LogicalOffset = *LogicalOffset;
+    Node->Extent.extLocation = Lba;
+    Node->Extent.extLength = Length;
+    if (!UDFExtentTreeInsert(Tree, Node))
+    {
+        UDFExtentTreeFreeNode(Node);
+        return STATUS_DATA_ERROR;
+    }
+    *LogicalOffset += Length & UDF_EXTENT_LENGTH_MASK;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+CowBuildRelocatedMap(PUDF_EXTENT_TREE Old,
                      uint32 First,
                      uint32 Count,
-                     PEXTENT_MAP New,
+                     PUDF_EXTENT_TREE New,
                      uint32 BSh,
-                     PEXTENT_MAP *Result,
-                     PEXTENT_MAP *Freed)
+                     PUDF_EXTENT_TREE Result,
+                     PUDF_EXTENT_TREE Freed)
 {
-    uint32 oldCount, newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
-    uint32 pos = 0, end = First + Count;
-    PEXTENT_MAP res, fr;
+    PUDF_EXTENT_NODE oldNode, newNode;
+    uint32 nrUsed = 0, pos = 0, end = First + Count;
+    uint64 resultOffset = 0, freedOffset = 0;
+    NTSTATUS status;
 
-    for (oldCount = 0; Old[oldCount].extLength & UDF_EXTENT_LENGTH_MASK; oldCount++)
-        ;
-    for (newCount = 0; New[newCount].extLength & UDF_EXTENT_LENGTH_MASK; newCount++)
-        ;
-    res = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool,
-                                        (3 * oldCount + newCount + 4) * sizeof(EXTENT_MAP));
-    fr = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (oldCount + 1) * sizeof(EXTENT_MAP));
-    if (!res || !fr)
+    UDFExtentTreeInitialize(Result);
+    UDFExtentTreeInitialize(Freed);
+    newNode = UDFExtentTreeFirst(New);
+    for (oldNode = UDFExtentTreeFirst(Old); oldNode; oldNode = UDFExtentTreeNext(oldNode))
     {
-        if (res)
-            MyFreePool__(res);
-        if (fr)
-            MyFreePool__(fr);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    for (i = 0; i < oldCount; i++)
-    {
-        uint32 bytes = Old[i].extLength & UDF_EXTENT_LENGTH_MASK;
-        uint32 flags = Old[i].extLength & ~UDF_EXTENT_LENGTH_MASK;
+        uint32 bytes = oldNode->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
+        uint32 flags = oldNode->Extent.extLength & ~UDF_EXTENT_LENGTH_MASK;
         uint32 blocks = (bytes + (1 << BSh) - 1) >> BSh;
         uint32 s = pos, e = pos + blocks, a, b, left;
 
         pos = e;
         if (e <= First || s >= end || flags != (EXTENT_RECORDED_ALLOCATED << 30))
         {
-            res[out++] = Old[i];
+            status = CowTreeAppend(Result,
+                                   &resultOffset,
+                                   oldNode->Extent.extLocation,
+                                   oldNode->Extent.extLength);
+            if (!NT_SUCCESS(status))
+                goto fail;
             continue;
         }
         a = max(s, First);
         b = min(e, end);
         if (a > s)
         {
-            res[out].extLocation = Old[i].extLocation;
-            res[out++].extLength = ((a - s) << BSh) | flags;
+            status = CowTreeAppend(Result,
+                                   &resultOffset,
+                                   oldNode->Extent.extLocation,
+                                   ((a - s) << BSh) | flags);
+            if (!NT_SUCCESS(status))
+                goto fail;
         }
-        fr[freed].extLocation = Old[i].extLocation + (a - s);
-        fr[freed++].extLength = (b - a) << BSh;
-        /* bytes of this extent inside the range (a short tail stays short) */
+        status = CowTreeAppend(Freed,
+                               &freedOffset,
+                               oldNode->Extent.extLocation + (a - s),
+                               (b - a) << BSh);
+        if (!NT_SUCCESS(status))
+            goto fail;
+
         left = min(bytes, (b - s) << BSh) - ((a - s) << BSh);
         while (left)
         {
-            uint32 have = ((New[nr].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh) - nrUsed;
+            if (!newNode)
+            {
+                status = STATUS_DATA_ERROR;
+                goto fail;
+            }
+            uint32 newBlocks =
+                (newNode->Extent.extLength & UDF_EXTENT_LENGTH_MASK) >> BSh;
+            if (nrUsed >= newBlocks)
+            {
+                status = STATUS_DATA_ERROR;
+                goto fail;
+            }
+            uint32 have = newBlocks - nrUsed;
             uint32 take = min(have << BSh, left);
             uint32 used = (take + (1 << BSh) - 1) >> BSh;
-            res[out].extLocation = New[nr].extLocation + nrUsed;
-            res[out++].extLength = take; // recorded
+            status = CowTreeAppend(Result,
+                                   &resultOffset,
+                                   newNode->Extent.extLocation + nrUsed,
+                                   take);
+            if (!NT_SUCCESS(status))
+                goto fail;
             nrUsed += used;
             left -= take;
-            if (nrUsed == ((New[nr].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh))
+            if (nrUsed == newBlocks)
             {
-                nr++;
                 nrUsed = 0;
+                newNode = UDFExtentTreeNext(newNode);
             }
         }
         if (b < e)
         {
-            res[out].extLocation = Old[i].extLocation + (b - s);
-            res[out++].extLength = (bytes - ((b - s) << BSh)) | flags;
+            status = CowTreeAppend(Result,
+                                   &resultOffset,
+                                   oldNode->Extent.extLocation + (b - s),
+                                   (bytes - ((b - s) << BSh)) | flags);
+            if (!NT_SUCCESS(status))
+                goto fail;
         }
     }
-    /* keep whatever follows the terminator (location of the last entry) */
-    res[out] = Old[oldCount];
-    fr[freed].extLocation = 0;
-    fr[freed].extLength = 0;
-    *Result = res;
-    *Freed = fr;
     return STATUS_SUCCESS;
+
+fail:
+    UDFExtentTreeDestroy(Result);
+    UDFExtentTreeDestroy(Freed);
+    return status;
 }
 
 static BOOLEAN
@@ -1421,45 +1549,43 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN ULONG Length)
 {
     PUDF_DATALOC_INFO dloc;
-    PEXTENT_MAP map, newMap = NULL, freed = NULL;
+    PUDF_EXTENT_NODE mapNode;
+    UDF_EXTENT_TREE allocTree, newTree, freedTree;
     EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
-    uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
+    uint32 first, count, need = 0, pos = 0, ref, BSh = Vcb->SectorShift;
     NTSTATUS status;
 
     if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
         return NULL;
     dloc = Fcb->FileInfo->Dloc;
-    map = UDFDataExtentToMapping(&dloc->DataLoc);
-    if (!map)
-        return NULL;
     first = (uint32)(Offset >> BSh);
     count = (Length + Vcb->SectorSize - 1) >> BSh;
+    UDFExtentTreeInitialize(&allocTree);
+    UDFExtentTreeInitialize(&newTree);
+    UDFExtentTreeInitialize(&freedTree);
 
     /* How much recorded data the range covers; data kept inside the
      * metadata area (old layouts) is left alone. */
-    for (i = 0; map[i].extLength & UDF_EXTENT_LENGTH_MASK; i++)
+    for (mapNode = UDFExtentTreeFirst(&dloc->DataLoc.Mapping);
+         mapNode;
+         mapNode = UDFExtentTreeNext(mapNode))
     {
-        uint32 bytes = map[i].extLength & UDF_EXTENT_LENGTH_MASK;
+        uint32 bytes = mapNode->Extent.extLength & UDF_EXTENT_LENGTH_MASK;
         uint32 blocks = (bytes + Vcb->SectorSize - 1) >> BSh;
         uint32 s = pos, e = pos + blocks;
         pos = e;
         if (e <= first || s >= first + count ||
-            (map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
+            (mapNode->Extent.extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
             continue;
-        if (!map[i].extLocation || CowInRuns(Vcb->Cow, map[i].extLocation) ||
-            CowInRuns(Vcb->Cow, map[i].extLocation + blocks - 1))
-        {
-            MyFreePool__(map);
+        if (!mapNode->Extent.extLocation ||
+            CowInRuns(Vcb->Cow, mapNode->Extent.extLocation) ||
+            CowInRuns(Vcb->Cow, mapNode->Extent.extLocation + blocks - 1))
             return NULL;
-        }
         need += min(e, first + count) - max(s, first);
     }
     if (!need)
-    {
-        MyFreePool__(map);
         return NULL;
-    }
 
     ref = Vcb->MetadataPhysRef;
     status = UDFAllocFreeExtent(IrpContext,
@@ -1473,47 +1599,46 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     {
         if (alloc.Mapping)
             MyFreePool__(alloc.Mapping);
-        MyFreePool__(map);
         return NULL; // no room for a copy: write in place
     }
-    status = CowBuildRelocatedMap(map, first, count, alloc.Mapping, BSh, &newMap, &freed);
+    status = UDFExtentTreeFromMapping(alloc.Mapping, &allocTree);
+    if (NT_SUCCESS(status))
+        status = CowBuildRelocatedMap(&dloc->DataLoc.Mapping,
+                                      first,
+                                      count,
+                                      &allocTree,
+                                      BSh,
+                                      &newTree,
+                                      &freedTree);
     if (!NT_SUCCESS(status))
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
-        MyFreePool__(map);
+        UDFExtentTreeDestroy(&allocTree);
         return NULL;
     }
-    for (n = 0; freed[n].extLength; n++)
-        ;
-    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
-                                           sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
+    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool, sizeof(UDF_COW_FREE));
     if (!node)
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
-        MyFreePool__(newMap);
-        MyFreePool__(freed);
-        MyFreePool__(map);
+        UDFExtentTreeDestroy(&allocTree);
+        UDFExtentTreeDestroy(&newTree);
+        UDFExtentTreeDestroy(&freedTree);
         return NULL;
     }
-    RtlCopyMemory(node->Map, freed, (n + 1) * sizeof(EXTENT_MAP));
+    RtlZeroMemory(node, sizeof(*node));
+    node->Map = freedTree;
+    UDFExtentTreeInitialize(&freedTree);
     node->Next = NULL;
-    MyFreePool__(freed);
 
     /* Switch the mapping; the new generation makes the next file entry
      * flush rebuild its allocation descriptors. */
-    status = UDFDataExtentSetMapping(&dloc->DataLoc, newMap);
-    MyFreePool__(newMap);
-    MyFreePool__(map);
-    if (!NT_SUCCESS(status))
-    {
-        UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
-        MyFreePool__(alloc.Mapping);
-        MyFreePool__(node);
-        return NULL;
-    }
+    UDFExtentTreeDestroy(&dloc->DataLoc.Mapping);
+    dloc->DataLoc.Mapping = newTree;
+    UDFExtentTreeInitialize(&newTree);
     MyFreePool__(alloc.Mapping);
+    UDFExtentTreeDestroy(&allocTree);
     UDFPackDataExtent(Vcb, &dloc->DataLoc);
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
     dloc->DataLoc.Modified = TRUE;
@@ -1567,7 +1692,8 @@ CowReleaseDataFrees(PVCB Vcb, PUDF_DATALOC_INFO Dloc, BOOLEAN All)
     for (node = ready; node; node = next)
     {
         next = node->Next;
-        UDFMarkSpaceAsXXX(Vcb, 0, node->Map, AS_DISCARDED);
+        UDFMarkExtentTreeSpace(Vcb, &node->Map, AS_DISCARDED);
+        UDFExtentTreeDestroy(&node->Map);
         MyFreePool__(node);
     }
 }

@@ -1695,6 +1695,8 @@ UDFMarkBadSpaceAsUsed(IN PVCB Vcb, IN lba_t lba, IN ULONG len)
 static void
 UDFMarkSpaceAsXXXNoProtectInternal(IN PVCB Vcb,
                                    IN PEXTENT_MAP Map,
+                                   IN PUDF_EXTENT_TREE Tree,
+                                   IN ULONG FirstIndex,
                                    IN uint32 asXXX,
                                    IN BOOLEAN metadataFileMap
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
@@ -1705,9 +1707,12 @@ UDFMarkSpaceAsXXXNoProtectInternal(IN PVCB Vcb,
 #endif //UDF_TRACK_ONDISK_ALLOCATION
 )
 {
-    uint32 i = 0;
+    uint32 i = FirstIndex;
     uint32 lba, j, len, BS, BSh;
     uint32 root;
+    PEXTENT_AD Extent;
+    PUDF_EXTENT_NODE TreeNode = Tree ? UDFExtentTreeFirst(Tree) : NULL;
+    ULONG SkipIndex = FirstIndex;
     BOOLEAN asUsed = (asXXX == AS_USED || (asXXX & AS_BAD));
     BOOLEAN physicalMarked = FALSE;
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
@@ -1716,47 +1721,68 @@ UDFMarkSpaceAsXXXNoProtectInternal(IN PVCB Vcb,
 
     UDF_CHECK_BITMAP_RESOURCE(Vcb);
 
-    if (!Map)
+    while (Tree && SkipIndex && TreeNode)
+    {
+        SkipIndex--;
+        TreeNode = UDFExtentTreeNext(TreeNode);
+    }
+
+    if (!Map && (!Tree || !Tree->Count))
         return;
     /* With copy-on-write the last checkpoint may still refer to these
      * blocks; they are freed once a later checkpoint is committed. */
-    if (asXXX == AS_DISCARDED && Vcb->Cow && UDFCowDeferFree(Vcb, Map))
-        return;
+    if (asXXX == AS_DISCARDED && Vcb->Cow)
+    {
+        NTSTATUS deferStatus = Map ? UDFCowDeferFree(Vcb, Map)
+                                   : UDFCowDeferFreeTree(Vcb, Tree, FirstIndex);
+        if (NT_SUCCESS(deferStatus))
+            return;
+        if (deferStatus != STATUS_NOT_SUPPORTED)
+        {
+            /* A failed queue allocation must never expose blocks still
+             * referenced by the last committed checkpoint. */
+            Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
+            return;
+        }
+    }
 
     BS = Vcb->SectorSize;
     BSh = Vcb->SectorShift;
     uint32 partRoot = Vcb->Partitions[0].PartitionRoot;
     // walk through all frags in data area specified
-    while (Map[i].extLength & UDF_EXTENT_LENGTH_MASK)
+    while (Tree ? TreeNode != NULL : (Map && (Map[i].extLength & UDF_EXTENT_LENGTH_MASK)))
     {
-        if ((Map[i].extLength >> 30) == EXTENT_NOT_RECORDED_NOT_ALLOCATED)
+        Extent = Tree ? &TreeNode->Extent : &Map[i];
+        if ((Extent->extLength >> 30) == EXTENT_NOT_RECORDED_NOT_ALLOCATED)
         {
             // skip unallocated frags
             i++;
+            if (Tree)
+                TreeNode = UDFExtentTreeNext(TreeNode);
             continue;
         }
-        ASSERT(Map[i].extLocation);
+        ASSERT(Extent->extLocation);
 
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
         AdPrint(("Alloc:%x:%s:%x:@:%x:File:%x:Line:%d\n",
                  FE_lba,
                  asUsed ? ((asXXX & AS_BAD) ? "B" : "U") : "F",
-                 (Map[i].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->BlockSizeBits,
-                 Map[i].extLocation,
+                 (Extent->extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->BlockSizeBits,
+                 Extent->extLocation,
                  BugCheckId,
                  Line));
 #endif //UDF_TRACK_ONDISK_ALLOCATION
 
 #ifdef UDF_DBG
 #ifdef UDF_CHECK_EXTENT_SIZE_ALIGNMENT
-        ASSERT(!(Map[i].extLength & (BS - 1)));
+        ASSERT(!(Extent->extLength & (BS - 1)));
 #endif //UDF_CHECK_EXTENT_SIZE_ALIGNMENT
-//        len = ((Map[i].extLength & UDF_EXTENT_LENGTH_MASK)+BS-1) >> BSh;
+//        len = ((Extent->extLength & UDF_EXTENT_LENGTH_MASK)+BS-1) >> BSh;
 #else  // UDF_DBG
-//        len = (Map[i].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh;
+//        len = (Extent->extLength & UDF_EXTENT_LENGTH_MASK) >> BSh;
 #endif // UDF_DBG
-        len = ((Map[i].extLength & UDF_EXTENT_LENGTH_MASK) + BS - 1) >> BSh;
-        lba = Map[i].extLocation;
+        len = ((Extent->extLength & UDF_EXTENT_LENGTH_MASK) + BS - 1) >> BSh;
+        lba = Extent->extLocation;
 
         // These sectors are already reserved by the physical partition's
         // bitmap as part of the Metadata File.  Track child ICBs and directory
@@ -1786,9 +1812,11 @@ UDFMarkSpaceAsXXXNoProtectInternal(IN PVCB Vcb,
                          * Leave unexpected metadata bits reserved and make
                          * the outer resize fail closed. */
                         Vcb->TruncateTxnError = STATUS_NOT_SUPPORTED;
-                        Map[i].extLength = (len << BSh) | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
-                        Map[i].extLocation = 0;
+                        Extent->extLength = (len << BSh) | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
+                        Extent->extLocation = 0;
                         i++;
+                        if (Tree)
+                            TreeNode = UDFExtentTreeNext(TreeNode);
                         continue;
                     }
                     for (j = 0; j < len; j++)
@@ -1817,10 +1845,12 @@ UDFMarkSpaceAsXXXNoProtectInternal(IN PVCB Vcb,
                     UDFSetModified(Vcb);
                     if (!asUsed)
                     {
-                        Map[i].extLength = (len << BSh) | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
-                        Map[i].extLocation = 0;
+                        Extent->extLength = (len << BSh) | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
+                        Extent->extLocation = 0;
                     }
                     i++;
+                    if (Tree)
+                        TreeNode = UDFExtentTreeNext(TreeNode);
                     continue;
                 }
             }
@@ -1830,6 +1860,8 @@ UDFMarkSpaceAsXXXNoProtectInternal(IN PVCB Vcb,
         {
             ASSERT(FALSE);
             i++;
+            if (Tree)
+                TreeNode = UDFExtentTreeNext(TreeNode);
             continue;
         }
         // Validate the same partition-relative range that is marked below.
@@ -1840,6 +1872,8 @@ UDFMarkSpaceAsXXXNoProtectInternal(IN PVCB Vcb,
         {
             ASSERT(FALSE);
             i++;
+            if (Tree)
+                TreeNode = UDFExtentTreeNext(TreeNode);
             continue;
         }
         if (len > Vcb->FSBM_BitCount - lbn)
@@ -1851,19 +1885,44 @@ UDFMarkSpaceAsXXXNoProtectInternal(IN PVCB Vcb,
              * Neither the RAM bitmap nor the lower TRIM may expose these
              * sectors, including to an allocation made by this thread
              * while serializing the new FE. */
-            if (Vcb->TruncateTxnReleased && len && Vcb->TruncateTxnCount < Vcb->TruncateTxnCapacity)
+            if (len && Vcb->TruncateTxnCount < Vcb->TruncateTxnCapacity)
             {
-                PEXTENT_MAP entry = &Vcb->TruncateTxnReleased[Vcb->TruncateTxnCount++];
-                entry->extLocation = lba;
-                entry->extLength = len << BSh;
+                PUDF_EXTENT_NODE entry = Vcb->TruncateTxnFreeNodes;
+                if (entry)
+                    Vcb->TruncateTxnFreeNodes = entry->Left;
+                if (!entry)
+                    Vcb->TruncateTxnError = STATUS_INSUFFICIENT_RESOURCES;
+                else
+                {
+                    uint64 offset = 0;
+                    PUDF_EXTENT_NODE last;
+                    last = UDFExtentTreeFirst(&Vcb->TruncateTxnReleased);
+                    if (last)
+                    {
+                        while (UDFExtentTreeNext(last))
+                            last = UDFExtentTreeNext(last);
+                        offset = last->LogicalOffset +
+                                 (last->Extent.extLength & UDF_EXTENT_LENGTH_MASK);
+                    }
+                    RtlZeroMemory(entry, sizeof(*entry));
+                    entry->LogicalOffset = offset;
+                    entry->Extent.extLocation = lba;
+                    entry->Extent.extLength = len << BSh;
+                    if (!UDFExtentTreeInsert(&Vcb->TruncateTxnReleased, entry))
+                    {
+                        entry->Left = Vcb->TruncateTxnFreeNodes;
+                        Vcb->TruncateTxnFreeNodes = entry;
+                        Vcb->TruncateTxnError = STATUS_DATA_ERROR;
+                    }
+                    else
+                        Vcb->TruncateTxnCount++;
+                }
             }
-            else
-            {
-                Vcb->TruncateTxnError = STATUS_INSUFFICIENT_RESOURCES;
-            }
-            Map[i].extLength = (len << BSh) | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
-            Map[i].extLocation = 0;
+            Extent->extLength = (len << BSh) | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
+            Extent->extLocation = 0;
             i++;
+            if (Tree)
+                TreeNode = UDFExtentTreeNext(TreeNode);
             continue;
         }
 
@@ -1969,11 +2028,13 @@ UDFMarkSpaceAsXXXNoProtectInternal(IN PVCB Vcb,
                     Vcb->Vat[lba - root + j] = UDF_VAT_FREE_ENTRY;
                 }
             }
-            Map[i].extLength = (len << BSh) | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
-            Map[i].extLocation = 0;
+            Extent->extLength = (len << BSh) | (EXTENT_NOT_RECORDED_NOT_ALLOCATED << 30);
+            Extent->extLocation = 0;
         }
 
         i++;
+        if (Tree)
+            TreeNode = UDFExtentTreeNext(TreeNode);
     }
 
     UDFUnpinBitmapPage(Vcb);
@@ -1992,11 +2053,31 @@ UDFMarkSpaceAsXXXNoProtect_(IN PVCB Vcb,
 )
 {
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
-    UDFMarkSpaceAsXXXNoProtectInternal(Vcb, Map, asXXX, FALSE, FE_lba, BugCheckId, Line);
+    UDFMarkSpaceAsXXXNoProtectInternal(Vcb, Map, NULL, 0, asXXX, FALSE, FE_lba, BugCheckId, Line);
 #else
-    UDFMarkSpaceAsXXXNoProtectInternal(Vcb, Map, asXXX, FALSE);
+    UDFMarkSpaceAsXXXNoProtectInternal(Vcb, Map, NULL, 0, asXXX, FALSE);
 #endif
 } // end UDFMarkSpaceAsXXXNoProtect_()
+
+VOID
+UDFMarkExtentTreeSpaceNoProtect(IN PVCB Vcb, IN PUDF_EXTENT_TREE Tree, IN uint32 asXXX)
+{
+#ifdef UDF_TRACK_ONDISK_ALLOCATION
+    UDFMarkSpaceAsXXXNoProtectInternal(Vcb, NULL, Tree, 0, asXXX, FALSE, 0, UDF_BUG_CHECK_ID, __LINE__);
+#else
+    UDFMarkSpaceAsXXXNoProtectInternal(Vcb, NULL, Tree, 0, asXXX, FALSE);
+#endif
+}
+
+VOID
+UDFMarkExtentTreeSpace(IN PVCB Vcb, IN PUDF_EXTENT_TREE Tree, IN uint32 asXXX)
+{
+    if (!Tree || !Tree->Count)
+        return;
+    UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
+    UDFMarkExtentTreeSpaceNoProtect(Vcb, Tree, asXXX);
+    UDFReleaseResource(&(Vcb->BitMapResource1));
+}
 
 /*
     This routine marks space described by Mapping as Used/Freed (optionaly)
@@ -2051,9 +2132,7 @@ UDFMarkDataExtentSpaceFrom(IN PVCB Vcb,
                            IN uint32 asXXX)
 {
     PUDF_EXTENT_NODE Node;
-    EXTENT_MAP Mapping[2];
     BOOLEAN MetadataFileMap;
-    ULONG Index = 0;
     uint64 LogicalOffset = 0;
 
     if (!ExtInfo || !ExtInfo->Mapping.Count)
@@ -2066,27 +2145,26 @@ UDFMarkDataExtentSpaceFrom(IN PVCB Vcb,
          ExtInfo == &Vcb->MetadataMirrorFileInfo->Dloc->DataLoc);
 
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
-    for (Node = UDFExtentTreeFirst(&ExtInfo->Mapping);
-         Node;
-         Node = UDFExtentTreeNext(Node))
+    if (FirstIndex < ExtInfo->Mapping.Count)
     {
-        if (Index++ < FirstIndex)
-            continue;
-        Mapping[0] = Node->Extent;
-        Mapping[1].extLength = 0;
-        Mapping[1].extLocation = 0;
 #ifdef UDF_TRACK_ONDISK_ALLOCATION
         UDFMarkSpaceAsXXXNoProtectInternal(Vcb,
-                                           Mapping,
+                                           NULL,
+                                           &ExtInfo->Mapping,
+                                           FirstIndex,
                                            asXXX,
                                            MetadataFileMap,
                                            (uint32)FileInfo,
                                            UDF_BUG_CHECK_ID,
                                            __LINE__);
 #else
-        UDFMarkSpaceAsXXXNoProtectInternal(Vcb, Mapping, asXXX, MetadataFileMap);
+        UDFMarkSpaceAsXXXNoProtectInternal(Vcb,
+                                           NULL,
+                                           &ExtInfo->Mapping,
+                                           FirstIndex,
+                                           asXXX,
+                                           MetadataFileMap);
 #endif
-        Node->Extent = Mapping[0];
     }
     for (Node = UDFExtentTreeFirst(&ExtInfo->Mapping);
          Node;

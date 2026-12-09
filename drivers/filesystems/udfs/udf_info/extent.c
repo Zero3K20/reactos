@@ -2940,7 +2940,13 @@ UDFResizeDataExtent(IN PIRP_CONTEXT IrpContext,
         MyFreePool__(LegacyInfo.Mapping);
 
     if (!NT_SUCCESS(MapStatus))
+    {
+        /* Physical bits may already have changed in the legacy resize
+         * path. Keep the old tree's extents reserved and fail closed. */
+        UDFMarkDataExtentSpace(Vcb, 0, ExtInfo, AS_USED);
+        Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
         return MapStatus;
+    }
     ExtInfo->Offset = LegacyInfo.Offset;
     ExtInfo->Length = LegacyInfo.Length;
     ExtInfo->Modified = LegacyInfo.Modified;
@@ -3503,6 +3509,7 @@ UDFReadDataExtentLocation(IN PVCB Vcb,
 static NTSTATUS
 UDFCommitLegacyDataExtent(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo,
                           IN OUT PEXTENT_INFO LegacyInfo,
+                          IN PVCB Vcb,
                           IN NTSTATUS OperationStatus)
 {
     NTSTATUS MapStatus = UDFDataExtentSetMapping(ExtInfo, LegacyInfo->Mapping);
@@ -3513,6 +3520,14 @@ UDFCommitLegacyDataExtent(IN OUT PUDF_DATA_EXTENT_INFO ExtInfo,
         ExtInfo->Length = LegacyInfo->Length;
         ExtInfo->Modified = LegacyInfo->Modified;
         ExtInfo->Flags = LegacyInfo->Flags;
+    }
+    else
+    {
+        /* The operation may have released or reserved blocks before the
+         * replacement tree could be built. Preserve the authoritative old
+         * map, reserve its blocks again, and prevent further writes. */
+        UDFMarkDataExtentSpace(Vcb, 0, ExtInfo, AS_USED);
+        Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
     }
     if (LegacyInfo->Mapping)
         MyFreePool__(LegacyInfo->Mapping);
@@ -3547,7 +3562,7 @@ UDFWriteDataExtent(IN PIRP_CONTEXT IrpContext,
                             Direct,
                             Buffer,
                             WrittenBytes);
-    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Status);
+    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Vcb, Status);
 }
 
 NTSTATUS
@@ -3578,7 +3593,7 @@ UDFZeroDataExtent(IN PIRP_CONTEXT IrpContext,
                            Deallocate,
                            Direct,
                            WrittenBytes);
-    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Status);
+    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Vcb, Status);
 }
 
 NTSTATUS
@@ -3598,7 +3613,7 @@ UDFMarkDataExtentAllocatedAsRecorded(IN PVCB Vcb,
     LegacyInfo.Modified = ExtInfo->Modified;
     LegacyInfo.Flags = ExtInfo->Flags;
     Status = UDFMarkAllocatedAsRecorded(Vcb, Offset, Length, &LegacyInfo);
-    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Status);
+    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Vcb, Status);
 }
 
 NTSTATUS
@@ -3619,7 +3634,7 @@ UDFMarkDataExtentNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,
     LegacyInfo.Modified = ExtInfo->Modified;
     LegacyInfo.Flags = ExtInfo->Flags;
     Status = UDFMarkNotAllocatedAsAllocated(IrpContext, Vcb, Offset, Length, &LegacyInfo);
-    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Status);
+    return UDFCommitLegacyDataExtent(ExtInfo, &LegacyInfo, Vcb, Status);
 }
 
 uint32

@@ -213,6 +213,12 @@ UDFMarkDataExtentSpaceFrom(IN PVCB Vcb,
                            IN PUDF_DATA_EXTENT_INFO ExtInfo,
                            IN ULONG FirstIndex,
                            IN uint32 State);
+VOID
+UDFMarkExtentTreeSpaceNoProtect(IN PVCB Vcb,
+                                IN PUDF_EXTENT_TREE Tree,
+                                IN uint32 State);
+VOID
+UDFMarkExtentTreeSpace(IN PVCB Vcb, IN PUDF_EXTENT_TREE Tree, IN uint32 State);
 NTSTATUS
 UDFReadDataExtent(IN PIRP_CONTEXT IrpContext,
                   IN PVCB Vcb,

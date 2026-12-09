@@ -53,8 +53,8 @@ typedef struct _UDF_COW_RUN
 typedef struct _UDF_COW_FREE
 {
     struct _UDF_COW_FREE *Next;
-    LONG Gen;          // file data: mapping generation that dropped them
-    EXTENT_MAP Map[1]; // terminated copy of a released mapping
+    LONG Gen; // file data: mapping generation that dropped them
+    UDF_EXTENT_TREE Map;
 } UDF_COW_FREE, *PUDF_COW_FREE;
 
 typedef struct _UDF_COW
@@ -68,7 +68,7 @@ typedef struct _UDF_COW
     uint32 MirrorRuns;
     UDF_COW_RUN Main[UDF_COW_MAX_RUNS];
     UDF_COW_RUN Mirror[UDF_COW_MAX_RUNS];
-    PEXTENT_MAP AltMaps[2 * UDF_COW_MAX_RUNS]; // region 1 allocations
+    UDF_EXTENT_TREE AltMaps[2 * UDF_COW_MAX_RUNS]; // region 1 allocations
     uint32 AltMapCount;
     BOOLEAN Duplicated;
     uint8 Region;  // region the on-disk Metadata File points to
@@ -125,8 +125,10 @@ UDFCowIo(IN PIRP_CONTEXT IrpContext,
          IN BOOLEAN IsWrite,
          OUT NTSTATUS *Status);
 
-BOOLEAN
+NTSTATUS
 UDFCowDeferFree(IN PVCB Vcb, IN PEXTENT_MAP Map);
+NTSTATUS
+UDFCowDeferFreeTree(IN PVCB Vcb, IN PUDF_EXTENT_TREE Tree, IN ULONG FirstIndex);
 
 PUDF_COW_FREE
 UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
