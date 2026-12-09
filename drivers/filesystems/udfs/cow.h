@@ -40,6 +40,7 @@
 #define UDF_COW_INTERVAL_SEC 5    // checkpoint period
 #define UDF_COW_DIRTY_KICK 2560   // ~10 MB changed: checkpoint early
 #define UDF_COW_MAX_RUNS 64       // Metadata File extents handled
+#define UDF_COW_MAX_DIRTY_DLOCS 64
 #define UDF_COW_HEADROOM 131072   // 64 MB of free metadata blocks covered
 #define UDF_COW_QUIESCE_TRIES 150 // x 20 ms waiting for the volume resource
 
@@ -75,6 +76,8 @@ typedef struct _UDF_COW
     int8 **Buffer; // per unit: contents changed since last checkpoint
     uint8 *Stale;  // per unit bit: the other region is out of date
     uint32 DirtyUnits;
+    PUDF_DATALOC_INFO DirtyDlocs[UDF_COW_MAX_DIRTY_DLOCS];
+    uint32 DirtyDlocCount;
     // Frees wait two checkpoints: Pending collects them, Waiting holds the
     // ones detached at the previous checkpoint. Guarded by BitMapResource1.
     PUDF_COW_FREE Pending;

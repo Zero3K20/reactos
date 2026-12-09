@@ -32,6 +32,96 @@ CowUnlock(PVCB Vcb)
     KeLeaveCriticalRegion();
 }
 
+static BOOLEAN
+CowTrackDirtyDloc(PVCB Vcb, PUDF_DATALOC_INFO Dloc)
+{
+    PUDF_COW cow;
+    KIRQL irql;
+    uint32 i;
+    BOOLEAN tracked = FALSE;
+
+    KeAcquireSpinLock(&Vcb->CowDataLock, &irql);
+    cow = Vcb->Cow;
+    if (cow)
+    {
+        for (i = 0; i < cow->DirtyDlocCount; i++)
+        {
+            if (cow->DirtyDlocs[i] == Dloc)
+            {
+                tracked = TRUE;
+                break;
+            }
+        }
+        if (!tracked && cow->DirtyDlocCount < UDF_COW_MAX_DIRTY_DLOCS)
+        {
+            cow->DirtyDlocs[cow->DirtyDlocCount++] = Dloc;
+            tracked = TRUE;
+        }
+    }
+    KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+    return tracked;
+}
+
+static VOID
+CowForgetDirtyDloc(PVCB Vcb, PUDF_DATALOC_INFO Dloc)
+{
+    PUDF_COW cow;
+    KIRQL irql;
+    uint32 i;
+
+    KeAcquireSpinLock(&Vcb->CowDataLock, &irql);
+    cow = Vcb->Cow;
+    if (cow)
+    {
+        for (i = 0; i < cow->DirtyDlocCount; i++)
+        {
+            if (cow->DirtyDlocs[i] == Dloc)
+            {
+                cow->DirtyDlocs[i] = cow->DirtyDlocs[--cow->DirtyDlocCount];
+                break;
+            }
+        }
+    }
+    KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+}
+
+static NTSTATUS
+CowFlushDirtyDlocs(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
+{
+    PUDF_DATALOC_INFO dloc;
+    PUDF_FILE_INFO fileInfo;
+    KIRQL irql;
+    uint32 partNum;
+    NTSTATUS status;
+
+    for (;;)
+    {
+        KeAcquireSpinLock(&Vcb->CowDataLock, &irql);
+        if (Vcb->Cow != Cow || !Cow->DirtyDlocCount)
+        {
+            KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+            return STATUS_SUCCESS;
+        }
+        dloc = Cow->DirtyDlocs[Cow->DirtyDlocCount - 1];
+        KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+
+        if (!ExIsResourceAcquiredExclusiveLite(&Vcb->VcbResource))
+            return STATUS_CANT_WAIT;
+        fileInfo = dloc->LinkedFileInfo;
+        if (!fileInfo || !dloc->FELoc.Mapping)
+            return STATUS_FILE_CORRUPT_ERROR;
+
+        dloc->AllocLoc.Modified = TRUE;
+        partNum = UDFGetRefPartNumByPhysLba(Vcb, dloc->FELoc.Mapping[0].extLocation);
+        if (partNum == (uint32)-1)
+            return STATUS_FILE_CORRUPT_ERROR;
+        status = UDFFlushFE(IrpContext, Vcb, fileInfo, partNum);
+        if (!NT_SUCCESS(status))
+            return status;
+        CowForgetDirtyDloc(Vcb, dloc);
+    }
+}
+
 static __inline BOOLEAN
 CowStale(PUDF_COW Cow, uint32 Unit)
 {
@@ -591,6 +681,9 @@ UDFCowCheckpoint(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN ApplyAllFre
 
     if (!cow)
         return STATUS_SUCCESS;
+    status = CowFlushDirtyDlocs(IrpContext, Vcb, cow);
+    if (!NT_SUCCESS(status))
+        return status;
     /* A free waits until the checkpoint after the one that follows it, so
      * the sector write that dropped the reference is committed first. */
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
@@ -1494,7 +1587,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     UDFPackMapping(Vcb, &dloc->DataLoc);
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
     dloc->DataLoc.Modified = TRUE;
-    dloc->AllocLoc.Modified = TRUE;
+    if (!CowTrackDirtyDloc(Vcb, dloc))
+        dloc->AllocLoc.Modified = TRUE;
     if (Vcb->Cow)
         Vcb->Cow->DataBlocksMoved += need;
     return node;
@@ -1553,6 +1647,7 @@ CowReleaseDataFrees(PVCB Vcb, PUDF_DATALOC_INFO Dloc, BOOLEAN All)
 VOID
 UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
 {
+    CowForgetDirtyDloc(Vcb, Dloc);
     CowReleaseDataFrees(Vcb, Dloc, FALSE);
 }
 
@@ -1561,5 +1656,6 @@ UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
 VOID
 UDFCowDataDlocGone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
 {
+    CowForgetDirtyDloc(Vcb, Dloc);
     CowReleaseDataFrees(Vcb, Dloc, TRUE);
 }

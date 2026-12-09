@@ -6456,8 +6456,7 @@ UDFWriteFEBlock(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, uint
     if (NT_SUCCESS(status))
     {
         /* File data copy-on-write: blocks the written mapping dropped. */
-        if (Dloc->CowDataFrees)
-            UDFCowDataFeWritten(Vcb, Dloc);
+        UDFCowDataFeWritten(Vcb, Dloc);
         Dloc->DirectoryCommittedLength = Dloc->DataLoc.Length;
         Dloc->DirectoryCommitKnown = TRUE;
         UDFDirectoryAppendFECommitted(FileInfo);
