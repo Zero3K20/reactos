@@ -28,13 +28,11 @@
  * The background checkpoint waits for the volume resource, so it never
  * records a create, delete or rename half done.
  *
- * File data: an overwrite of recorded file data is written to newly
- * allocated blocks and the file's mapping is switched to them, so a crash
- * leaves the old data in place until the file entry that points to the new
- * blocks is committed. The old blocks are released only after a file entry
- * built from the new mapping has been written, and then wait two
- * checkpoints like any other free. Until the next checkpoint commits the
- * mapping, later writes to a fully relocated range reuse its private blocks.
+ * File-data copy-on-write is optional and disabled by default because
+ * relocating every overwritten range substantially degrades write
+ * performance. Metadata copy-on-write remains enabled. Enabling
+ * UDF_COW_FILE_DATA restores the stronger guarantee that a crash before the
+ * new file entry is committed leaves the old file data intact.
  */
 
 #define UDF_COW_UNIT_BLOCKS 8     // 4 KB units with 512-byte blocks
@@ -43,6 +41,9 @@
 #define UDF_COW_MAX_RUNS 64       // Metadata File extents handled
 #define UDF_COW_HEADROOM 131072   // 64 MB of free metadata blocks covered
 #define UDF_COW_QUIESCE_TRIES 150 // x 20 ms waiting for the volume resource
+#ifndef UDF_COW_FILE_DATA
+#define UDF_COW_FILE_DATA 0       // file-data COW reduces write performance
+#endif
 
 typedef struct _UDF_COW_RUN
 {

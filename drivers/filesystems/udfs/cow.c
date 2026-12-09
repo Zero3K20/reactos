@@ -1403,6 +1403,11 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
 static BOOLEAN
 CowDataEligible(PVCB Vcb, PFCB Fcb)
 {
+#if !UDF_COW_FILE_DATA
+    UNREFERENCED_PARAMETER(Vcb);
+    UNREFERENCED_PARAMETER(Fcb);
+    return FALSE;
+#else
     PUDF_FILE_INFO fi = Fcb->FileInfo;
     PUDF_DATALOC_INFO dloc;
 
@@ -1414,6 +1419,7 @@ CowDataEligible(PVCB Vcb, PFCB Fcb)
         (((PFILE_ENTRY)dloc->FileEntry)->icbTag.flags & ICB_FLAG_ALLOC_MASK) == ICB_FLAG_AD_IN_ICB)
         return FALSE;
     return TRUE;
+#endif
 }
 
 static BOOLEAN
