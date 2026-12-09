@@ -20,6 +20,77 @@
 
 #define UDF_BUG_CHECK_ID UDF_FILE_UDF_INFO_EXTENT
 
+#define EXT_CACHE_SLOTS 64
+
+typedef struct _UDF_EXT_CACHE_ENTRY
+{
+    PEXTENT_MAP Map;
+    uint32 AnchorIndex[4];
+    uint32 AnchorBlock[4];
+    LONG Lock;
+} UDF_EXT_CACHE_ENTRY, *PUDF_EXT_CACHE_ENTRY;
+
+static UDF_EXT_CACHE_ENTRY g_ExtCache[EXT_CACHE_SLOTS];
+
+VOID
+UDFInvalidateExtentCache(IN PEXTENT_MAP Map)
+{
+    PUDF_EXT_CACHE_ENTRY Entry;
+
+    if (!Map)
+        return;
+
+    Entry = &g_ExtCache[((ULONG_PTR)Map >> 4) & (EXT_CACHE_SLOTS - 1)];
+    while (InterlockedCompareExchange(&Entry->Lock, 1, 0) != 0)
+        ;
+    if (Entry->Map == Map)
+        Entry->Map = NULL;
+    InterlockedExchange(&Entry->Lock, 0);
+}
+
+static BOOLEAN
+UDFBuildExtentCache(IN PEXTENT_MAP Map,
+                    IN uint32 BSh,
+                    OUT uint32 AnchorIndex[4],
+                    OUT uint32 AnchorBlock[4])
+{
+    uint32 Count = 0, Blocks = 0, i, l, d, Target[4];
+
+    while ((l = Map[Count].extLength & UDF_EXTENT_LENGTH_MASK) != 0)
+    {
+        d = l >> BSh;
+        if (!d)
+            return FALSE;
+        Blocks += d;
+        Count++;
+    }
+
+    if (Count < EXT_CACHE_SLOTS)
+        return FALSE;
+
+    AnchorIndex[0] = 0;
+    AnchorBlock[0] = 0;
+    for (i = 1; i < 4; i++)
+    {
+        Target[i] = (Count * i) / 4;
+        AnchorIndex[i] = Target[i];
+    }
+
+    Blocks = 0;
+    for (i = 0; i < Count; i++)
+    {
+        if (i == Target[1])
+            AnchorBlock[1] = Blocks;
+        if (i == Target[2])
+            AnchorBlock[2] = Blocks;
+        if (i == Target[3])
+            AnchorBlock[3] = Blocks;
+        Blocks += (Map[i].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh;
+    }
+
+    return TRUE;
+}
+
 /*
     This routine converts offset in extent to Lba & returns offset in the 1st
     sector & bytes before end of block.
@@ -37,8 +108,41 @@ UDFExtentOffsetToLba(IN PVCB Vcb,
     uint32 j = 0, l, d, BSh = Vcb->SectorShift;
     uint32 Offs;
     uint32 i = 0, BOffset; // block nums
+    PEXTENT_MAP BaseExtent = Extent;
+    PUDF_EXT_CACHE_ENTRY CacheEntry;
+    uint32 AnchorIndex[4], AnchorBlock[4];
+    BOOLEAN CacheHit = FALSE;
 
     BOffset = (uint32)(Offset >> BSh);
+    CacheEntry = &g_ExtCache[((ULONG_PTR)BaseExtent >> 4) & (EXT_CACHE_SLOTS - 1)];
+
+    if (InterlockedCompareExchange(&CacheEntry->Lock, 1, 0) == 0)
+    {
+        if (CacheEntry->Map == BaseExtent)
+        {
+            RtlCopyMemory(AnchorIndex, CacheEntry->AnchorIndex, sizeof(AnchorIndex));
+            RtlCopyMemory(AnchorBlock, CacheEntry->AnchorBlock, sizeof(AnchorBlock));
+            CacheHit = TRUE;
+        }
+        InterlockedExchange(&CacheEntry->Lock, 0);
+    }
+
+    if (CacheHit)
+    {
+        uint32 a;
+
+        for (a = 1; a < 4; a++)
+        {
+            if (AnchorIndex[a] && AnchorBlock[a] <= BOffset &&
+                AnchorBlock[a] >= i)
+            {
+                j = AnchorIndex[a];
+                i = AnchorBlock[a];
+            }
+        }
+        Extent = BaseExtent + j;
+    }
+
     // scan extent table for suitable range (frag)
     ExtPrint(("ExtLen %x\n", Extent->extLength));
     while (i + (d = (l = (Extent->extLength & UDF_EXTENT_LENGTH_MASK)) >> BSh) <= BOffset)
@@ -61,6 +165,17 @@ UDFExtentOffsetToLba(IN PVCB Vcb,
         j++;    // frag index
         Extent++;
     }
+
+    if (!CacheHit && j >= EXT_CACHE_SLOTS &&
+        UDFBuildExtentCache(BaseExtent, BSh, AnchorIndex, AnchorBlock) &&
+        InterlockedCompareExchange(&CacheEntry->Lock, 1, 0) == 0)
+    {
+        RtlCopyMemory(CacheEntry->AnchorIndex, AnchorIndex, sizeof(AnchorIndex));
+        RtlCopyMemory(CacheEntry->AnchorBlock, AnchorBlock, sizeof(AnchorBlock));
+        CacheEntry->Map = BaseExtent;
+        InterlockedExchange(&CacheEntry->Lock, 0);
+    }
+
     BOffset -= i;
     Offs = (*((uint32 *)&Offset)) - (i << BSh); // offset in frag
 
