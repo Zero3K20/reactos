@@ -1714,7 +1714,8 @@ UDFFreeDloc(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
     if (!UDFReleaseDirectoryAppend(Vcb, Dloc))
         return;
     UDFAbandonDeletePrefreeDloc(Vcb, Dloc);
-    UDFCowDataDlocGone(Vcb, Dloc);
+    if (Vcb->Cow || Dloc->CowDataFrees)
+        UDFCowDataDlocGone(Vcb, Dloc);
     UDFAcquireResourceExclusive(&(Vcb->DlocResource), TRUE);
 
     if ((i = UDFFindDlocInMem(Vcb, Dloc)) != (-1))

@@ -85,6 +85,18 @@ CowForgetDirtyDloc(PVCB Vcb, PUDF_DATALOC_INFO Dloc)
     KeReleaseSpinLock(&Vcb->CowDataLock, irql);
 }
 
+static BOOLEAN
+CowHasDirtyDlocs(PVCB Vcb, PUDF_COW Cow)
+{
+    KIRQL irql;
+    BOOLEAN dirty;
+
+    KeAcquireSpinLock(&Vcb->CowDataLock, &irql);
+    dirty = Vcb->Cow == Cow && Cow->DirtyDlocCount != 0;
+    KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+    return dirty;
+}
+
 static NTSTATUS
 CowFlushDirtyDlocs(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
 {
@@ -760,7 +772,7 @@ CowThread(PVOID Context)
             break;
         if (Vcb->VcbCondition != VcbMounted ||
             FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD) ||
-            (!cow->DirtyUnits && !cow->Pending && !cow->Waiting))
+            (!cow->DirtyUnits && !CowHasDirtyDlocs(Vcb, cow) && !cow->Pending && !cow->Waiting))
             continue;
         RtlZeroMemory(&irpContext, sizeof(irpContext));
         irpContext.NodeIdentifier.NodeTypeCode = UDF_NODE_TYPE_IRP_CONTEXT;
