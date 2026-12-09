@@ -296,43 +296,60 @@ __fastcall UDFAreSectorsRelocated(IN PVCB Vcb, IN uint32 Lba, IN uint32 BlockCou
 } // end UDFAreSectorsRelocated()
 
 /*
-    This routine builds mapping for relocated extent
-    If relocation is not required (-1) will be returned
+    This routine builds a tree mapping for a relocated extent.
+    Relocated is FALSE when no relocation is required.
  */
-PEXTENT_MAP
-__fastcall UDFRelocateSectors(IN PVCB Vcb, IN uint32 Lba, IN uint32 BlockCount)
+NTSTATUS
+__fastcall UDFRelocateSectors(IN PVCB Vcb,
+                              IN uint32 Lba,
+                              IN uint32 BlockCount,
+                              OUT PBOOLEAN Relocated,
+                              OUT PUDF_EXTENT_TREE Tree)
 {
-    if (!UDFAreSectorsRelocated(Vcb, Lba, BlockCount))
-        return UDF_NO_EXTENT_MAP;
-
-    PEXTENT_MAP Extent = NULL, Extent2;
+    PUDF_EXTENT_NODE Node;
     uint32 NewLba, LastLba, j, i;
+    uint64 LogicalOffset = 0;
     EXTENT_AD locExt;
+
+    *Relocated = FALSE;
+    UDFExtentTreeInitialize(Tree);
+
+    if (!UDFAreSectorsRelocated(Vcb, Lba, BlockCount))
+        return STATUS_SUCCESS;
 
     LastLba = UDFRelocateSector(Vcb, Lba);
     for (i = 0, j = 1; i < BlockCount; i++, j++)
     {
-        // create new entry if the extent in not contigous
+        // create new entry if the extent is not contiguous
         if (((NewLba = UDFRelocateSector(Vcb, Lba + i + 1)) != (LastLba + 1)) ||
             (i == (BlockCount - 1)))
         {
             locExt.extLength = j << Vcb->SectorShift;
             locExt.extLocation = LastLba - j + 1;
-            Extent2 = UDFExtentToMapping(&locExt);
-            if (!Extent)
+
+            Node = UDFExtentTreeAllocateNode();
+            if (!Node)
+                goto AllocationFailure;
+
+            Node->LogicalOffset = LogicalOffset;
+            Node->Extent = locExt;
+            if (!UDFExtentTreeInsert(Tree, Node))
             {
-                Extent = Extent2;
+                UDFExtentTreeFreeNode(Node);
+                UDFExtentTreeDestroy(Tree);
+                return STATUS_UNSUCCESSFUL;
             }
-            else
-            {
-                Extent = UDFMergeMappings(Extent, Extent2);
-                MyFreePool__(Extent2);
-            }
-            if (!Extent)
-                return NULL;
+
+            LogicalOffset += locExt.extLength;
             j = 0;
         }
         LastLba = NewLba;
     }
-    return Extent;
+
+    *Relocated = TRUE;
+    return STATUS_SUCCESS;
+
+AllocationFailure:
+    UDFExtentTreeDestroy(Tree);
+    return STATUS_INSUFFICIENT_RESOURCES;
 } // end UDFRelocateSectors()

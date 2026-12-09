@@ -379,9 +379,13 @@ uint32 __fastcall UDFRelocateSector(IN PVCB Vcb, IN uint32 Lba);
 // check
 BOOLEAN
 __fastcall UDFAreSectorsRelocated(IN PVCB Vcb, IN uint32 Lba, IN uint32 BlockCount);
-// build mapping for relocated extent
-PEXTENT_MAP
-__fastcall UDFRelocateSectors(IN PVCB Vcb, IN uint32 Lba, IN uint32 BlockCount);
+// build tree mapping for a relocated extent
+NTSTATUS
+__fastcall UDFRelocateSectors(IN PVCB Vcb,
+                              IN uint32 Lba,
+                              IN uint32 BlockCount,
+                              OUT PBOOLEAN Relocated,
+                              OUT PUDF_EXTENT_TREE Tree);
 
 NTSTATUS
 UDFAllocAlignedRun(IN PIRP_CONTEXT IrpContext,

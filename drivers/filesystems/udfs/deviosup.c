@@ -492,27 +492,36 @@ UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
 
     uint32 BlockCount = (uint32)(AvailLength >> Vcb->SectorShift);
 
-    PEXTENT_MAP RelocExtent = UDFRelocateSectors(Vcb, Lba, BlockCount);
-    if (RelocExtent == NULL)
+    UDF_EXTENT_TREE RelocTree;
+    PUDF_EXTENT_NODE RelocNode;
+    BOOLEAN Relocated;
+    NTSTATUS Status = UDFRelocateSectors(Vcb, Lba, BlockCount, &Relocated, &RelocTree);
+    if (!NT_SUCCESS(Status))
     {
-
-        //  Allocation failure — fall back to buffered path.
+        //  Relocation failure — fall back to buffered path.
 
         *DiskOffset = 0;
         *ByteCount = 0;
         return FALSE;
     }
-    if (RelocExtent != UDF_NO_EXTENT_MAP)
+    if (Relocated)
     {
-
         //  Sectors were relocated — use the first fragment only;
         //  the caller will re-enter for subsequent fragments.
 
-        Lba = RelocExtent->extLocation;
-        AvailLength = RelocExtent->extLength;
+        RelocNode = UDFExtentTreeFirst(&RelocTree);
+        if (!RelocNode)
+        {
+            UDFExtentTreeDestroy(&RelocTree);
+            *DiskOffset = 0;
+            *ByteCount = 0;
+            return FALSE;
+        }
+        Lba = RelocNode->Extent.extLocation;
+        AvailLength = RelocNode->Extent.extLength;
         *ByteCount = (ULONG)AvailLength;
-        MyFreePool__(RelocExtent);
     }
+    UDFExtentTreeDestroy(&RelocTree);
 
     //  Fixed-packet address translation (no-op on non-FP media).
 

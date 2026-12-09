@@ -231,8 +231,9 @@ UDFReadWriteSectorsRaw(IN PIRP_CONTEXT IrpContext,
                        IN BOOLEAN IsWrite)
 {
     NTSTATUS RC = STATUS_SUCCESS;
-    PEXTENT_MAP RelocExtent;
-    PEXTENT_MAP RelocExtent_saved = NULL;
+    UDF_EXTENT_TREE RelocTree;
+    PUDF_EXTENT_NODE RelocNode;
+    BOOLEAN Relocated = FALSE;
 
     uint32 Lba = (uint32)(StartingOffset >> Vcb->SectorShift);
     uint32 BCount = ByteCount >> Vcb->SectorShift;
@@ -252,21 +253,21 @@ UDFReadWriteSectorsRaw(IN PIRP_CONTEXT IrpContext,
 
     if (IsWrite && Vcb->CDR_Mode)
     {
-        RelocExtent = UDF_NO_EXTENT_MAP;
+        UDFExtentTreeInitialize(&RelocTree);
         rLba = Vcb->NWA;
     }
     else
     {
-        RelocExtent = UDFRelocateSectors(Vcb, Lba, BCount);
-        if (!RelocExtent)
-            return STATUS_INSUFFICIENT_RESOURCES;
+        RC = UDFRelocateSectors(Vcb, Lba, BCount, &Relocated, &RelocTree);
+        if (!NT_SUCCESS(RC))
+            return RC;
         rLba = Lba;
     }
 
     _SEH2_TRY
     {
 
-        if (RelocExtent == UDF_NO_EXTENT_MAP)
+        if (!Relocated)
         {
 
             //
@@ -321,13 +322,12 @@ UDFReadWriteSectorsRaw(IN PIRP_CONTEXT IrpContext,
         //  Sectors were relocated — walk the relocation map.
         //
 
-        RelocExtent_saved = RelocExtent;
-
-        for (; RelocExtent->extLength; RelocExtent++)
+        for (RelocNode = UDFExtentTreeFirst(&RelocTree); RelocNode;
+             RelocNode = UDFExtentTreeNext(RelocNode))
         {
 
-            rLba = RelocExtent->extLocation;
-            uint32 FragLength = RelocExtent->extLength;
+            rLba = RelocNode->Extent.extLocation;
+            uint32 FragLength = RelocNode->Extent.extLength;
             uint32 FragBCount = FragLength >> Vcb->SectorShift;
 
             if (!IsWrite)
@@ -380,10 +380,7 @@ UDFReadWriteSectorsRaw(IN PIRP_CONTEXT IrpContext,
     }
     _SEH2_FINALLY
     {
-        if (RelocExtent_saved)
-        {
-            MyFreePool__(RelocExtent_saved);
-        }
+        UDFExtentTreeDestroy(&RelocTree);
     }
     _SEH2_END;
 
