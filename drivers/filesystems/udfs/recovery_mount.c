@@ -365,8 +365,8 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
         UDFPrint(("UDFS recovery: CLOSED checkpoint, no recovery required\n"));
         return STATUS_SUCCESS;
     }
-    /* Windows 7 waits for this full namespace walk before showing the disk
-     * list. Keep dirty volumes read-only there and leave recovery to a check. */
+    /* The full namespace walk can delay volume enumeration. Keep dirty volumes
+     * read-only and leave recovery to an explicit check. */
     PsGetVersion(&majorVersion, &minorVersion, NULL, NULL);
     if (majorVersion == 6 && minorVersion == 1)
     {
