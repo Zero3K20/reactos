@@ -1420,14 +1420,32 @@ CowBuildRelocatedMap(
     PEXTENT_MAP *Freed)
 {
     uint32 oldCount, newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
-    uint32 pos = 0, end = First + Count;
+    uint32 pos = 0, end = First + Count, firstIndex = 0;
     uint32 maxExtentLength = UDF_EXTENT_LENGTH_MASK & ~((1u << BSh) - 1);
+    BOOLEAN foundFirst = FALSE;
     PEXTENT_MAP res, fr;
 
     for (oldCount = 0; Old[oldCount].extLength & UDF_EXTENT_LENGTH_MASK; oldCount++)
-        ;
+    {
+        if (!foundFirst)
+        {
+            uint32 blocks = ((Old[oldCount].extLength & UDF_EXTENT_LENGTH_MASK) + (1 << BSh) - 1) >> BSh;
+            if (pos + blocks > First)
+            {
+                firstIndex = oldCount;
+                foundFirst = TRUE;
+            }
+            else
+            {
+                pos += blocks;
+            }
+        }
+    }
+    if (!foundFirst)
+        return STATUS_INTERNAL_ERROR;
     for (newCount = 0; New[newCount].extLength & UDF_EXTENT_LENGTH_MASK; newCount++)
         ;
+
     /* Existing extents, replacement extents, two boundary splits, and a terminator. */
     res = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (oldCount + newCount + 3) * sizeof(EXTENT_MAP));
     fr = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (oldCount + 1) * sizeof(EXTENT_MAP));
@@ -1440,15 +1458,32 @@ CowBuildRelocatedMap(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    for (i = 0; i < oldCount; i++)
+    if (firstIndex)
+    {
+        RtlCopyMemory(res, Old, firstIndex * sizeof(EXTENT_MAP));
+        out = firstIndex;
+    }
+
+    for (i = firstIndex; i < oldCount; i++)
     {
         uint32 bytes = Old[i].extLength & UDF_EXTENT_LENGTH_MASK;
         uint32 flags = Old[i].extLength & ~UDF_EXTENT_LENGTH_MASK;
         uint32 blocks = (bytes + (1 << BSh) - 1) >> BSh;
         uint32 s = pos, e = pos + blocks, a, b, left;
 
+        if (s >= end)
+        {
+            CowAppendMapping(res, &out, Old[i].extLocation, bytes, flags, BSh, maxExtentLength);
+            i++;
+            if (i < oldCount)
+            {
+                RtlCopyMemory(&res[out], &Old[i], (oldCount - i) * sizeof(EXTENT_MAP));
+                out += oldCount - i;
+            }
+            break;
+        }
         pos = e;
-        if (e <= First || s >= end || flags != (EXTENT_RECORDED_ALLOCATED << 30))
+        if (flags != (EXTENT_RECORDED_ALLOCATED << 30))
         {
             CowAppendMapping(res, &out, Old[i].extLocation, bytes, flags, BSh, maxExtentLength);
             continue;
@@ -1572,9 +1607,11 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         uint32 bytes = map[i].extLength & UDF_EXTENT_LENGTH_MASK;
         uint32 blocks = (bytes + Vcb->SectorSize - 1) >> BSh;
         uint32 s = pos, e = pos + blocks;
+
+        if (s >= first + count)
+            break;
         pos = e;
-        if (e <= first || s >= first + count ||
-            (map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
+        if (e <= first || (map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
             continue;
         if (!map[i].extLocation || CowInRuns(Vcb->Cow, map[i].extLocation) ||
             CowInRuns(Vcb->Cow, map[i].extLocation + blocks - 1))
