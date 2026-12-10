@@ -1625,9 +1625,22 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     first = (uint32)(Offset >> BSh);
     count = (Length + Vcb->SectorSize - 1) >> BSh;
 
+    if (dloc->CowRelocateCursor.Mapping == map && dloc->CowRelocateCursorGen == dloc->CowDataGen &&
+        first >= dloc->CowRelocateCursor.FileBlockOffset &&
+        (map[dloc->CowRelocateCursor.Index].extLength & UDF_EXTENT_LENGTH_MASK))
+    {
+        i = dloc->CowRelocateCursor.Index;
+        pos = dloc->CowRelocateCursor.FileBlockOffset;
+    }
+    else
+    {
+        i = 0;
+        pos = 0;
+    }
+
     /* How much recorded data the range covers; data kept inside the
      * metadata area (old layouts) is left alone. */
-    for (i = 0; map[i].extLength & UDF_EXTENT_LENGTH_MASK; i++)
+    for (; map[i].extLength & UDF_EXTENT_LENGTH_MASK; i++)
     {
         uint32 bytes = map[i].extLength & UDF_EXTENT_LENGTH_MASK;
         uint32 blocks = (bytes + Vcb->SectorSize - 1) >> BSh;
@@ -1689,6 +1702,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                                   &freed);
     if (!NT_SUCCESS(status))
     {
+        if (ExtentCursor)
+            RtlZeroMemory(ExtentCursor, sizeof(*ExtentCursor));
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
         return NULL;
@@ -1729,6 +1744,11 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     dloc->DataLoc.Mapping = newMap;
     MyFreePool__(map);
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
+    if (ExtentCursor)
+    {
+        dloc->CowRelocateCursor = *ExtentCursor;
+        dloc->CowRelocateCursorGen = node->Gen;
+    }
     dloc->DataLoc.Modified = TRUE;
     dloc->AllocLoc.Modified = TRUE;
     UDFCowSetDataMappingsDirty(Vcb, TRUE);

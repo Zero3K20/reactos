@@ -362,6 +362,9 @@ typedef struct _UDF_DATALOC_INFO
     struct _UDF_COW_FREE *CowDataFrees;
     volatile LONG CowDataGen;
     LONG CowDataGenBuilt;
+    /* Reuse the last relocation's map position while its generation is current. */
+    UDF_EXTENT_MAP_CURSOR CowRelocateCursor;
+    LONG CowRelocateCursorGen;
 } UDF_DATALOC_INFO;
 
 typedef UDF_DATALOC_INFO *PUDF_DATALOC_INFO;
