@@ -1916,10 +1916,12 @@ NTSTATUS
 UDFMarkAllocatedAsRecorded(IN PVCB Vcb,
                            IN int64 Offset,
                            IN uint32 Length,
+                           IN uint32 Lba,
+                           IN uint32 Index,
                            IN PEXTENT_INFO ExtInfo // Extent array
 )
 {
-    uint32 i, len, lba, sLen;
+    uint32 i = Index, len, lba = Lba, sLen;
     PEXTENT_MAP Extent = ExtInfo->Mapping; // Extent array
     PEXTENT_MAP NewExtent;
     uint32 BS = Vcb->SectorSize;
@@ -1932,14 +1934,7 @@ UDFMarkAllocatedAsRecorded(IN PVCB Vcb,
 #endif //UDF_DBG
     // I don't know what else comment can be added here.
     // Just belive that it works
-    lba = UDFExtentOffsetToLba(Vcb,
-                               ExtInfo->Mapping,
-                               (Offset & ~((int64)LBS - 1)),
-                               NULL,
-                               NULL,
-                               NULL,
-                               &i);
-    if (i == (ULONG)-1)
+    if (i == (ULONG)-1 || (Extent[i].extLength & UDF_EXTENT_LENGTH_MASK) == 0)
         return STATUS_INVALID_PARAMETER;
 #ifdef UDF_DBG
     check_size = UDFGetExtentLength(ExtInfo->Mapping);
@@ -3327,7 +3322,7 @@ UDFReadExtent(IN PIRP_CONTEXT IrpContext,
 
     PEXTENT_MAP Extent = ExtInfo->Mapping; // Extent array
     SIZE_T to_read;
-    uint32 Lba, sect_offs, flags;
+    uint32 Lba, sect_offs, flags, Index;
     uint32 index;
     NTSTATUS status;
     // prevent reading out of data space
@@ -3502,7 +3497,7 @@ UDFWriteExtent(IN PIRP_CONTEXT IrpContext,
         return STATUS_INVALID_PARAMETER;
 
     PEXTENT_MAP Extent = ExtInfo->Mapping; // Extent array
-    uint32 Lba, sect_offs, flags;
+    uint32 Lba, sect_offs, flags, Index;
     NTSTATUS status;
     SIZE_T to_write, _WrittenBytes;
     BOOLEAN reread_lba;
@@ -3516,7 +3511,7 @@ UDFWriteExtent(IN PIRP_CONTEXT IrpContext,
     while (((LONG)Length) > 0)
     {
         UDFCheckSpaceAllocation(Vcb, 0, Extent, AS_USED); // check if used
-        Lba = UDFExtentOffsetToLba(Vcb, Extent, Offset, &sect_offs, &to_write, &flags, NULL);
+        Lba = UDFExtentOffsetToLba(Vcb, Extent, Offset, &sect_offs, &to_write, &flags, &Index);
         // EOF check
         if (Lba == LBA_OUT_OF_EXTENT)
         {
@@ -3535,7 +3530,7 @@ UDFWriteExtent(IN PIRP_CONTEXT IrpContext,
                 return status;
             }
             Extent = ExtInfo->Mapping;
-            Lba = UDFExtentOffsetToLba(Vcb, Extent, Offset, &sect_offs, &to_write, &flags, NULL);
+            Lba = UDFExtentOffsetToLba(Vcb, Extent, Offset, &sect_offs, &to_write, &flags, &Index);
             already_prepared = TRUE;
         }*/
         if (flags == EXTENT_NOT_RECORDED_NOT_ALLOCATED)
@@ -3547,7 +3542,7 @@ UDFWriteExtent(IN PIRP_CONTEXT IrpContext,
                 return status;
             Extent = ExtInfo->Mapping;
             UDFCheckSpaceAllocation(Vcb, 0, Extent, AS_USED); // check if used
-            Lba = UDFExtentOffsetToLba(Vcb, Extent, Offset, &sect_offs, &to_write, &flags, NULL);
+            Lba = UDFExtentOffsetToLba(Vcb, Extent, Offset, &sect_offs, &to_write, &flags, &Index);
             if (Lba == LBA_OUT_OF_EXTENT)
             {
                 return STATUS_END_OF_FILE;
@@ -3580,7 +3575,7 @@ UDFWriteExtent(IN PIRP_CONTEXT IrpContext,
         to_write = min(to_write, Length);
         if (flags == EXTENT_NOT_RECORDED_ALLOCATED)
         {
-            if (!NT_SUCCESS(status = UDFMarkAllocatedAsRecorded(Vcb, Offset, to_write, ExtInfo)))
+            if (!NT_SUCCESS(status = UDFMarkAllocatedAsRecorded(Vcb, Offset, to_write, Lba, Index, ExtInfo)))
                 return status;
             Extent = ExtInfo->Mapping;
             UDFCheckSpaceAllocation(Vcb, 0, Extent, AS_USED); // check if used

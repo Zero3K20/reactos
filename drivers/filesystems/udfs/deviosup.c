@@ -631,7 +631,7 @@ UDFConvertToRecorded(_In_ PIRP_CONTEXT IrpContext,
     LONGLONG CurrentOffset = StartingOffset;
     ULONG Remaining = ByteCount;
 
-    uint32 SectorOff, Flags, Index;
+    uint32 SectorOff, Flags, Index, Lba;
     SIZE_T AvailLength;
     ULONG ThisByteCount;
 
@@ -640,7 +640,7 @@ UDFConvertToRecorded(_In_ PIRP_CONTEXT IrpContext,
 
         Extent = ExtInfo->Mapping;
 
-        UDFExtentOffsetToLba(Vcb, Extent, CurrentOffset, &SectorOff, &AvailLength, &Flags, &Index);
+        Lba = UDFExtentOffsetToLba(Vcb, Extent, CurrentOffset, &SectorOff, &AvailLength, &Flags, &Index);
 
         ThisByteCount = (ULONG)AvailLength;
 
@@ -667,19 +667,14 @@ UDFConvertToRecorded(_In_ PIRP_CONTEXT IrpContext,
 
             Extent = ExtInfo->Mapping;
 
-            UDFExtentOffsetToLba(Vcb,
-                                 Extent,
-                                 CurrentOffset,
-                                 &SectorOff,
-                                 &AvailLength,
-                                 &Flags,
-                                 &Index);
+            Lba = UDFExtentOffsetToLba(
+                Vcb, Extent, CurrentOffset, &SectorOff, &AvailLength, &Flags, &Index);
         }
 
         if (Flags == EXTENT_NOT_RECORDED_ALLOCATED)
         {
 
-            Status = UDFMarkAllocatedAsRecorded(Vcb, CurrentOffset, ThisByteCount, ExtInfo);
+            Status = UDFMarkAllocatedAsRecorded(Vcb, CurrentOffset, ThisByteCount, Lba, Index, ExtInfo);
 
             if (!NT_SUCCESS(Status))
             {

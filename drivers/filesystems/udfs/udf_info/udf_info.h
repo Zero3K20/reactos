@@ -503,6 +503,8 @@ NTSTATUS
 UDFMarkAllocatedAsRecorded(IN PVCB Vcb,
                            IN int64 Offset,
                            IN uint32 Length,
+                           IN uint32 Lba,
+                           IN uint32 Index,
                            IN PEXTENT_INFO ExtInfo); // Extent array
 // rebuild mapping on write attempts to Not-Alloc-Not-Rec area
 NTSTATUS
