@@ -58,6 +58,7 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
     LONGLONG OldVDL;
 
     BOOLEAN PagingIoResourceAcquired = FALSE;
+    BOOLEAN PagingIoResourceExclusive = FALSE;
     BOOLEAN MainResourceAcquired = FALSE;
     BOOLEAN VcbAcquired = FALSE;
 
@@ -768,22 +769,34 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 try_return(Status);
             }
 
-            SystemBuffer = UDFMapUserBuffer(Irp);
-            if (!SystemBuffer)
+            if (Fcb->FcbState & UDF_FCB_EMBEDDED_DATA)
             {
-                try_return(Status = STATUS_INVALID_USER_BUFFER);
+                SystemBuffer = UDFMapUserBuffer(Irp);
+                if (!SystemBuffer)
+                {
+                    try_return(Status = STATUS_INVALID_USER_BUFFER);
+                }
             }
             Fcb->NtReqFCBFlags |= UDF_NTREQ_FCB_MODIFIED;
 
-            // Acquire PagingIoResource exclusive to serialize with
-            // UDFMarkAllocatedAsRecorded which may free and replace
-            // ExtInfo->Mapping during NOT_RECORDED -> RECORDED conversion.
-            // Without this, a concurrent UDFResizeExtent (holding PagingIoResource
-            // exclusive for file extension) can use a stale Mapping pointer
-            // that was freed by our UDFMarkAllocatedAsRecorded call.
+            // Copy-on-write and embedded data modify their mappings directly.
+            // Other writes can share the paging resource until conversion is
+            // needed; UDFNonCachedIo upgrades it before changing the mapping.
             if (!PagingIoResourceAcquired)
             {
-                UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+                if (Vcb->Cow || (Fcb->FcbState & UDF_FCB_EMBEDDED_DATA))
+                {
+                    UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+                    PagingIoResourceExclusive = TRUE;
+                }
+                else
+                {
+                    UDFAcquireResource(IrpContext,
+                                       Fcb->Header.PagingIoResource,
+                                       FALSE,
+                                       AcquireShared);
+                    PagingIoResourceExclusive = FALSE;
+                }
                 PagingIoResourceAcquired = TRUE;
             }
 
@@ -825,7 +838,11 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                                                            StartingOffset,
                                                                            TruncatedLength)
                                                       : NULL;
-                    Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength);
+                    Status = UDFNonCachedIo(IrpContext,
+                                             Fcb,
+                                             StartingOffset,
+                                             TruncatedLength,
+                                             &PagingIoResourceExclusive);
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
                     /* Record the new mapping now so the next checkpoint
                      * carries it, rather than when the file is closed
@@ -860,8 +877,11 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
 
             UDFUnlockCallersBuffer(IrpContext, Irp, SystemBuffer);
 
-            ASize = UDFGetFileAllocationSize(Vcb, Fcb->FileInfo);
-            UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo, &ASize);
+            if (FileSizesChanged)
+            {
+                ASize = UDFGetFileAllocationSize(Vcb, Fcb->FileInfo);
+                UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo, &ASize);
+            }
 
             try_return(Status);
         }

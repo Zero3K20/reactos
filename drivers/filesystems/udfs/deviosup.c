@@ -106,7 +106,8 @@ NTSTATUS
 UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
                _In_ PFCB Fcb,
                _In_ LONGLONG StartingOffset,
-               _In_ ULONG ByteCount)
+               _In_ ULONG ByteCount,
+               _Inout_opt_ PBOOLEAN PagingIoResourceExclusive)
 {
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -125,6 +126,7 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
     BOOLEAN FlushIoBuffers = FALSE;
     BOOLEAN FirstPass = TRUE;
     BOOLEAN IsWrite = (IrpContext->MajorFunction == IRP_MJ_WRITE);
+    BOOLEAN Wait = BooleanFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
 
     //  Validate preconditions.
 
@@ -176,14 +178,6 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
 
     ASSERT(ExtInfo->Offset == 0 && ExtInfo->Mapping != NULL);
 
-    //  Get the mapped system address for the user buffer.
-
-    UserBuffer = UDFMapUserBuffer(IrpContext->Irp);
-    if (!UserBuffer)
-    {
-        return STATUS_INVALID_USER_BUFFER;
-    }
-
     //  Make sure IrpContext->Vcb is set for the lower-level routines.
 
     PVCB Vcb = Fcb->Vcb;
@@ -204,6 +198,7 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
         LONGLONG DiskOffset;
         ULONG CurrentByteCount;
 
+    RescanWriteExtents:
         while (ScanRemaining != 0)
         {
 
@@ -246,6 +241,19 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
 
             ASSERT(!UdfSectorOffset(Vcb, ByteCount));
 
+            if (PagingIoResourceExclusive && !*PagingIoResourceExclusive)
+            {
+                UDFReleasePagingIo(IrpContext, Fcb);
+                UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+                *PagingIoResourceExclusive = TRUE;
+
+                ScanOffset = StartingOffset;
+                ScanRemaining = ByteCount;
+                ScanUserOffset = 0;
+                NeedConversion = FALSE;
+                goto RescanWriteExtents;
+            }
+
             Status = UDFConvertToRecorded(IrpContext, Fcb, StartingOffset, ByteCount);
 
             if (!NT_SUCCESS(Status))
@@ -255,12 +263,46 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
         }
     }
 
-    //  The caller must have set up the IoContext before calling us.
-    //  (Stack-allocated for sync, pool-allocated for async.)
-
-    BOOLEAN Wait = BooleanFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
+    //  A single aligned recorded run can use the original IRP and MDL
+    //  directly.  It needs no system mapping of the caller's buffer.
 
     ASSERT(IrpContext->IoContext != NULL);
+
+    if (IsWrite)
+    {
+        LONGLONG DiskOffset;
+        ULONG CurrentByteCount;
+
+        if (UDFLookupAllocation(IrpContext,
+                                Fcb,
+                                StartingOffset,
+                                &DiskOffset,
+                                &CurrentByteCount) &&
+            CurrentByteCount >= ByteCount && !UdfSectorOffset(Vcb, DiskOffset) &&
+            !UdfSectorOffset(Vcb, ByteCount))
+        {
+            UDFSingleAsync(IrpContext, DiskOffset, ByteCount);
+            if (Wait)
+            {
+                UDFWaitSync(IrpContext);
+                return IrpContext->Irp->IoStatus.Status;
+            }
+
+            ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_ALLOC_IO);
+            return STATUS_PENDING;
+        }
+    }
+
+    //  Multi-run, sparse, and unaligned I/O can access the buffer on the CPU.
+
+    UserBuffer = UDFMapUserBuffer(IrpContext->Irp);
+    if (!UserBuffer)
+    {
+        return STATUS_INVALID_USER_BUFFER;
+    }
+
+    //  The caller must have set up the IoContext before calling us.
+    //  (Stack-allocated for sync, pool-allocated for async.)
 
     _SEH2_TRY
     {
@@ -1483,7 +1525,7 @@ UDFPagingFileIo(_In_ PIRP_CONTEXT IrpContext,
     IrpContext->IoContext = &ioContext;
     ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_ALLOC_IO);
     SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
-    status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, ByteCount);
+    status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, ByteCount, NULL);
     IrpContext->IoContext = NULL;
     return status;
 }
