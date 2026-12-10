@@ -733,6 +733,15 @@ KeInsertQueueDpc(IN PKDPC Dpc,
     BOOLEAN DpcConfigured = FALSE, DpcInserted = FALSE;
     ASSERT_DPC(Dpc);
 
+    /*
+     * Avoid raising IRQL and taking the DPC lock if this DPC is already
+     * queued. The check under the lock below still handles concurrent inserts.
+     */
+    if (InterlockedCompareExchangePointer(&Dpc->DpcData, NULL, NULL))
+    {
+        return FALSE;
+    }
+
     /* Check IRQL and Raise it to HIGH_LEVEL */
     KeRaiseIrql(HIGH_LEVEL, &OldIrql);
     CurrentPrcb = KeGetCurrentPrcb();
