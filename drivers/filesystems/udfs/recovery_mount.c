@@ -297,6 +297,7 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
     uint8_t integrityType;
     UDF_TIME_STAMP timestamp;
     LONGLONG now;
+    ULONG majorVersion, minorVersion;
 #if defined(UDF_DBG) && defined(USE_KD_PRINT)
     UDFS_RECOVERY_PHASE phase;
 #endif
@@ -364,6 +365,16 @@ UDFRecoverDirtyVolumeBeforeLoad(PIRP_CONTEXT IrpContext, PVCB Vcb)
         UDFPrint(("UDFS recovery: CLOSED checkpoint, no recovery required\n"));
         return STATUS_SUCCESS;
     }
+    /* Windows 7 waits for this full namespace walk before showing the disk
+     * list. Keep dirty volumes read-only there and leave recovery to a check. */
+    PsGetVersion(&majorVersion, &minorVersion, NULL, NULL);
+    if (majorVersion == 6 && minorVersion == 1)
+    {
+        Vcb->VcbState |= VCB_STATE_VOLUME_READ_ONLY;
+        UDFPrint(("UDFS recovery: deferred on Windows 7 until an explicit volume check\n"));
+        return STATUS_SUCCESS;
+    }
+
     /* A dirty write-protected device remains available through the existing
      * read-only policy. Do not turn an optional repair into a mount failure. */
     if (UDFPerformDevIoCtrl(IOCTL_DISK_IS_WRITABLE, io.Target, NULL, 0, NULL, 0, TRUE, NULL) ==
