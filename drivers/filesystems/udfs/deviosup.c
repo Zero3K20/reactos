@@ -114,7 +114,7 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
     ULONG RunCount = 0;
     ULONG CleanupRunCount = 0;
 
-    PVOID UserBuffer;
+    PVOID UserBuffer = NULL;
     ULONG UserBufferOffset = 0;
     LONGLONG CurrentOffset = StartingOffset;
     ULONG RemainingByteCount;
@@ -175,14 +175,6 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
     //  reaching this point.  Assert that we have a real disk mapping.
 
     ASSERT(ExtInfo->Offset == 0 && ExtInfo->Mapping != NULL);
-
-    //  Get the mapped system address for the user buffer.
-
-    UserBuffer = UDFMapUserBuffer(IrpContext->Irp);
-    if (!UserBuffer)
-    {
-        return STATUS_INVALID_USER_BUFFER;
-    }
 
     //  Make sure IrpContext->Vcb is set for the lower-level routines.
 
@@ -382,7 +374,10 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
 
             RemainingByteCount -= ThisByteCount;
             CurrentOffset += ThisByteCount;
-            UserBuffer = Add2Ptr(UserBuffer, ThisByteCount, PVOID);
+            if (UserBuffer != NULL)
+            {
+                UserBuffer = Add2Ptr(UserBuffer, ThisByteCount, PVOID);
+            }
             UserBufferOffset += ThisByteCount;
 
             FirstPass = FALSE;
@@ -680,8 +675,6 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
 
         *RunCount += 1;
 
-        ThisIoRun->UserBuffer = CurrentUserBuffer;
-
         //
         //  Map the current file offset to a disk offset.
         //
@@ -714,6 +707,20 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
 
             *RunCount -= 1;
 
+            if (UserBuffer == NULL)
+            {
+                UserBuffer = UDFMapUserBuffer(Irp);
+                if (UserBuffer == NULL)
+                {
+                    ExRaiseStatus(STATUS_INVALID_USER_BUFFER);
+                }
+
+                CurrentUserBuffer =
+                    Add2Ptr(UserBuffer, CurrentUserBufferOffset - UserBufferOffset, PVOID);
+                ScratchUserBuffer =
+                    Add2Ptr(UserBuffer, ScratchUserBufferOffset - UserBufferOffset, PVOID);
+            }
+
             RtlZeroMemory(CurrentUserBuffer, CurrentByteCount);
             *SparseRuns = TRUE;
 
@@ -733,6 +740,22 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
                  UdfSectorOffset(Vcb, CurrentUserBufferOffset) ||
                  (UdfSectorOffset(Vcb, CurrentByteCount) && CurrentByteCount < UdfSectorSize(Vcb)))
         {
+
+            if (UserBuffer == NULL)
+            {
+                UserBuffer = UDFMapUserBuffer(Irp);
+                if (UserBuffer == NULL)
+                {
+                    ExRaiseStatus(STATUS_INVALID_USER_BUFFER);
+                }
+
+                CurrentUserBuffer =
+                    Add2Ptr(UserBuffer, CurrentUserBufferOffset - UserBufferOffset, PVOID);
+                ScratchUserBuffer =
+                    Add2Ptr(UserBuffer, ScratchUserBufferOffset - UserBufferOffset, PVOID);
+            }
+
+            ThisIoRun->UserBuffer = CurrentUserBuffer;
 
             //
             //  Unaligned I/O requires synchronous operation.
@@ -825,7 +848,10 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
             ThisIoRun->TransferVirtualAddress =
                 Add2Ptr(Irp->UserBuffer, CurrentUserBufferOffset, PVOID);
 
-            ScratchUserBuffer = Add2Ptr(CurrentUserBuffer, CurrentByteCount, PVOID);
+            if (UserBuffer != NULL)
+            {
+                ScratchUserBuffer = Add2Ptr(CurrentUserBuffer, CurrentByteCount, PVOID);
+            }
             ScratchUserBufferOffset += CurrentByteCount;
         }
 
@@ -843,7 +869,10 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
         }
 
         ThisIoRun = IoRuns + *RunCount;
-        CurrentUserBuffer = Add2Ptr(CurrentUserBuffer, CurrentByteCount, PVOID);
+        if (UserBuffer != NULL)
+        {
+            CurrentUserBuffer = Add2Ptr(CurrentUserBuffer, CurrentByteCount, PVOID);
+        }
         CurrentUserBufferOffset += CurrentByteCount;
         CurrentFileOffset += CurrentByteCount;
     }
