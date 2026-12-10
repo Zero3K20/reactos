@@ -1020,7 +1020,11 @@ retry_after_growth:
                                                    : STATUS_SUCCESS;
         UDFReleaseResource(&(Vcb->MetadataGrowResource));
         if (!NT_SUCCESS(status))
+        {
+            if (status == STATUS_CANT_WAIT && CanRetryCow)
+                *CanRetryCow = TRUE;
             return STATUS_DISK_FULL;
+        }
         goto retry_after_growth;
     }
     if (!growthAttempted)
@@ -1044,9 +1048,12 @@ retry_after_growth:
          * so copy-on-write steps aside and starts again afterwards. */
         {
             BOOLEAN cowWasOn = Vcb->Cow != NULL;
-            if (cowWasOn && !NT_SUCCESS(UDFCowStop(IrpContext, Vcb)))
+            NTSTATUS cowStatus = cowWasOn ? UDFCowStop(IrpContext, Vcb) : STATUS_SUCCESS;
+            if (!NT_SUCCESS(cowStatus))
             {
                 UDFReleaseResource(&(Vcb->MetadataGrowResource));
+                if (cowStatus == STATUS_CANT_WAIT && CanRetryCow)
+                    *CanRetryCow = TRUE;
                 return STATUS_DISK_FULL;
             }
             status = UDFGrowMetadataFile(IrpContext, Vcb, blocks);
@@ -1985,7 +1992,8 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
                     IN uint32 SearchStart,
                     IN uint32 SearchLim, // NOT included
                     OUT PEXTENT_INFO ExtInfo,
-                    IN uint8 AllocFlags
+                    IN uint8 AllocFlags,
+                    OUT PBOOLEAN CanRetryCow
 #ifdef UDF_TRACK_ALLOC_FREE_EXTENT
                     ,
                     IN uint32 src,
@@ -1998,6 +2006,9 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
     uint32 len, LBS, BSh, blen;
     uint32 dataHint;
     BOOLEAN feLocality = (AllocFlags & EXTENT_FLAG_FE_LOCALITY) != 0;
+
+    if (CanRetryCow)
+        *CanRetryCow = FALSE;
 
     if (Vcb->MetadataFileInfo && SearchStart == UDFPartStart(Vcb, Vcb->MetadataRef) &&
         SearchLim == UDFPartEnd(Vcb, Vcb->MetadataRef))

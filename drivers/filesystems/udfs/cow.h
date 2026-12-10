@@ -119,6 +119,12 @@ UDFCowTeardown(IN PVCB Vcb);
 NTSTATUS
 UDFCowCheckpoint(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN ApplyAllFrees);
 
+LONG
+UDFCowDataMappingsDirty(IN PVCB Vcb);
+
+VOID
+UDFCowSetDataMappingsDirty(IN PVCB Vcb, IN BOOLEAN Dirty);
+
 BOOLEAN
 UDFCowIo(IN PIRP_CONTEXT IrpContext,
          IN PVCB Vcb,
@@ -136,7 +142,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN struct FCB *Fcb,
                    IN LONGLONG Offset,
-                   IN ULONG Length);
+                   IN ULONG Length,
+                   OUT PNTSTATUS RelocationStatus);
 
 VOID
 UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old);

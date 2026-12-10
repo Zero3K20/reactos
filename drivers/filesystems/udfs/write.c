@@ -832,12 +832,18 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 /* File data copy-on-write: put recorded data being
                  * overwritten in new blocks (cow.c). */
                 {
-                    PUDF_COW_FREE Replaced = Vcb->Cow ? UDFCowRelocateData(IrpContext,
-                                                                           Vcb,
-                                                                           Fcb,
-                                                                           StartingOffset,
-                                                                           TruncatedLength)
-                                                      : NULL;
+                    NTSTATUS RelocationStatus = STATUS_SUCCESS;
+                    PUDF_COW_FREE Replaced = UDFCowRelocateData(IrpContext,
+                                                                Vcb,
+                                                                Fcb,
+                                                                StartingOffset,
+                                                                TruncatedLength,
+                                                                &RelocationStatus);
+                    if (!NT_SUCCESS(RelocationStatus))
+                    {
+                        IrpContext->IoContext = NULL;
+                        try_return(Status = STATUS_PENDING);
+                    }
                     Status = UDFNonCachedIo(IrpContext,
                                              Fcb,
                                              StartingOffset,
@@ -872,12 +878,12 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                             }
                             else
                             {
-                                InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 1);
+                                UDFCowSetDataMappingsDirty(Vcb, TRUE);
                             }
                             KeLeaveCriticalRegion();
                             if (!NT_SUCCESS(FlushStatus))
                             {
-                                InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 1);
+                                UDFCowSetDataMappingsDirty(Vcb, TRUE);
                                 Status = FlushStatus;
                             }
                         }
@@ -885,7 +891,7 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                         {
                             /* Defer ordinary and failed writes to the
                              * checkpoint's dirty-file writeback pass. */
-                            InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 1);
+                            UDFCowSetDataMappingsDirty(Vcb, TRUE);
                         }
                     }
                 }

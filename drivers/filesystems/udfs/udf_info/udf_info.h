@@ -342,7 +342,8 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
                     IN uint32 SearchStart,
                     IN uint32 SearchLim,
                     OUT PEXTENT_INFO Extent,
-                    IN uint8 AllocFlags
+                    IN uint8 AllocFlags,
+                    OUT PBOOLEAN CanRetryCow
 #ifdef UDF_TRACK_ALLOC_FREE_EXTENT
                     ,
                     IN uint32 src,
@@ -352,9 +353,14 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
 
 #ifdef UDF_TRACK_ALLOC_FREE_EXTENT
 #define UDFAllocFreeExtent(v, l, ss, sl, e, af)                                                    \
-    UDFAllocFreeExtent_(v, l, ss, sl, e, af, UDF_BUG_CHECK_ID, __LINE__)
+    UDFAllocFreeExtent_(v, l, ss, sl, e, af, NULL, UDF_BUG_CHECK_ID, __LINE__)
+#define UDFAllocFreeExtentEx(v, l, ss, sl, e, af, r)                                                \
+    UDFAllocFreeExtent_(v, l, ss, sl, e, af, r, UDF_BUG_CHECK_ID, __LINE__)
 #else //UDF_TRACK_ALLOC_FREE_EXTENT
-#define UDFAllocFreeExtent(c, v, l, ss, sl, e, af) UDFAllocFreeExtent_(c, v, l, ss, sl, e, af)
+#define UDFAllocFreeExtent(c, v, l, ss, sl, e, af)                                                  \
+    UDFAllocFreeExtent_(c, v, l, ss, sl, e, af, NULL)
+#define UDFAllocFreeExtentEx(c, v, l, ss, sl, e, af, r)                                             \
+    UDFAllocFreeExtent_(c, v, l, ss, sl, e, af, r)
 #endif //UDF_TRACK_ALLOC_FREE_EXTENT
 //
 

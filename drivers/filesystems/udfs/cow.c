@@ -32,6 +32,27 @@ CowUnlock(PVCB Vcb)
     KeLeaveCriticalRegion();
 }
 
+LONG
+UDFCowDataMappingsDirty(IN PVCB Vcb)
+{
+    LONG dirty = 0;
+
+    CowLock(Vcb, FALSE);
+    if (Vcb->Cow)
+        dirty = InterlockedCompareExchange(&Vcb->Cow->DataMappingsDirty, 0, 0);
+    CowUnlock(Vcb);
+    return dirty;
+}
+
+VOID
+UDFCowSetDataMappingsDirty(IN PVCB Vcb, IN BOOLEAN Dirty)
+{
+    CowLock(Vcb, FALSE);
+    if (Vcb->Cow)
+        InterlockedExchange(&Vcb->Cow->DataMappingsDirty, Dirty);
+    CowUnlock(Vcb);
+}
+
 static __inline BOOLEAN
 CowStale(PUDF_COW Cow, uint32 Unit)
 {
@@ -1271,12 +1292,12 @@ UDFCowStop(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         return STATUS_CANT_WAIT;
     /* Widening or stopping COW must not commit allocation metadata while
      * a relocated file mapping is still absent from its File Entry. */
-    if (InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0))
+    if (UDFCowDataMappingsDirty(Vcb))
         return STATUS_CANT_WAIT;
     CowStopThread(cow);
 
     /* A paging write can relocate data while the thread is stopping. */
-    if (InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0))
+    if (UDFCowDataMappingsDirty(Vcb))
     {
         CowStartThread(Vcb, cow);
         return STATUS_CANT_WAIT;
@@ -1313,6 +1334,13 @@ UDFCowStop(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
 
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
     CowLock(Vcb, TRUE);
+    if (InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0))
+    {
+        CowUnlock(Vcb);
+        UDFReleaseResource(&(Vcb->BitMapResource1));
+        CowStartThread(Vcb, cow);
+        return STATUS_CANT_WAIT;
+    }
     Vcb->Cow = NULL;
     CowUnlock(Vcb);
     all = CowJoin(cow->Waiting, cow->Pending);
@@ -1462,7 +1490,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN PFCB Fcb,
                    IN LONGLONG Offset,
-                   IN ULONG Length)
+                   IN ULONG Length,
+                   OUT PNTSTATUS RelocationStatus)
 {
     PUDF_DATALOC_INFO dloc;
     PEXTENT_MAP map, newMap = NULL, freed = NULL;
@@ -1470,9 +1499,19 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     PUDF_COW_FREE node;
     uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
     NTSTATUS status;
+    BOOLEAN canRetryCow = FALSE;
 
-    if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
+    if (RelocationStatus)
+        *RelocationStatus = STATUS_SUCCESS;
+
+    if (!Length || (Offset & (Vcb->SectorSize - 1)))
         return NULL;
+    CowLock(Vcb, FALSE);
+    if (!CowDataEligible(Vcb, Fcb))
+    {
+        CowUnlock(Vcb);
+        return NULL;
+    }
     dloc = Fcb->FileInfo->Dloc;
     map = dloc->DataLoc.Mapping;
     first = (uint32)(Offset >> BSh);
@@ -1491,22 +1530,29 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             continue;
         if (!map[i].extLocation || CowInRuns(Vcb->Cow, map[i].extLocation) ||
             CowInRuns(Vcb->Cow, map[i].extLocation + blocks - 1))
+        {
+            CowUnlock(Vcb);
             return NULL;
+        }
         need += min(e, first + count) - max(s, first);
     }
+    CowUnlock(Vcb);
     if (!need)
         return NULL;
 
     ref = Vcb->MetadataPhysRef;
-    status = UDFAllocFreeExtent(IrpContext,
-                                Vcb,
-                                ((int64)need) << BSh,
-                                UDFPartStart(Vcb, ref),
-                                UDFPartEnd(Vcb, ref),
-                                &alloc,
-                                dloc->DataLoc.Flags);
+    status = UDFAllocFreeExtentEx(IrpContext,
+                                  Vcb,
+                                  ((int64)need) << BSh,
+                                  UDFPartStart(Vcb, ref),
+                                  UDFPartEnd(Vcb, ref),
+                                  &alloc,
+                                  dloc->DataLoc.Flags,
+                                  &canRetryCow);
     if (!NT_SUCCESS(status) || !alloc.Mapping)
     {
+        if (canRetryCow && RelocationStatus)
+            *RelocationStatus = STATUS_CANT_WAIT;
         if (alloc.Mapping)
             MyFreePool__(alloc.Mapping);
         return NULL; // no room for a copy: write in place
@@ -1535,6 +1581,18 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     MyFreePool__(freed);
     MyFreePool__(alloc.Mapping);
 
+    /* Keep stopping/checkpointing from racing the mapping replacement and
+     * the file-entry writeback that records it. */
+    CowLock(Vcb, FALSE);
+    if (Vcb->Cow)
+    {
+        InterlockedExchangeAdd((PLONG)&Vcb->Cow->DataBlocksMoved, (LONG)need);
+        InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 1);
+    }
+    CowUnlock(Vcb);
+
+    UDFCowSetDataMappingsDirty(Vcb, TRUE);
+
     /* Switch the mapping; the new generation makes the next file entry
      * flush rebuild its allocation descriptors. */
     dloc->DataLoc.Mapping = newMap;
@@ -1543,20 +1601,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
     dloc->DataLoc.Modified = TRUE;
     dloc->AllocLoc.Modified = TRUE;
-    if (Vcb->Cow)
-    {
-        BOOLEAN WriteThrough = IrpContext &&
-                               FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH);
-        if (IrpContext && IrpContext->Irp)
-        {
-            PFILE_OBJECT FileObject =
-                IoGetCurrentIrpStackLocation(IrpContext->Irp)->FileObject;
-            WriteThrough |= FileObject && FlagOn(FileObject->Flags, FO_WRITE_THROUGH);
-        }
-        Vcb->Cow->DataBlocksMoved += need;
-        if (!WriteThrough)
-            InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 1);
-    }
+    UDFCowSetDataMappingsDirty(Vcb, TRUE);
     return node;
 }
 
