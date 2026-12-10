@@ -124,6 +124,9 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
     BOOLEAN SparseRuns;
     BOOLEAN FlushIoBuffers = FALSE;
     BOOLEAN FirstPass = TRUE;
+    BOOLEAN CachedSingleRun = FALSE;
+    LONGLONG CachedDiskOffset = 0;
+    ULONG CachedByteCount = 0;
     BOOLEAN IsWrite = (IrpContext->MajorFunction == IRP_MJ_WRITE);
 
     //  Validate preconditions.
@@ -192,6 +195,7 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
         LONGLONG ScanOffset = StartingOffset;
         ULONG ScanRemaining = ByteCount;
         ULONG ScanUserOffset = 0;
+        ULONG ScanRunCount = 0;
         BOOLEAN NeedConversion = FALSE;
         LONGLONG DiskOffset;
         ULONG CurrentByteCount;
@@ -224,10 +228,16 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
             else
             {
                 ASSERT(!UdfSectorOffset(Vcb, DiskOffset));
+                if (ScanRunCount == 0 && CurrentByteCount == ScanRemaining)
+                {
+                    CachedDiskOffset = DiskOffset;
+                    CachedByteCount = CurrentByteCount;
+                }
             }
 
             ASSERT(!UdfSectorOffset(Vcb, ScanUserOffset));
 
+            ScanRunCount++;
             ScanRemaining -= CurrentByteCount;
             ScanOffset += CurrentByteCount;
             ScanUserOffset += CurrentByteCount;
@@ -244,6 +254,11 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
             {
                 return Status;
             }
+        }
+        else if (ScanRunCount == 1 && CachedByteCount == ByteCount &&
+                 !UdfSectorOffset(Vcb, CachedDiskOffset) && !UdfSectorOffset(Vcb, ByteCount))
+        {
+            CachedSingleRun = TRUE;
         }
     }
 
@@ -270,17 +285,35 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
             //  Build the next batch of I/O runs from extent mapping.
             //
 
-            Unaligned = UDFPrepareBuffers(IrpContext,
-                                          IrpContext->Irp,
-                                          Fcb,
-                                          UserBuffer,
-                                          UserBufferOffset,
-                                          CurrentOffset,
-                                          RemainingByteCount,
-                                          IoRuns,
-                                          &CleanupRunCount,
-                                          &ThisByteCount,
-                                          &SparseRuns);
+            //  Reuse the pre-scan mapping for a single aligned write run.
+            if (CachedSingleRun && FirstPass)
+            {
+                IoRuns[0].DiskOffset = CachedDiskOffset;
+                IoRuns[0].DiskByteCount = CachedByteCount;
+                IoRuns[0].TransferBuffer = UserBuffer;
+                IoRuns[0].TransferMdl = IrpContext->Irp->MdlAddress;
+                IoRuns[0].TransferVirtualAddress =
+                    Add2Ptr(IrpContext->Irp->UserBuffer, UserBufferOffset, PVOID);
+                CleanupRunCount = 1;
+                ThisByteCount = CachedByteCount;
+                Unaligned = FALSE;
+                SparseRuns = FALSE;
+                CachedSingleRun = FALSE;
+            }
+            else
+            {
+                Unaligned = UDFPrepareBuffers(IrpContext,
+                                              IrpContext->Irp,
+                                              Fcb,
+                                              UserBuffer,
+                                              UserBufferOffset,
+                                              CurrentOffset,
+                                              RemainingByteCount,
+                                              IoRuns,
+                                              &CleanupRunCount,
+                                              &ThisByteCount,
+                                              &SparseRuns);
+            }
 
             RunCount = CleanupRunCount;
 
