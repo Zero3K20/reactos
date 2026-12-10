@@ -1374,29 +1374,61 @@ UDFCowTeardown(IN PVCB Vcb)
  * File data copy-on-write.
  */
 
+static VOID
+CowAppendMapping(
+    PEXTENT_MAP Mapping,
+    uint32 *Count,
+    uint32 Location,
+    uint32 Length,
+    uint32 Flags,
+    uint32 BSh,
+    uint32 MaxExtentLength)
+{
+    if (*Count)
+    {
+        PEXTENT_MAP previous = &Mapping[*Count - 1];
+        uint32 previousLength = previous->extLength & UDF_EXTENT_LENGTH_MASK;
+        uint32 type = Flags >> 30;
+
+        if ((previous->extLength >> 30) == type &&
+            ((Location == previous->extLocation + (previousLength >> BSh)) ||
+             (!Location && !previous->extLocation && type == EXTENT_NOT_RECORDED_NOT_ALLOCATED)) &&
+            previousLength + Length <= MaxExtentLength)
+        {
+            previous->extLength += Length;
+            return;
+        }
+    }
+
+    Mapping[*Count].extLocation = Location;
+    Mapping[*Count].extLength = Length | Flags;
+    (*Count)++;
+}
+
 /* Rebuild Old so the recorded blocks of [First, First + Count) come from
  * New, in order. Freed receives the old blocks that were replaced. Both
  * outputs are terminated mappings allocated here. Pure, so it can be
  * tested on the host. */
 static NTSTATUS
-CowBuildRelocatedMap(PEXTENT_MAP Old,
-                     uint32 First,
-                     uint32 Count,
-                     PEXTENT_MAP New,
-                     uint32 BSh,
-                     PEXTENT_MAP *Result,
-                     PEXTENT_MAP *Freed)
+CowBuildRelocatedMap(
+    PEXTENT_MAP Old,
+    uint32 First,
+    uint32 Count,
+    PEXTENT_MAP New,
+    uint32 BSh,
+    PEXTENT_MAP *Result,
+    PEXTENT_MAP *Freed)
 {
     uint32 oldCount, newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
     uint32 pos = 0, end = First + Count;
+    uint32 maxExtentLength = UDF_EXTENT_LENGTH_MASK & ~((1u << BSh) - 1);
     PEXTENT_MAP res, fr;
 
     for (oldCount = 0; Old[oldCount].extLength & UDF_EXTENT_LENGTH_MASK; oldCount++)
         ;
     for (newCount = 0; New[newCount].extLength & UDF_EXTENT_LENGTH_MASK; newCount++)
         ;
-    res = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool,
-                                        (3 * oldCount + newCount + 4) * sizeof(EXTENT_MAP));
+    res = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (oldCount + newCount + 3) * sizeof(EXTENT_MAP));
     fr = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (oldCount + 1) * sizeof(EXTENT_MAP));
     if (!res || !fr)
     {
@@ -1417,15 +1449,14 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
         pos = e;
         if (e <= First || s >= end || flags != (EXTENT_RECORDED_ALLOCATED << 30))
         {
-            res[out++] = Old[i];
+            CowAppendMapping(res, &out, Old[i].extLocation, bytes, flags, BSh, maxExtentLength);
             continue;
         }
         a = max(s, First);
         b = min(e, end);
         if (a > s)
         {
-            res[out].extLocation = Old[i].extLocation;
-            res[out++].extLength = ((a - s) << BSh) | flags;
+            CowAppendMapping(res, &out, Old[i].extLocation, (a - s) << BSh, flags, BSh, maxExtentLength);
         }
         fr[freed].extLocation = Old[i].extLocation + (a - s);
         fr[freed++].extLength = (b - a) << BSh;
@@ -1436,8 +1467,8 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
             uint32 have = ((New[nr].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh) - nrUsed;
             uint32 take = min(have << BSh, left);
             uint32 used = (take + (1 << BSh) - 1) >> BSh;
-            res[out].extLocation = New[nr].extLocation + nrUsed;
-            res[out++].extLength = take; // recorded
+            CowAppendMapping(
+                res, &out, New[nr].extLocation + nrUsed, take, EXTENT_RECORDED_ALLOCATED << 30, BSh, maxExtentLength);
             nrUsed += used;
             left -= take;
             if (nrUsed == ((New[nr].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh))
@@ -1448,8 +1479,8 @@ CowBuildRelocatedMap(PEXTENT_MAP Old,
         }
         if (b < e)
         {
-            res[out].extLocation = Old[i].extLocation + (b - s);
-            res[out++].extLength = (bytes - ((b - s) << BSh)) | flags;
+            CowAppendMapping(
+                res, &out, Old[i].extLocation + (b - s), bytes - ((b - s) << BSh), flags, BSh, maxExtentLength);
         }
     }
     /* keep whatever follows the terminator (location of the last entry) */
@@ -1597,7 +1628,6 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
      * flush rebuild its allocation descriptors. */
     dloc->DataLoc.Mapping = newMap;
     MyFreePool__(map);
-    UDFPackMapping(Vcb, &dloc->DataLoc);
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
     dloc->DataLoc.Modified = TRUE;
     dloc->AllocLoc.Modified = TRUE;
