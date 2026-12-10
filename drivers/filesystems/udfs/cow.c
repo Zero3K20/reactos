@@ -1416,32 +1416,18 @@ CowBuildRelocatedMap(
     uint32 Count,
     PEXTENT_MAP New,
     uint32 BSh,
+    uint32 OldCount,
+    uint32 FirstIndex,
+    uint32 FirstPosition,
     PEXTENT_MAP *Result,
     PEXTENT_MAP *Freed)
 {
-    uint32 oldCount, newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
-    uint32 pos = 0, end = First + Count, firstIndex = 0;
+    uint32 oldCount = OldCount, newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
+    uint32 pos = FirstPosition, end = First + Count;
     uint32 maxExtentLength = UDF_EXTENT_LENGTH_MASK & ~((1u << BSh) - 1);
-    BOOLEAN foundFirst = FALSE;
     PEXTENT_MAP res, fr;
 
-    for (oldCount = 0; Old[oldCount].extLength & UDF_EXTENT_LENGTH_MASK; oldCount++)
-    {
-        if (!foundFirst)
-        {
-            uint32 blocks = ((Old[oldCount].extLength & UDF_EXTENT_LENGTH_MASK) + (1 << BSh) - 1) >> BSh;
-            if (pos + blocks > First)
-            {
-                firstIndex = oldCount;
-                foundFirst = TRUE;
-            }
-            else
-            {
-                pos += blocks;
-            }
-        }
-    }
-    if (!foundFirst)
+    if (FirstIndex >= oldCount)
         return STATUS_INTERNAL_ERROR;
     for (newCount = 0; New[newCount].extLength & UDF_EXTENT_LENGTH_MASK; newCount++)
         ;
@@ -1458,13 +1444,13 @@ CowBuildRelocatedMap(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    if (firstIndex)
+    if (FirstIndex)
     {
-        RtlCopyMemory(res, Old, firstIndex * sizeof(EXTENT_MAP));
-        out = firstIndex;
+        RtlCopyMemory(res, Old, FirstIndex * sizeof(EXTENT_MAP));
+        out = FirstIndex;
     }
 
-    for (i = firstIndex; i < oldCount; i++)
+    for (i = FirstIndex; i < oldCount; i++)
     {
         uint32 bytes = Old[i].extLength & UDF_EXTENT_LENGTH_MASK;
         uint32 flags = Old[i].extLength & ~UDF_EXTENT_LENGTH_MASK;
@@ -1580,9 +1566,10 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     PEXTENT_MAP map, newMap = NULL, freed = NULL;
     EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
-    uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
+    uint32 first, count, need = 0, pos = 0, i, n, ref, oldCount, firstIndex = 0, firstPos = 0;
+    uint32 BSh = Vcb->SectorShift;
     NTSTATUS status;
-    BOOLEAN canRetryCow = FALSE;
+    BOOLEAN canRetryCow = FALSE, foundFirst = FALSE;
 
     if (RelocationStatus)
         *RelocationStatus = STATUS_SUCCESS;
@@ -1610,6 +1597,12 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
 
         if (s >= first + count)
             break;
+        if (!foundFirst && e > first)
+        {
+            firstIndex = i;
+            firstPos = s;
+            foundFirst = TRUE;
+        }
         pos = e;
         if (e <= first || (map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
             continue;
@@ -1624,6 +1617,9 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     CowUnlock(Vcb);
     if (!need)
         return NULL;
+
+    for (oldCount = i; map[oldCount].extLength & UDF_EXTENT_LENGTH_MASK; oldCount++)
+        ;
 
     ref = Vcb->MetadataPhysRef;
     status = UDFAllocFreeExtentEx(IrpContext,
@@ -1642,7 +1638,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             MyFreePool__(alloc.Mapping);
         return NULL; // no room for a copy: write in place
     }
-    status = CowBuildRelocatedMap(map, first, count, alloc.Mapping, BSh, &newMap, &freed);
+    status = CowBuildRelocatedMap(
+        map, first, count, alloc.Mapping, BSh, oldCount, firstIndex, firstPos, &newMap, &freed);
     if (!NT_SUCCESS(status))
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
