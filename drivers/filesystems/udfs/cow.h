@@ -90,6 +90,9 @@ typedef struct _UDF_COW
     PVOID Thread;
     ULONG Checkpoints;
     ULONG DataBlocksMoved; // file data written to new blocks
+    // The background checkpoint flushes dirty file entries before committing
+    // changed allocation metadata so relocated data mappings stay reachable.
+    volatile LONG DataMappingsDirty; // mappings awaiting FE writeback
 } UDF_COW, *PUDF_COW;
 
 NTSTATUS

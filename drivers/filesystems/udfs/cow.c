@@ -667,7 +667,8 @@ CowThread(PVOID Context)
             break;
         if (Vcb->VcbCondition != VcbMounted ||
             FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD) ||
-            (!cow->DirtyUnits && !cow->Pending && !cow->Waiting))
+            (!cow->DirtyUnits && !cow->Pending && !cow->Waiting &&
+             !InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0)))
             continue;
         RtlZeroMemory(&irpContext, sizeof(irpContext));
         irpContext.NodeIdentifier.NodeTypeCode = UDF_NODE_TYPE_IRP_CONTEXT;
@@ -678,7 +679,22 @@ CowThread(PVOID Context)
         irpContext.Flags = IRP_CONTEXT_FLAG_ON_STACK | IRP_CONTEXT_FLAG_WAIT;
         KeEnterCriticalRegion();
         held = CowQuiesce(Vcb, cow);
-        if (!cow->Stop)
+        if (held && !cow->Stop && Vcb->RootIndexFcb && Vcb->RootIndexFcb->FileInfo &&
+            InterlockedExchange(&cow->DataMappingsDirty, 0))
+        {
+            IO_STATUS_BLOCK ioStatus;
+            ioStatus.Status = STATUS_SUCCESS;
+            ioStatus.Information = 0;
+            UDFFlushADirectory(&irpContext,
+                               Vcb,
+                               Vcb->RootIndexFcb->FileInfo,
+                               &ioStatus,
+                               UDF_FLUSH_FLAGS_LITE);
+            if (!NT_SUCCESS(ioStatus.Status))
+                InterlockedExchange(&cow->DataMappingsDirty, 1);
+        }
+        if (!cow->Stop &&
+            !InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0))
             (VOID) UDFCowCheckpoint(&irpContext, Vcb, FALSE);
         if (held)
             ExReleaseResourceLite(&Vcb->VcbResource);
@@ -1496,7 +1512,10 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     dloc->DataLoc.Modified = TRUE;
     dloc->AllocLoc.Modified = TRUE;
     if (Vcb->Cow)
+    {
+        InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 1);
         Vcb->Cow->DataBlocksMoved += need;
+    }
     return node;
 }
 

@@ -844,12 +844,12 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                              TruncatedLength,
                                              &PagingIoResourceExclusive);
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
-                    /* Record the new mapping now so the next checkpoint
-                     * carries it, rather than when the file is closed
-                     * (a file can stay open for the whole session). Only
-                     * when the main resource is ours or free: taking it
-                     * after the paging resource must not block. */
-                    if (Replaced && NT_SUCCESS(Status))
+                    /* Keep write-through metadata synchronous. Ordinary
+                     * writes leave the changed mapping dirty for cleanup or
+                     * volume writeback, avoiding a File Entry rewrite per IRP. */
+                    if (Replaced && NT_SUCCESS(Status) &&
+                        (FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH) ||
+                         FlagOn(FileObject->Flags, FO_WRITE_THROUGH)))
                     {
                         PERESOURCE Main = &Fcb->FcbNonpaged->FcbResource;
                         BOOLEAN Owned, Taken;
