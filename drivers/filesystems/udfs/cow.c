@@ -693,7 +693,7 @@ CowThread(PVOID Context)
                                          Vcb,
                                          Vcb->RootIndexFcb->FileInfo,
                                          &ioStatus,
-                                         0);
+                                         UDF_FLUSH_FLAGS_LITE);
             }
             else
             {
