@@ -58,6 +58,9 @@
 #define UDF_DEFAULT_BM_FLUSH_TIMEOUT 16  // seconds
 #define UDF_DEFAULT_TREE_FLUSH_TIMEOUT 5 // seconds
 
+//  The maximum number of ExWorkerThreads servicing a particular target device.
+#define FSP_PER_DEVICE_THRESHOLD (0)
+
 /************* END OF OPTIONS **************/
 
 // Common include files - should be in the include dir of the IFS Kit

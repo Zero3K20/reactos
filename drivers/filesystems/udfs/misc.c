@@ -19,11 +19,6 @@
 // define the file specific bug-check id
 #define UDF_BUG_CHECK_ID UDF_FILE_MISC
 
-//  The following constant is the maximum number of ExWorkerThreads that we
-//  will allow to be servicing a particular target device at any one time.
-
-#define FSP_PER_DEVICE_THRESHOLD (2)
-
 #define UDFAllocateIoContext()                                                                     \
     FsRtlAllocatePoolWithTag(NonPagedPool, sizeof(UDF_IO_CONTEXT), TAG_IO_CONTEXT)
 
@@ -966,11 +961,15 @@ UDFFspDispatch(IN PVOID Context // actually is a pointer to IRPContext structure
     struct THREAD_CONTEXT ThreadContext = {0};
     PIRP_CONTEXT IrpContext = (PIRP_CONTEXT)Context;
     NTSTATUS Status;
+    ULONG ProcessedIrps = 0;
+    LARGE_INTEGER DelayInterval;
 
     PIRP Irp = IrpContext->Irp;
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
     PVOLUME_DEVICE_OBJECT VolDo = NULL;
+
+    DelayInterval.QuadPart = -10000LL;
 
     // If this request has an associated volume device object, remember it.
 
@@ -1121,6 +1120,12 @@ UDFFspDispatch(IN PVOID Context // actually is a pointer to IRPContext structure
         }
 
         FsRtlExitFileSystem();
+
+        if (++ProcessedIrps == 8)
+        {
+            KeDelayExecutionThread(KernelMode, FALSE, &DelayInterval);
+            ProcessedIrps = 0;
+        }
 
         //  If there are any entries on this volume's overflow queue, service
         //  them.
