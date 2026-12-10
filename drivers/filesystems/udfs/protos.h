@@ -1182,7 +1182,8 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
                _In_ PFCB Fcb,
                _In_ LONGLONG StartingOffset,
                _In_ ULONG ByteCount,
-               _Inout_opt_ PBOOLEAN PagingIoResourceExclusive);
+               _Inout_opt_ PBOOLEAN PagingIoResourceExclusive,
+               _In_opt_ PUDF_EXTENT_MAP_CURSOR ExtentCursor);
 
 NTSTATUS
 NTAPI

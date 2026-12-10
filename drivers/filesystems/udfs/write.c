@@ -833,12 +833,14 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                  * overwritten in new blocks (cow.c). */
                 {
                     NTSTATUS RelocationStatus = STATUS_SUCCESS;
+                    UDF_EXTENT_MAP_CURSOR ExtentCursor = {0};
                     PUDF_COW_FREE Replaced = UDFCowRelocateData(IrpContext,
                                                                 Vcb,
                                                                 Fcb,
                                                                 StartingOffset,
                                                                 TruncatedLength,
-                                                                &RelocationStatus);
+                                                                &RelocationStatus,
+                                                                &ExtentCursor);
                     if (!NT_SUCCESS(RelocationStatus))
                     {
                         IrpContext->IoContext = NULL;
@@ -848,7 +850,8 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                              Fcb,
                                              StartingOffset,
                                              TruncatedLength,
-                                             &PagingIoResourceExclusive);
+                                             &PagingIoResourceExclusive,
+                                             ExtentCursor.Mapping ? &ExtentCursor : NULL);
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
                     if (Replaced)
                     {

@@ -25,20 +25,23 @@
     sector & bytes before end of block.
     Here we assume no references to AllocDescs
  */
-uint32
-UDFExtentOffsetToLba(IN PVCB Vcb,
-                     IN PEXTENT_MAP Extent, // Extent array
-                     IN int64 Offset,       // offset in extent
-                     OUT uint32 *SectorOffset,
-                     OUT PSIZE_T AvailLength, // available data in this block
-                     OUT uint32 *Flags,
-                     OUT uint32 *Index)
+static uint32
+UDFExtentOffsetToLbaFromIndex(IN PVCB Vcb,
+                              IN PEXTENT_MAP Extent,
+                              IN int64 Offset,
+                              IN uint32 StartIndex,
+                              IN uint32 StartBlock,
+                              OUT uint32 *SectorOffset,
+                              OUT PSIZE_T AvailLength,
+                              OUT uint32 *Flags,
+                              OUT uint32 *Index)
 {
-    uint32 j = 0, l, d, BSh = Vcb->SectorShift;
+    uint32 j = StartIndex, l, d, BSh = Vcb->SectorShift;
     uint32 Offs;
-    uint32 i = 0, BOffset; // block nums
+    uint32 i = StartBlock, BOffset; // block nums
 
     BOffset = (uint32)(Offset >> BSh);
+    Extent += StartIndex;
     // scan extent table for suitable range (frag)
     ExtPrint(("ExtLen %x\n", Extent->extLength));
     while (i + (d = (l = (Extent->extLength & UDF_EXTENT_LENGTH_MASK)) >> BSh) <= BOffset)
@@ -76,7 +79,43 @@ UDFExtentOffsetToLba(IN PVCB Vcb,
     ASSERT(((Extent->extLength >> 30) == EXTENT_NOT_RECORDED_NOT_ALLOCATED) || Extent->extLocation);
 
     return Extent->extLocation + BOffset; // 1st Lba
+}
+
+uint32
+UDFExtentOffsetToLba(IN PVCB Vcb,
+                     IN PEXTENT_MAP Extent, // Extent array
+                     IN int64 Offset,       // offset in extent
+                     OUT uint32 *SectorOffset,
+                     OUT PSIZE_T AvailLength, // available data in this block
+                     OUT uint32 *Flags,
+                     OUT uint32 *Index)
+{
+    return UDFExtentOffsetToLbaFromIndex(
+        Vcb, Extent, Offset, 0, 0, SectorOffset, AvailLength, Flags, Index);
 } // end UDFExtentOffsetToLba()
+
+uint32
+UDFExtentOffsetToLbaFromCursor(IN PVCB Vcb,
+                               IN PUDF_EXTENT_MAP_CURSOR Cursor,
+                               IN int64 Offset,
+                               OUT uint32 *SectorOffset,
+                               OUT PSIZE_T AvailLength,
+                               OUT uint32 *Flags,
+                               OUT uint32 *Index)
+{
+    if (!Cursor || !Cursor->Mapping || ((uint32)(Offset >> Vcb->SectorShift) < Cursor->FileBlockOffset))
+        return LBA_OUT_OF_EXTENT;
+
+    return UDFExtentOffsetToLbaFromIndex(Vcb,
+                                         Cursor->Mapping,
+                                         Offset,
+                                         Cursor->Index,
+                                         Cursor->FileBlockOffset,
+                                         SectorOffset,
+                                         AvailLength,
+                                         Flags,
+                                         Index);
+}
 
 uint32
 UDFNextExtentToLba(IN PVCB Vcb,

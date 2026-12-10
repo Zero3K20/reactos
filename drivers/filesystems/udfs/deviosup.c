@@ -43,7 +43,8 @@ UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
                     _In_ PFCB Fcb,
                     _In_ LONGLONG FileOffset,
                     _Out_ PLONGLONG DiskOffset,
-                    _Out_ PULONG ByteCount);
+                    _Out_ PULONG ByteCount,
+                    _In_opt_ PUDF_EXTENT_MAP_CURSOR ExtentCursor);
 
 static BOOLEAN
 UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
@@ -107,7 +108,8 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
                _In_ PFCB Fcb,
                _In_ LONGLONG StartingOffset,
                _In_ ULONG ByteCount,
-               _Inout_opt_ PBOOLEAN PagingIoResourceExclusive)
+               _Inout_opt_ PBOOLEAN PagingIoResourceExclusive,
+               _In_opt_ PUDF_EXTENT_MAP_CURSOR ExtentCursor)
 {
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -209,8 +211,12 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
         while (ScanRemaining != 0)
         {
 
-            BOOLEAN Recorded =
-                UDFLookupAllocation(IrpContext, Fcb, ScanOffset, &DiskOffset, &CurrentByteCount);
+            BOOLEAN Recorded = UDFLookupAllocation(IrpContext,
+                                                   Fcb,
+                                                   ScanOffset,
+                                                   &DiskOffset,
+                                                   &CurrentByteCount,
+                                                   (ScanUserOffset == 0) ? ExtentCursor : NULL);
 
             if (CurrentByteCount > ScanRemaining)
             {
@@ -276,7 +282,8 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
             }
 
             FirstExtentRecorded =
-                UDFLookupAllocation(IrpContext, Fcb, StartingOffset, &FirstDiskOffset, &FirstExtentByteCount);
+                UDFLookupAllocation(
+                    IrpContext, Fcb, StartingOffset, &FirstDiskOffset, &FirstExtentByteCount, NULL);
         }
     }
 
@@ -506,7 +513,8 @@ UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
                     _In_ PFCB Fcb,
                     _In_ LONGLONG FileOffset,
                     _Out_ PLONGLONG DiskOffset,
-                    _Out_ PULONG ByteCount)
+                    _Out_ PULONG ByteCount,
+                    _In_opt_ PUDF_EXTENT_MAP_CURSOR ExtentCursor)
 {
     PVCB Vcb = Fcb->Vcb;
     PUDF_FILE_INFO FileInfo = Fcb->FileInfo;
@@ -518,8 +526,18 @@ UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
 
     UNREFERENCED_PARAMETER(IrpContext);
 
-    uint32 Lba =
-        UDFExtentOffsetToLba(Vcb, Extent, FileOffset, &SectorOff, &AvailLength, &Flags, &Index);
+    uint32 Lba;
+
+    if (ExtentCursor && ExtentCursor->Mapping == Extent &&
+        ((uint32)(FileOffset >> Vcb->SectorShift) >= ExtentCursor->FileBlockOffset))
+    {
+        Lba = UDFExtentOffsetToLbaFromCursor(
+            Vcb, ExtentCursor, FileOffset, &SectorOff, &AvailLength, &Flags, &Index);
+    }
+    else
+    {
+        Lba = UDFExtentOffsetToLba(Vcb, Extent, FileOffset, &SectorOff, &AvailLength, &Flags, &Index);
+    }
 
     if (Lba == LBA_OUT_OF_EXTENT)
     {
@@ -740,7 +758,7 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
         //
 
         Recorded =
-            UDFLookupAllocation(IrpContext, Fcb, CurrentFileOffset, &DiskOffset, &CurrentByteCount);
+            UDFLookupAllocation(IrpContext, Fcb, CurrentFileOffset, &DiskOffset, &CurrentByteCount, NULL);
 
         //
         //  Limit to the data requested.
@@ -1536,7 +1554,7 @@ UDFPagingFileIo(_In_ PIRP_CONTEXT IrpContext,
     IrpContext->IoContext = &ioContext;
     ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_ALLOC_IO);
     SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
-    status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, ByteCount, NULL);
+    status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, ByteCount, NULL, NULL);
     IrpContext->IoContext = NULL;
     return status;
 }

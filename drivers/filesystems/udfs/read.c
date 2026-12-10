@@ -549,7 +549,7 @@ UDFCommonRead(PIRP_CONTEXT IrpContext, PIRP Irp)
                 IrpContext->IoContext->RequestedByteCount = ByteCount;
             }
 
-            Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, ReadByteCount, NULL);
+            Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, ReadByteCount, NULL, NULL);
 
             //
             //  If the request went async, the completion routine will

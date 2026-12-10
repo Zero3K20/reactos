@@ -66,6 +66,13 @@ typedef struct _EXTENT_INFO
 */
 } EXTENT_INFO, *PEXTENT_INFO;
 
+typedef struct _UDF_EXTENT_MAP_CURSOR
+{
+    PEXTENT_MAP Mapping;
+    uint32 Index;
+    uint32 FileBlockOffset;
+} UDF_EXTENT_MAP_CURSOR, *PUDF_EXTENT_MAP_CURSOR;
+
 #define EXTENT_FLAG_ALLOC_STD 0x00
 #define EXTENT_FLAG_ALLOC_SEQUENTIAL 0x01
 #define EXTENT_FLAG_ALLOC_MASK 0x03
@@ -352,6 +359,8 @@ typedef struct _UDF_DATALOC_INFO
     the cached file entry's allocation descriptors were built from.
 */
     struct _UDF_COW_FREE *CowDataFrees;
+    PEXTENT_MAP CowDataMap;
+    uint32 CowDataMapCount;
     volatile LONG CowDataGen;
     LONG CowDataGenBuilt;
 } UDF_DATALOC_INFO;

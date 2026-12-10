@@ -143,7 +143,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN struct FCB *Fcb,
                    IN LONGLONG Offset,
                    IN ULONG Length,
-                   OUT PNTSTATUS RelocationStatus);
+                   OUT PNTSTATUS RelocationStatus,
+                   OUT PUDF_EXTENT_MAP_CURSOR ExtentCursor);
 
 VOID
 UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old);
