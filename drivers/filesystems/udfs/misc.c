@@ -22,7 +22,7 @@
 //  The following constant is the maximum number of ExWorkerThreads that we
 //  will allow to be servicing a particular target device at any one time.
 
-#define FSP_PER_DEVICE_THRESHOLD (2)
+#define FSP_PER_DEVICE_THRESHOLD (0)
 
 #define UDFAllocateIoContext()                                                                     \
     FsRtlAllocatePoolWithTag(NonPagedPool, sizeof(UDF_IO_CONTEXT), TAG_IO_CONTEXT)
