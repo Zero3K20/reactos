@@ -1630,14 +1630,11 @@ UDFCommonCreate(PIRP_CONTEXT IrpContext, PIRP Irp)
                 try_return(Status = STATUS_CANNOT_DELETE);
             }
 
-            if (FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY))
+            /* Raw volume writes are permitted only after FSCTL_LOCK_VOLUME. */
+            if (FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY) &&
+                FlagOn(DesiredAccess, DELETE | WRITE_DAC))
             {
-
-                if (FlagOn(DesiredAccess, FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE | WRITE_DAC))
-                {
-
-                    try_return(Status = STATUS_ACCESS_DENIED);
-                }
+                try_return(Status = STATUS_ACCESS_DENIED);
             }
 
             // Cannot supersede, overwrite, or create a volume.
