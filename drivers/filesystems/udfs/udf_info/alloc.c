@@ -933,11 +933,15 @@ NTSTATUS
 UDFAllocMetadataExtent(IN PIRP_CONTEXT IrpContext,
                        IN PVCB Vcb,
                        IN int64 Length,
-                       OUT PEXTENT_INFO ExtInfo)
+                       OUT PEXTENT_INFO ExtInfo,
+                       OUT PBOOLEAN CanRetryCow)
 {
     uint32 blocks, bit, i, phys, pass, first, seenBlocks, limit;
     BOOLEAN growthAttempted = FALSE, widenAttempted = FALSE, limited;
     EXTENT_AD extent;
+
+    if (CanRetryCow)
+        *CanRetryCow = FALSE;
 
     ExtInfo->Mapping = NULL;
     ExtInfo->Offset = 0;
@@ -2012,7 +2016,7 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
 
     if (Vcb->MetadataFileInfo && SearchStart == UDFPartStart(Vcb, Vcb->MetadataRef) &&
         SearchLim == UDFPartEnd(Vcb, Vcb->MetadataRef))
-        return UDFAllocMetadataExtent(IrpContext, Vcb, Length, ExtInfo);
+        return UDFAllocMetadataExtent(IrpContext, Vcb, Length, ExtInfo, CanRetryCow);
 
     LBS = Vcb->SectorSize;
     BSh = Vcb->SectorShift;

@@ -1829,7 +1829,7 @@ UDFAllocateFESpace(IN PIRP_CONTEXT IrpContext,
     UNREFERENCED_PARAMETER(DirInfo);
 
     if (Vcb->MetadataFileInfo && PartNum == Vcb->MetadataRef)
-        return UDFAllocMetadataExtent(IrpContext, Vcb, Len, FEExtInfo);
+        return UDFAllocMetadataExtent(IrpContext, Vcb, Len, FEExtInfo, NULL);
 
     start = UDFPartStart(Vcb, PartNum);
     end = UDFPartEnd(Vcb, PartNum);

@@ -352,10 +352,10 @@ UDFAllocFreeExtent_(IN PIRP_CONTEXT IrpContext,
 );
 
 #ifdef UDF_TRACK_ALLOC_FREE_EXTENT
-#define UDFAllocFreeExtent(v, l, ss, sl, e, af)                                                    \
-    UDFAllocFreeExtent_(v, l, ss, sl, e, af, NULL, UDF_BUG_CHECK_ID, __LINE__)
-#define UDFAllocFreeExtentEx(v, l, ss, sl, e, af, r)                                                \
-    UDFAllocFreeExtent_(v, l, ss, sl, e, af, r, UDF_BUG_CHECK_ID, __LINE__)
+#define UDFAllocFreeExtent(c, v, l, ss, sl, e, af)                                                  \
+    UDFAllocFreeExtent_(c, v, l, ss, sl, e, af, NULL, UDF_BUG_CHECK_ID, __LINE__)
+#define UDFAllocFreeExtentEx(c, v, l, ss, sl, e, af, r)                                             \
+    UDFAllocFreeExtent_(c, v, l, ss, sl, e, af, r, UDF_BUG_CHECK_ID, __LINE__)
 #else //UDF_TRACK_ALLOC_FREE_EXTENT
 #define UDFAllocFreeExtent(c, v, l, ss, sl, e, af)                                                  \
     UDFAllocFreeExtent_(c, v, l, ss, sl, e, af, NULL)
@@ -391,7 +391,8 @@ NTSTATUS
 UDFAllocMetadataExtent(IN PIRP_CONTEXT IrpContext,
                        IN PVCB Vcb,
                        IN int64 Length,
-                       OUT PEXTENT_INFO ExtInfo);
+                       OUT PEXTENT_INFO ExtInfo,
+                       OUT PBOOLEAN CanRetryCow);
 
 NTSTATUS
 UDFAllocateFESpace(IN PIRP_CONTEXT IrpContext,
