@@ -1638,8 +1638,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             MyFreePool__(alloc.Mapping);
         return NULL; // no room for a copy: write in place
     }
-    status = CowBuildRelocatedMap(
-        map, first, count, alloc.Mapping, BSh, oldCount, firstIndex, firstPos, &newMap, &freed);
+    status =
+        CowBuildRelocatedMap(map, first, count, alloc.Mapping, BSh, oldCount, firstIndex, firstPos, &newMap, &freed);
     if (!NT_SUCCESS(status))
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
