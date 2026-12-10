@@ -500,12 +500,13 @@ UDFBuildFileIdent(IN PVCB Vcb,
                   OUT uint32 *FileIdLen);
 // rebuild mapping on write attempts to Alloc-Not-Rec area.
 NTSTATUS
-UDFMarkAllocatedAsRecorded(IN PVCB Vcb,
-                           IN int64 Offset,
-                           IN uint32 Length,
-                           IN uint32 Lba,
-                           IN uint32 Index,
-                           IN PEXTENT_INFO ExtInfo); // Extent array
+UDFMarkAllocatedAsRecorded(
+    IN PVCB Vcb,
+    IN int64 Offset,
+    IN uint32 Length,
+    IN uint32 Lba,
+    IN uint32 Index,
+    IN PEXTENT_INFO ExtInfo); // Extent array
 // rebuild mapping on write attempts to Not-Alloc-Not-Rec area
 NTSTATUS
 UDFMarkNotAllocatedAsAllocated(IN PIRP_CONTEXT IrpContext,

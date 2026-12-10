@@ -1913,12 +1913,13 @@ UDFFreeFESpace(IN PVCB Vcb, IN PUDF_FILE_INFO DirInfo, IN PEXTENT_INFO FEExtInfo
     Here we assume that required area lays in a single frag.
  */
 NTSTATUS
-UDFMarkAllocatedAsRecorded(IN PVCB Vcb,
-                           IN int64 Offset,
-                           IN uint32 Length,
-                           IN uint32 Lba,
-                           IN uint32 Index,
-                           IN PEXTENT_INFO ExtInfo // Extent array
+UDFMarkAllocatedAsRecorded(
+    IN PVCB Vcb,
+    IN int64 Offset,
+    IN uint32 Length,
+    IN uint32 Lba,
+    IN uint32 Index,
+    IN PEXTENT_INFO ExtInfo // Extent array
 )
 {
     uint32 i = Index, len, lba = Lba, sLen;
