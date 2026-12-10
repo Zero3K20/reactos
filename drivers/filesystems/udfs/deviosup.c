@@ -533,6 +533,10 @@ UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
     {
         Lba = UDFExtentOffsetToLbaFromCursor(
             Vcb, ExtentCursor, FileOffset, &SectorOff, &AvailLength, &Flags, &Index);
+        if (Lba == LBA_OUT_OF_EXTENT)
+        {
+            Lba = UDFExtentOffsetToLba(Vcb, Extent, FileOffset, &SectorOff, &AvailLength, &Flags, &Index);
+        }
     }
     else
     {

@@ -1382,7 +1382,9 @@ CowAppendMapping(
     uint32 Length,
     uint32 Flags,
     uint32 BSh,
-    uint32 MaxExtentLength)
+    uint32 MaxExtentLength,
+    uint32 FileBlockOffset,
+    uint32 *LastFileBlockOffset)
 {
     if (*Count)
     {
@@ -1403,6 +1405,7 @@ CowAppendMapping(
     Mapping[*Count].extLocation = Location;
     Mapping[*Count].extLength = Length | Flags;
     (*Count)++;
+    *LastFileBlockOffset = FileBlockOffset;
 }
 
 /* Rebuild Old so the recorded blocks of [First, First + Count) come from
@@ -1419,14 +1422,19 @@ CowBuildRelocatedMap(
     uint32 OldCount,
     uint32 FirstIndex,
     uint32 FirstPosition,
+    PUDF_EXTENT_MAP_CURSOR Cursor,
     PEXTENT_MAP *Result,
     PEXTENT_MAP *Freed)
 {
     uint32 oldCount = OldCount, newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
     uint32 pos = FirstPosition, end = First + Count;
+    uint32 lastFileBlockOffset = 0;
     uint32 maxExtentLength = UDF_EXTENT_LENGTH_MASK & ~((1u << BSh) - 1);
+    BOOLEAN cursorSet = FALSE;
     PEXTENT_MAP res, fr;
 
+    if (Cursor)
+        RtlZeroMemory(Cursor, sizeof(*Cursor));
     if (FirstIndex >= oldCount)
         return STATUS_INTERNAL_ERROR;
     for (newCount = 0; New[newCount].extLength & UDF_EXTENT_LENGTH_MASK; newCount++)
@@ -1448,6 +1456,8 @@ CowBuildRelocatedMap(
     {
         RtlCopyMemory(res, Old, FirstIndex * sizeof(EXTENT_MAP));
         out = FirstIndex;
+        lastFileBlockOffset =
+            FirstPosition - (((Old[FirstIndex - 1].extLength & UDF_EXTENT_LENGTH_MASK) + (1 << BSh) - 1) >> BSh);
     }
 
     for (i = FirstIndex; i < oldCount; i++)
@@ -1455,11 +1465,12 @@ CowBuildRelocatedMap(
         uint32 bytes = Old[i].extLength & UDF_EXTENT_LENGTH_MASK;
         uint32 flags = Old[i].extLength & ~UDF_EXTENT_LENGTH_MASK;
         uint32 blocks = (bytes + (1 << BSh) - 1) >> BSh;
-        uint32 s = pos, e = pos + blocks, a, b, left;
+        uint32 s = pos, e = pos + blocks, a, b, left, replacePos;
 
         if (s >= end)
         {
-            CowAppendMapping(res, &out, Old[i].extLocation, bytes, flags, BSh, maxExtentLength);
+            CowAppendMapping(
+                res, &out, Old[i].extLocation, bytes, flags, BSh, maxExtentLength, s, &lastFileBlockOffset);
             i++;
             if (i < oldCount)
             {
@@ -1471,19 +1482,29 @@ CowBuildRelocatedMap(
         pos = e;
         if (flags != (EXTENT_RECORDED_ALLOCATED << 30))
         {
-            CowAppendMapping(res, &out, Old[i].extLocation, bytes, flags, BSh, maxExtentLength);
+            uint32 previousCount = out;
+            CowAppendMapping(
+                res, &out, Old[i].extLocation, bytes, flags, BSh, maxExtentLength, s, &lastFileBlockOffset);
+            if (Cursor && !cursorSet && i == FirstIndex)
+            {
+                Cursor->Index = (out == previousCount && previousCount) ? previousCount - 1 : previousCount;
+                Cursor->FileBlockOffset = lastFileBlockOffset;
+                cursorSet = TRUE;
+            }
             continue;
         }
         a = max(s, First);
         b = min(e, end);
         if (a > s)
         {
-            CowAppendMapping(res, &out, Old[i].extLocation, (a - s) << BSh, flags, BSh, maxExtentLength);
+            CowAppendMapping(
+                res, &out, Old[i].extLocation, (a - s) << BSh, flags, BSh, maxExtentLength, s, &lastFileBlockOffset);
         }
         fr[freed].extLocation = Old[i].extLocation + (a - s);
         fr[freed++].extLength = (b - a) << BSh;
         /* bytes of this extent inside the range (a short tail stays short) */
         left = min(bytes, (b - s) << BSh) - ((a - s) << BSh);
+        replacePos = a;
         while (left)
         {
             uint32 newBlocks;
@@ -1505,8 +1526,26 @@ CowBuildRelocatedMap(
             have = newBlocks - nrUsed;
             take = min(have << BSh, left);
             used = (take + (1 << BSh) - 1) >> BSh;
-            CowAppendMapping(
-                res, &out, New[nr].extLocation + nrUsed, take, EXTENT_RECORDED_ALLOCATED << 30, BSh, maxExtentLength);
+            {
+                uint32 previousCount = out;
+                CowAppendMapping(
+                    res,
+                    &out,
+                    New[nr].extLocation + nrUsed,
+                    take,
+                    EXTENT_RECORDED_ALLOCATED << 30,
+                    BSh,
+                    maxExtentLength,
+                    replacePos,
+                    &lastFileBlockOffset);
+                if (Cursor && !cursorSet && i == FirstIndex)
+                {
+                    Cursor->Index = (out == previousCount && previousCount) ? previousCount - 1 : previousCount;
+                    Cursor->FileBlockOffset = lastFileBlockOffset;
+                    cursorSet = TRUE;
+                }
+            }
+            replacePos += used;
             nrUsed += used;
             left -= take;
             if (nrUsed == ((New[nr].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh))
@@ -1518,13 +1557,23 @@ CowBuildRelocatedMap(
         if (b < e)
         {
             CowAppendMapping(
-                res, &out, Old[i].extLocation + (b - s), bytes - ((b - s) << BSh), flags, BSh, maxExtentLength);
+                res,
+                &out,
+                Old[i].extLocation + (b - s),
+                bytes - ((b - s) << BSh),
+                flags,
+                BSh,
+                maxExtentLength,
+                b,
+                &lastFileBlockOffset);
         }
     }
     /* keep whatever follows the terminator (location of the last entry) */
     res[out] = Old[oldCount];
     fr[freed].extLocation = 0;
     fr[freed].extLength = 0;
+    if (Cursor && cursorSet)
+        Cursor->Mapping = res;
     *Result = res;
     *Freed = fr;
     return STATUS_SUCCESS;
@@ -1560,7 +1609,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN PFCB Fcb,
                    IN LONGLONG Offset,
                    IN ULONG Length,
-                   OUT PNTSTATUS RelocationStatus)
+                   OUT PNTSTATUS RelocationStatus,
+                   OUT PUDF_EXTENT_MAP_CURSOR ExtentCursor)
 {
     PUDF_DATALOC_INFO dloc;
     PEXTENT_MAP map, newMap = NULL, freed = NULL;
@@ -1573,6 +1623,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
 
     if (RelocationStatus)
         *RelocationStatus = STATUS_SUCCESS;
+    if (ExtentCursor)
+        RtlZeroMemory(ExtentCursor, sizeof(*ExtentCursor));
 
     if (!Length || (Offset & (Vcb->SectorSize - 1)))
         return NULL;
@@ -1638,8 +1690,17 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             MyFreePool__(alloc.Mapping);
         return NULL; // no room for a copy: write in place
     }
-    status =
-        CowBuildRelocatedMap(map, first, count, alloc.Mapping, BSh, oldCount, firstIndex, firstPos, &newMap, &freed);
+    status = CowBuildRelocatedMap(map,
+                                  first,
+                                  count,
+                                  alloc.Mapping,
+                                  BSh,
+                                  oldCount,
+                                  firstIndex,
+                                  firstPos,
+                                  ExtentCursor,
+                                  &newMap,
+                                  &freed);
     if (!NT_SUCCESS(status))
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
@@ -1652,6 +1713,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                                            sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
     if (!node)
     {
+        if (ExtentCursor)
+            RtlZeroMemory(ExtentCursor, sizeof(*ExtentCursor));
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
         MyFreePool__(newMap);
