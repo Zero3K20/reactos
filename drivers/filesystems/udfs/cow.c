@@ -1428,6 +1428,7 @@ CowBuildRelocatedMap(
         ;
     for (newCount = 0; New[newCount].extLength & UDF_EXTENT_LENGTH_MASK; newCount++)
         ;
+    /* Existing extents, replacement extents, two boundary splits, and a terminator. */
     res = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (oldCount + newCount + 3) * sizeof(EXTENT_MAP));
     fr = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool, (oldCount + 1) * sizeof(EXTENT_MAP));
     if (!res || !fr)
@@ -1464,9 +1465,25 @@ CowBuildRelocatedMap(
         left = min(bytes, (b - s) << BSh) - ((a - s) << BSh);
         while (left)
         {
-            uint32 have = ((New[nr].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh) - nrUsed;
-            uint32 take = min(have << BSh, left);
-            uint32 used = (take + (1 << BSh) - 1) >> BSh;
+            uint32 newBlocks;
+            uint32 have, take, used;
+
+            if (nr >= newCount)
+            {
+                MyFreePool__(res);
+                MyFreePool__(fr);
+                return STATUS_INTERNAL_ERROR;
+            }
+            newBlocks = (New[nr].extLength & UDF_EXTENT_LENGTH_MASK) >> BSh;
+            if (nrUsed >= newBlocks)
+            {
+                MyFreePool__(res);
+                MyFreePool__(fr);
+                return STATUS_INTERNAL_ERROR;
+            }
+            have = newBlocks - nrUsed;
+            take = min(have << BSh, left);
+            used = (take + (1 << BSh) - 1) >> BSh;
             CowAppendMapping(
                 res, &out, New[nr].extLocation + nrUsed, take, EXTENT_RECORDED_ALLOCATED << 30, BSh, maxExtentLength);
             nrUsed += used;
