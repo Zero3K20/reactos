@@ -126,8 +126,11 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
     BOOLEAN SparseRuns;
     BOOLEAN FlushIoBuffers = FALSE;
     BOOLEAN FirstPass = TRUE;
+    BOOLEAN FirstExtentRecorded = FALSE;
     BOOLEAN IsWrite = (IrpContext->MajorFunction == IRP_MJ_WRITE);
     BOOLEAN Wait = BooleanFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
+    LONGLONG FirstDiskOffset = 0;
+    ULONG FirstExtentByteCount = 0;
 
     //  Validate preconditions.
 
@@ -200,6 +203,9 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
         ULONG CurrentByteCount;
 
     RescanWriteExtents:
+        FirstExtentRecorded = FALSE;
+        FirstDiskOffset = 0;
+        FirstExtentByteCount = 0;
         while (ScanRemaining != 0)
         {
 
@@ -209,6 +215,13 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
             if (CurrentByteCount > ScanRemaining)
             {
                 CurrentByteCount = ScanRemaining;
+            }
+
+            if (ScanUserOffset == 0)
+            {
+                FirstExtentRecorded = Recorded;
+                FirstDiskOffset = DiskOffset;
+                FirstExtentByteCount = CurrentByteCount;
             }
 
             // A failed extension can leave a cached paging write past the
@@ -261,6 +274,9 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
             {
                 return Status;
             }
+
+            FirstExtentRecorded =
+                UDFLookupAllocation(IrpContext, Fcb, StartingOffset, &FirstDiskOffset, &FirstExtentByteCount);
         }
     }
 
@@ -271,20 +287,12 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
 
     if (IsWrite)
     {
-        LONGLONG DiskOffset;
-        ULONG CurrentByteCount;
-
         if (ByteCount != 0 && RequestedByteCount == ByteCount &&
-            ByteCount <= MmGetMdlByteCount(IrpContext->Irp->MdlAddress) &&
-            UDFLookupAllocation(IrpContext,
-                                Fcb,
-                                StartingOffset,
-                                &DiskOffset,
-                                &CurrentByteCount) &&
-            CurrentByteCount >= ByteCount && !UdfSectorOffset(Vcb, DiskOffset) &&
+            ByteCount <= MmGetMdlByteCount(IrpContext->Irp->MdlAddress) && FirstExtentRecorded &&
+            FirstExtentByteCount >= ByteCount && !UdfSectorOffset(Vcb, FirstDiskOffset) &&
             !UdfSectorOffset(Vcb, ByteCount))
         {
-            UDFSingleAsync(IrpContext, DiskOffset, ByteCount);
+            UDFSingleAsync(IrpContext, FirstDiskOffset, ByteCount);
             if (Wait)
             {
                 UDFWaitSync(IrpContext);
