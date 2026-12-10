@@ -19,11 +19,6 @@
 // define the file specific bug-check id
 #define UDF_BUG_CHECK_ID UDF_FILE_MISC
 
-//  The following constant is the maximum number of ExWorkerThreads that we
-//  will allow to be servicing a particular target device at any one time.
-
-#define FSP_PER_DEVICE_THRESHOLD (2)
-
 #define UDFAllocateIoContext()                                                                     \
     FsRtlAllocatePoolWithTag(NonPagedPool, sizeof(UDF_IO_CONTEXT), TAG_IO_CONTEXT)
 
@@ -966,6 +961,7 @@ UDFFspDispatch(IN PVOID Context // actually is a pointer to IRPContext structure
     struct THREAD_CONTEXT ThreadContext = {0};
     PIRP_CONTEXT IrpContext = (PIRP_CONTEXT)Context;
     NTSTATUS Status;
+    ULONG BatchCount = 0;
 
     PIRP Irp = IrpContext->Irp;
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
@@ -1121,6 +1117,7 @@ UDFFspDispatch(IN PVOID Context // actually is a pointer to IRPContext structure
         }
 
         FsRtlExitFileSystem();
+        BatchCount++;
 
         //  If there are any entries on this volume's overflow queue, service
         //  them.
@@ -1177,6 +1174,19 @@ UDFFspDispatch(IN PVOID Context // actually is a pointer to IRPContext structure
             //
 
             IrpContext = CONTAINING_RECORD(Entry, struct IRP_CONTEXT, WorkQueueItem.List);
+
+            if (BatchCount >= 8)
+            {
+#pragma prefast(suppress : 28155, "the function prototype is correct")
+                ExInitializeWorkItem(&IrpContext->WorkQueueItem, UDFFspDispatch, IrpContext);
+
+#pragma prefast(                                                                                   \
+    suppress : 28159,                                                                              \
+    "prefast believes this routine is obsolete, but it is ok for CDFS to continue using it")
+                ExQueueWorkItem(&IrpContext->WorkQueueItem, DelayedWorkQueue);
+
+                break;
+            }
 
             Irp = IrpContext->Irp;
             IrpSp = IoGetCurrentIrpStackLocation(Irp);
