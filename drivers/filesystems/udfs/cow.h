@@ -90,6 +90,7 @@ typedef struct _UDF_COW
     PVOID Thread;
     ULONG Checkpoints;
     ULONG DataBlocksMoved; // file data written to new blocks
+    volatile LONG DataFesDirty; // relocated file entries waiting for background writeback
 } UDF_COW, *PUDF_COW;
 
 NTSTATUS

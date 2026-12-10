@@ -657,7 +657,7 @@ CowThread(PVOID Context)
     PUDF_COW cow = Vcb->Cow;
     LARGE_INTEGER timeout;
     struct IRP_CONTEXT irpContext;
-    BOOLEAN held;
+    BOOLEAN held, checkpoint;
 
     timeout.QuadPart = -10LL * 1000 * 1000 * UDF_COW_INTERVAL_SEC;
     for (;;)
@@ -667,7 +667,8 @@ CowThread(PVOID Context)
             break;
         if (Vcb->VcbCondition != VcbMounted ||
             FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD) ||
-            (!cow->DirtyUnits && !cow->Pending && !cow->Waiting))
+            (!cow->DirtyUnits && !cow->Pending && !cow->Waiting &&
+             !InterlockedCompareExchange(&cow->DataFesDirty, 0, 0)))
             continue;
         RtlZeroMemory(&irpContext, sizeof(irpContext));
         irpContext.NodeIdentifier.NodeTypeCode = UDF_NODE_TYPE_IRP_CONTEXT;
@@ -678,8 +679,40 @@ CowThread(PVOID Context)
         irpContext.Flags = IRP_CONTEXT_FLAG_ON_STACK | IRP_CONTEXT_FLAG_WAIT;
         KeEnterCriticalRegion();
         held = CowQuiesce(Vcb, cow);
-        if (!cow->Stop)
-            (VOID) UDFCowCheckpoint(&irpContext, Vcb, FALSE);
+        checkpoint = TRUE;
+        if (held && InterlockedExchange(&cow->DataFesDirty, 0))
+        {
+            IO_STATUS_BLOCK ioStatus;
+            NTSTATUS bitmapStatus = STATUS_SUCCESS;
+
+            ioStatus.Status = STATUS_SUCCESS;
+            ioStatus.Information = 0;
+            if (Vcb->RootIndexFcb && Vcb->RootIndexFcb->FileInfo)
+            {
+                (VOID)UDFFlushADirectory(&irpContext,
+                                         Vcb,
+                                         Vcb->RootIndexFcb->FileInfo,
+                                         &ioStatus,
+                                         0);
+            }
+            else
+            {
+                ioStatus.Status = STATUS_VOLUME_DISMOUNTED;
+            }
+            if (!NT_SUCCESS(ioStatus.Status))
+                InterlockedExchange(&cow->DataFesDirty, 1);
+            if (Vcb->MetadataBitmapModified)
+            {
+                bitmapStatus = UDFFlushMetadataBitmap(&irpContext, Vcb);
+                if (!NT_SUCCESS(bitmapStatus))
+                {
+                    InterlockedExchange(&cow->DataFesDirty, 1);
+                    checkpoint = FALSE;
+                }
+            }
+        }
+        if (!cow->Stop && checkpoint)
+            (VOID)UDFCowCheckpoint(&irpContext, Vcb, FALSE);
         if (held)
             ExReleaseResourceLite(&Vcb->VcbResource);
         KeLeaveCriticalRegion();

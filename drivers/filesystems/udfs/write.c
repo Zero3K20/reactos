@@ -834,24 +834,34 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                      * after the paging resource must not block. */
                     if (Replaced && NT_SUCCESS(Status))
                     {
-                        PERESOURCE Main = &Fcb->FcbNonpaged->FcbResource;
-                        BOOLEAN Owned, Taken;
-                        KeEnterCriticalRegion();
-                        Owned = ExIsResourceAcquiredSharedLite(Main);
-                        Taken = !Owned && ExAcquireResourceExclusiveLite(Main, FALSE);
-                        if (Owned || Taken)
+                        if (!FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH))
                         {
-                            (VOID) UDFFlushFE(IrpContext,
-                                              Vcb,
-                                              Fcb->FileInfo,
-                                              UDFGetRefPartNumByPhysLba(Vcb,
-                                                                        Fcb->FileInfo->Dloc->FELoc
-                                                                            .Mapping[0]
-                                                                            .extLocation));
-                            if (Taken)
-                                ExReleaseResourceLite(Main);
+                            /* Coalesce allocation-descriptor rebuilds. The
+                             * COW worker writes dirty file entries before it
+                             * checkpoints their metadata. */
+                            InterlockedExchange(&Vcb->Cow->DataFesDirty, 1);
                         }
-                        KeLeaveCriticalRegion();
+                        else
+                        {
+                            PERESOURCE Main = &Fcb->FcbNonpaged->FcbResource;
+                            BOOLEAN Owned, Taken;
+                            KeEnterCriticalRegion();
+                            Owned = ExIsResourceAcquiredSharedLite(Main);
+                            Taken = !Owned && ExAcquireResourceExclusiveLite(Main, FALSE);
+                            if (Owned || Taken)
+                            {
+                                (VOID)UDFFlushFE(IrpContext,
+                                                 Vcb,
+                                                 Fcb->FileInfo,
+                                                 UDFGetRefPartNumByPhysLba(
+                                                     Vcb,
+                                                     Fcb->FileInfo->Dloc->FELoc.Mapping[0]
+                                                         .extLocation));
+                                if (Taken)
+                                    ExReleaseResourceLite(Main);
+                            }
+                            KeLeaveCriticalRegion();
+                        }
                     }
                 }
                 IrpContext->IoContext = NULL;
