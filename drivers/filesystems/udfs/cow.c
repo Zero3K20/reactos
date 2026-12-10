@@ -629,8 +629,9 @@ UDFCowCheckpoint(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN ApplyAllFre
  * cleanup is half done when the checkpoint records the metadata. Every
  * such operation holds that resource while it writes. Never blocks: a
  * blocked waiter would deadlock with UDFCowStop called by an owner, so it
- * polls, and after about three seconds of constant activity it gives up
- * and checkpoints anyway (the old behaviour) rather than never committing.
+ * polls. After about three seconds it normally falls back to checkpointing;
+ * a pending data mapping instead keeps polling until the matching file
+ * entries can be written, or CowStop cancels the wait.
  */
 static BOOLEAN
 CowQuiesce(PVCB Vcb, PUDF_COW Cow)
@@ -645,6 +646,18 @@ CowQuiesce(PVCB Vcb, PUDF_COW Cow)
             return TRUE;
         if (Cow && Cow->Stop)
             return FALSE;
+        KeDelayExecutionThread(KernelMode, FALSE, &delay);
+    }
+
+    /* A mapping change must be written into the same checkpoint as its
+     * allocation metadata. Keep polling for the volume lock rather than
+     * checkpointing only the bitmap; CowStop can still cancel the wait. */
+    while (Cow && InterlockedCompareExchange(&Cow->DataMappingsDirty, 0, 0) && !Cow->Stop)
+    {
+        if (ExAcquireResourceExclusiveLite(&Vcb->VcbResource, FALSE))
+            return TRUE;
+        if (Cow->Stop)
+            break;
         KeDelayExecutionThread(KernelMode, FALSE, &delay);
     }
     return FALSE;
@@ -739,6 +752,32 @@ CowStopThread(PUDF_COW Cow)
     KeWaitForSingleObject(Cow->Thread, Executive, KernelMode, FALSE, NULL);
     ObDereferenceObject(Cow->Thread);
     Cow->Thread = NULL;
+}
+
+static VOID
+CowStartThread(PVCB Vcb, PUDF_COW Cow)
+{
+    HANDLE thread;
+    NTSTATUS status;
+
+    InterlockedExchange(&Cow->Stop, 0);
+    KeInitializeEvent(&Cow->Wake, SynchronizationEvent, FALSE);
+    status = PsCreateSystemThread(&thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, CowThread, Vcb);
+    if (NT_SUCCESS(status))
+    {
+        status = ObReferenceObjectByHandle(thread,
+                                           THREAD_ALL_ACCESS,
+                                           NULL,
+                                           KernelMode,
+                                           &Cow->Thread,
+                                           NULL);
+        ZwClose(thread);
+    }
+    if (!NT_SUCCESS(status))
+    {
+        /* Explicit flushes still checkpoint when no background thread exists. */
+        Cow->Thread = NULL;
+    }
 }
 
 static VOID
@@ -946,7 +985,6 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     NTSTATUS status = STATUS_NOT_SUPPORTED;
     uint32 i, u, ref, align, adSize;
     int8 *sector = NULL;
-    HANDLE thread;
     BOOLEAN bitmapUsable;
 
     ref = Vcb->MetadataPhysRef;
@@ -1041,7 +1079,6 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     }
     UDFReleaseResource(&(Vcb->BitMapResource1));
 
-    KeInitializeEvent(&cow->Wake, SynchronizationEvent, FALSE);
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
     /* Something may have been allocated past Limit before COW was on. */
     if (CowUsedEnd(Vcb, cow->MetadataBlocks) > cow->Limit)
@@ -1055,23 +1092,7 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     CowUnlock(Vcb);
     UDFReleaseResource(&(Vcb->BitMapResource1));
 
-    status = PsCreateSystemThread(&thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, CowThread, Vcb);
-    if (NT_SUCCESS(status))
-    {
-        status = ObReferenceObjectByHandle(thread,
-                                           THREAD_ALL_ACCESS,
-                                           NULL,
-                                           KernelMode,
-                                           &cow->Thread,
-                                           NULL);
-        ZwClose(thread);
-    }
-    if (!NT_SUCCESS(status))
-    {
-        /* Without the thread, checkpoints still run on every flush. */
-        cow->Thread = NULL;
-        status = STATUS_SUCCESS;
-    }
+    CowStartThread(Vcb, cow);
     MyFreePool__(sector);
     UDFPrint(("UDF COW: on, %lu of %lu metadata blocks in %lu+%lu extents\n",
               (ULONG)cow->Limit,
@@ -1248,7 +1269,18 @@ UDFCowStop(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         return STATUS_SUCCESS;
     if (ExIsResourceAcquiredExclusiveLite(&Vcb->BitMapResource1))
         return STATUS_CANT_WAIT;
+    /* Widening or stopping COW must not commit allocation metadata while
+     * a relocated file mapping is still absent from its File Entry. */
+    if (InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0))
+        return STATUS_CANT_WAIT;
     CowStopThread(cow);
+
+    /* A paging write can relocate data while the thread is stopping. */
+    if (InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0))
+    {
+        CowStartThread(Vcb, cow);
+        return STATUS_CANT_WAIT;
+    }
 
     status = UDFCowCheckpoint(IrpContext, Vcb, FALSE);
     if (!NT_SUCCESS(status))
@@ -1513,8 +1545,17 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     dloc->AllocLoc.Modified = TRUE;
     if (Vcb->Cow)
     {
-        InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 1);
+        BOOLEAN WriteThrough = IrpContext &&
+                               FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH);
+        if (IrpContext && IrpContext->Irp)
+        {
+            PFILE_OBJECT FileObject =
+                IoGetCurrentIrpStackLocation(IrpContext->Irp)->FileObject;
+            WriteThrough |= FileObject && FlagOn(FileObject->Flags, FO_WRITE_THROUGH);
+        }
         Vcb->Cow->DataBlocksMoved += need;
+        if (!WriteThrough)
+            InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 1);
     }
     return node;
 }

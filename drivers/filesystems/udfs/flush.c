@@ -662,10 +662,16 @@ UDFFlushVolume(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN ULONG FlushFlags)
         // NOTE: This function may also be invoked internally as part of
         // processing a shutdown request.
         ASSERT(Vcb->RootIndexFcb);
+        if (Vcb->Cow)
+            InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 0);
         ret_val |=
             UDFFlushADirectory(IrpContext, Vcb, Vcb->RootIndexFcb->FileInfo, &IoStatus, FlushFlags);
         if (!NT_SUCCESS(IoStatus.Status))
+        {
+            if (Vcb->Cow)
+                InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 1);
             return IoStatus.Status;
+        }
 
         if (Vcb->MetadataBitmapModified)
         {

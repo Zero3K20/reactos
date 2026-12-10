@@ -844,31 +844,49 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                              TruncatedLength,
                                              &PagingIoResourceExclusive);
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
-                    /* Keep write-through metadata synchronous. Ordinary
-                     * writes leave the changed mapping dirty for cleanup or
-                     * volume writeback, avoiding a File Entry rewrite per IRP. */
-                    if (Replaced && NT_SUCCESS(Status) &&
-                        (FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH) ||
-                         FlagOn(FileObject->Flags, FO_WRITE_THROUGH)))
+                    if (Replaced)
                     {
-                        PERESOURCE Main = &Fcb->FcbNonpaged->FcbResource;
-                        BOOLEAN Owned, Taken;
-                        KeEnterCriticalRegion();
-                        Owned = ExIsResourceAcquiredSharedLite(Main);
-                        Taken = !Owned && ExAcquireResourceExclusiveLite(Main, FALSE);
-                        if (Owned || Taken)
+                        BOOLEAN WriteThrough =
+                            FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH) ||
+                            FlagOn(FileObject->Flags, FO_WRITE_THROUGH);
+                        if (NT_SUCCESS(Status) && WriteThrough)
                         {
-                            (VOID) UDFFlushFE(IrpContext,
-                                              Vcb,
-                                              Fcb->FileInfo,
-                                              UDFGetRefPartNumByPhysLba(Vcb,
-                                                                        Fcb->FileInfo->Dloc->FELoc
-                                                                            .Mapping[0]
-                                                                            .extLocation));
-                            if (Taken)
-                                ExReleaseResourceLite(Main);
+                            PERESOURCE Main = &Fcb->FcbNonpaged->FcbResource;
+                            BOOLEAN Owned, Taken;
+                            NTSTATUS FlushStatus = STATUS_SUCCESS;
+                            KeEnterCriticalRegion();
+                            Owned = ExIsResourceAcquiredSharedLite(Main);
+                            Taken = !Owned && ExAcquireResourceExclusiveLite(Main, FALSE);
+                            if (Owned || Taken)
+                            {
+                                FlushStatus =
+                                    UDFFlushFE(IrpContext,
+                                               Vcb,
+                                               Fcb->FileInfo,
+                                               UDFGetRefPartNumByPhysLba(
+                                                   Vcb,
+                                                   Fcb->FileInfo->Dloc->FELoc.Mapping[0]
+                                                       .extLocation));
+                                if (Taken)
+                                    ExReleaseResourceLite(Main);
+                            }
+                            else
+                            {
+                                InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 1);
+                            }
+                            KeLeaveCriticalRegion();
+                            if (!NT_SUCCESS(FlushStatus))
+                            {
+                                InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 1);
+                                Status = FlushStatus;
+                            }
                         }
-                        KeLeaveCriticalRegion();
+                        else
+                        {
+                            /* Defer ordinary and failed writes to the
+                             * checkpoint's dirty-file writeback pass. */
+                            InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 1);
+                        }
                     }
                 }
                 IrpContext->IoContext = NULL;
