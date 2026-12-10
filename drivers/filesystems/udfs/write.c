@@ -768,10 +768,13 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 try_return(Status);
             }
 
-            SystemBuffer = UDFMapUserBuffer(Irp);
-            if (!SystemBuffer)
+            if (Fcb->FcbState & UDF_FCB_EMBEDDED_DATA)
             {
-                try_return(Status = STATUS_INVALID_USER_BUFFER);
+                SystemBuffer = UDFMapUserBuffer(Irp);
+                if (!SystemBuffer)
+                {
+                    try_return(Status = STATUS_INVALID_USER_BUFFER);
+                }
             }
             Fcb->NtReqFCBFlags |= UDF_NTREQ_FCB_MODIFIED;
 
