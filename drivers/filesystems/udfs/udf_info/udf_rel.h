@@ -66,6 +66,7 @@ typedef struct _EXTENT_INFO
 */
 } EXTENT_INFO, *PEXTENT_INFO;
 
+/* FileBlockOffset is the logical start of Index in this mapping. */
 typedef struct _UDF_EXTENT_MAP_CURSOR
 {
     PEXTENT_MAP Mapping;

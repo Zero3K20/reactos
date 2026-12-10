@@ -1529,15 +1529,8 @@ CowBuildRelocatedMap(
             {
                 uint32 previousCount = out;
                 CowAppendMapping(
-                    res,
-                    &out,
-                    New[nr].extLocation + nrUsed,
-                    take,
-                    EXTENT_RECORDED_ALLOCATED << 30,
-                    BSh,
-                    maxExtentLength,
-                    replacePos,
-                    &lastFileBlockOffset);
+                    res, &out, New[nr].extLocation + nrUsed, take, EXTENT_RECORDED_ALLOCATED << 30, BSh,
+                    maxExtentLength, replacePos, &lastFileBlockOffset);
                 if (Cursor && !cursorSet && i == FirstIndex)
                 {
                     Cursor->Index = (out == previousCount && previousCount) ? previousCount - 1 : previousCount;
@@ -1557,14 +1550,7 @@ CowBuildRelocatedMap(
         if (b < e)
         {
             CowAppendMapping(
-                res,
-                &out,
-                Old[i].extLocation + (b - s),
-                bytes - ((b - s) << BSh),
-                flags,
-                BSh,
-                maxExtentLength,
-                b,
+                res, &out, Old[i].extLocation + (b - s), bytes - ((b - s) << BSh), flags, BSh, maxExtentLength, b,
                 &lastFileBlockOffset);
         }
     }
