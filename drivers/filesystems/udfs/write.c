@@ -550,7 +550,8 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
 
         /* Recorded-file and cached writes can bypass UDFWriteData entirely.
          * Persist OPEN LVID before accepting either route. */
-        if (!Wait && (!Vcb->Modified || Vcb->IntegrityType == INTEGRITY_TYPE_CLOSE))
+        if (!Wait && !Vcb->CDR_Mode &&
+            (!Vcb->Modified || Vcb->IntegrityType == INTEGRITY_TYPE_CLOSE))
             try_return(Status = STATUS_PENDING);
         Status = UDFOpenIntegrityForWrite(IrpContext, Vcb, FALSE);
         if (!NT_SUCCESS(Status))
