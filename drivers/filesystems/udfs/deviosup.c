@@ -119,6 +119,7 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
     ULONG UserBufferOffset = 0;
     LONGLONG CurrentOffset = StartingOffset;
     ULONG RemainingByteCount;
+    ULONG RequestedByteCount = ByteCount;
     ULONG ThisByteCount;
 
     BOOLEAN Unaligned;
@@ -273,7 +274,9 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
         LONGLONG DiskOffset;
         ULONG CurrentByteCount;
 
-        if (UDFLookupAllocation(IrpContext,
+        if (ByteCount != 0 && RequestedByteCount == ByteCount &&
+            ByteCount <= MmGetMdlByteCount(IrpContext->Irp->MdlAddress) &&
+            UDFLookupAllocation(IrpContext,
                                 Fcb,
                                 StartingOffset,
                                 &DiskOffset,
