@@ -53,6 +53,85 @@ UDFCowSetDataMappingsDirty(IN PVCB Vcb, IN BOOLEAN Dirty)
     CowUnlock(Vcb);
 }
 
+NTSTATUS
+UDFCowAcquireFileMappingRead(IN PVCB Vcb, IN PFCB Fcb, OUT PBOOLEAN Acquired)
+{
+    PUDF_COW workerCow;
+    PERESOURCE resource;
+    LARGE_INTEGER delay;
+    BOOLEAN stopping;
+    ULONG i;
+
+    *Acquired = FALSE;
+    if (!Fcb || !Fcb->FcbNonpaged)
+        return STATUS_SUCCESS;
+
+    /* FE allocation-descriptor construction walks DataLoc.Mapping. */
+    resource = &Fcb->FcbNonpaged->FcbPagingIoResource;
+    KeEnterCriticalRegion();
+    if (ExIsResourceAcquiredSharedLite(resource))
+    {
+        KeLeaveCriticalRegion();
+        return STATUS_SUCCESS;
+    }
+
+    CowLock(Vcb, FALSE);
+    workerCow = Vcb->Cow;
+    if (!workerCow || workerCow->Thread != PsGetCurrentThread())
+        workerCow = NULL;
+    CowUnlock(Vcb);
+
+    if (!workerCow)
+    {
+        ExAcquireResourceSharedLite(resource, TRUE);
+        *Acquired = TRUE;
+        return STATUS_SUCCESS;
+    }
+
+    /* A paging write can wait for this worker to stop while holding the
+     * resource exclusively, so the worker must poll and honor Stop. */
+    delay.QuadPart = -10LL * 1000;
+    for (i = 0; i < UDF_COW_QUIESCE_TRIES; i++)
+    {
+        if (ExAcquireResourceSharedLite(resource, FALSE))
+        {
+            CowLock(Vcb, FALSE);
+            stopping = Vcb->Cow != workerCow || workerCow->Stop;
+            CowUnlock(Vcb);
+            if (stopping)
+            {
+                ExReleaseResourceLite(resource);
+                KeLeaveCriticalRegion();
+                return STATUS_CANT_WAIT;
+            }
+            *Acquired = TRUE;
+            return STATUS_SUCCESS;
+        }
+
+        CowLock(Vcb, FALSE);
+        stopping = Vcb->Cow != workerCow || workerCow->Stop;
+        CowUnlock(Vcb);
+        if (stopping)
+        {
+            KeLeaveCriticalRegion();
+            return STATUS_CANT_WAIT;
+        }
+        KeDelayExecutionThread(KernelMode, FALSE, &delay);
+    }
+    KeLeaveCriticalRegion();
+    return STATUS_CANT_WAIT;
+}
+
+VOID
+UDFCowReleaseFileMappingRead(IN PFCB Fcb, IN BOOLEAN Acquired)
+{
+    if (Acquired)
+    {
+        ExReleaseResourceLite(&Fcb->FcbNonpaged->FcbPagingIoResource);
+        KeLeaveCriticalRegion();
+    }
+}
+
 BOOLEAN
 UDFCowDeferMetadataGrowth(IN PVCB Vcb)
 {
@@ -1959,8 +2038,7 @@ CowReleaseDataFrees(PVCB Vcb, PUDF_DATALOC_INFO Dloc, BOOLEAN All)
     for (node = Dloc->CowDataFrees; node; node = next)
     {
         next = node->Next;
-        if (All ||
-            (!InterlockedCompareExchange(&Dloc->CowDataFeReaders, 0, 0) && node->Gen - Dloc->CowDataGenBuilt <= 0))
+        if (All || node->Gen - Dloc->CowDataGenBuilt <= 0)
         {
             node->Next = ready;
             ready = node;
@@ -1989,19 +2067,6 @@ VOID
 UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
 {
     CowReleaseDataFrees(Vcb, Dloc, FALSE);
-}
-
-VOID
-UDFCowDataFeReadBegin(IN PUDF_DATALOC_INFO Dloc)
-{
-    InterlockedIncrement(&Dloc->CowDataFeReaders);
-}
-
-VOID
-UDFCowDataFeReadEnd(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
-{
-    if (!InterlockedDecrement(&Dloc->CowDataFeReaders))
-        CowReleaseDataFrees(Vcb, Dloc, FALSE);
 }
 
 /* The in-memory file is going away. A modified entry has been written by

@@ -162,11 +162,11 @@ UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old)
 VOID
 UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
 
-VOID
-UDFCowDataFeReadBegin(IN PUDF_DATALOC_INFO Dloc);
+NTSTATUS
+UDFCowAcquireFileMappingRead(IN PVCB Vcb, IN PFCB Fcb, OUT PBOOLEAN Acquired);
 
 VOID
-UDFCowDataFeReadEnd(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
+UDFCowReleaseFileMappingRead(IN PFCB Fcb, IN BOOLEAN Acquired);
 
 VOID
 UDFCowDataDlocGone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);

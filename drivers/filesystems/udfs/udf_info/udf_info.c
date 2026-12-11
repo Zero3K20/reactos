@@ -6869,17 +6869,19 @@ retry_flush_FE:
 NTSTATUS
 UDFFlushFE(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, uint32 PartNum)
 {
+    BOOLEAN MappingReadAcquired = FALSE;
     NTSTATUS status = UDFDrainNewFileData(IrpContext, Vcb, FileInfo);
     if (NT_SUCCESS(status))
+        status = UDFCowAcquireFileMappingRead(Vcb, FileInfo->Fcb, &MappingReadAcquired);
+    if (NT_SUCCESS(status))
     {
-        UDFCowDataFeReadBegin(FileInfo->Dloc);
         _SEH2_TRY
         {
             status = UDFFlushFEInternal(IrpContext, Vcb, FileInfo, PartNum, NULL, NULL);
         }
         _SEH2_FINALLY
         {
-            UDFCowDataFeReadEnd(Vcb, FileInfo->Dloc);
+            UDFCowReleaseFileMappingRead(FileInfo->Fcb, MappingReadAcquired);
         }
         _SEH2_END;
     }
@@ -6895,8 +6897,24 @@ UDFStageNewFileEntry(PIRP_CONTEXT IrpContext,
                      int8 *Buffer,
                      PBOOLEAN Staged)
 {
+    BOOLEAN MappingReadAcquired = FALSE;
+    NTSTATUS status;
+
     *Staged = FALSE;
-    return UDFFlushFEInternal(IrpContext, Vcb, FileInfo, PartNum, Buffer, Staged);
+    status = UDFCowAcquireFileMappingRead(Vcb, FileInfo->Fcb, &MappingReadAcquired);
+    if (NT_SUCCESS(status))
+    {
+        _SEH2_TRY
+        {
+            status = UDFFlushFEInternal(IrpContext, Vcb, FileInfo, PartNum, Buffer, Staged);
+        }
+        _SEH2_FINALLY
+        {
+            UDFCowReleaseFileMappingRead(FileInfo->Fcb, MappingReadAcquired);
+        }
+        _SEH2_END;
+    }
+    return status;
 }
 
 NTSTATUS
