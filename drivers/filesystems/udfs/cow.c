@@ -64,7 +64,6 @@ UDFCowDeferMetadataGrowth(IN PVCB Vcb)
     if (cow && cow->Thread == PsGetCurrentThread())
     {
         InterlockedExchange(&Vcb->CowMetadataGrowthPending, TRUE);
-        InterlockedExchange(&cow->Stop, TRUE);
         KeSetEvent(&cow->Wake, IO_NO_INCREMENT, FALSE);
         deferred = TRUE;
     }
@@ -739,8 +738,8 @@ CowThread(PVOID Context)
         KeWaitForSingleObject(&cow->Wake, Executive, KernelMode, FALSE, &timeout);
         if (cow->Stop)
             break;
-        if (Vcb->VcbCondition != VcbMounted ||
-            FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD) ||
+        if (Vcb->VcbCondition != VcbMounted || FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD) ||
+            InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0) ||
             (!cow->DirtyUnits && !cow->Pending && !cow->Waiting &&
              !InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0)))
             continue;
