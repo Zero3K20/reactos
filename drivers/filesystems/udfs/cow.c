@@ -1919,10 +1919,22 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         if (!map[i].extLocation || CowInRuns(Vcb->Cow, map[i].extLocation) ||
             CowInRuns(Vcb->Cow, map[i].extLocation + blocks - 1))
         {
+            if (ExtentCursor && foundFirst)
+            {
+                ExtentCursor->Mapping = map;
+                ExtentCursor->Index = firstIndex;
+                ExtentCursor->FileBlockOffset = firstPos;
+            }
             CowUnlock(Vcb);
             return NULL;
         }
         need += min(e, first + count) - max(s, first);
+    }
+    if (ExtentCursor && foundFirst)
+    {
+        ExtentCursor->Mapping = map;
+        ExtentCursor->Index = firstIndex;
+        ExtentCursor->FileBlockOffset = firstPos;
     }
     CowUnlock(Vcb);
     if (!need)
