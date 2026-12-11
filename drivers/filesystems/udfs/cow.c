@@ -1483,16 +1483,7 @@ CowBuildRelocatedMap(
         if (s >= end)
         {
             CowAppendMapping(
-                res,
-                &out,
-                Old[i].extLocation,
-                bytes,
-                flags,
-                BSh,
-                maxExtentLength,
-                s,
-                &lastFileBlockOffset,
-                offsets);
+                res, &out, Old[i].extLocation, bytes, flags, BSh, maxExtentLength, s, &lastFileBlockOffset, offsets);
             i++;
             if (i < oldCount)
             {
@@ -1508,16 +1499,7 @@ CowBuildRelocatedMap(
         {
             uint32 previousCount = out;
             CowAppendMapping(
-                res,
-                &out,
-                Old[i].extLocation,
-                bytes,
-                flags,
-                BSh,
-                maxExtentLength,
-                s,
-                &lastFileBlockOffset,
-                offsets);
+                res, &out, Old[i].extLocation, bytes, flags, BSh, maxExtentLength, s, &lastFileBlockOffset, offsets);
             if (Cursor && !cursorSet && i == FirstIndex)
             {
                 Cursor->Index = (out == previousCount && previousCount) ? previousCount - 1 : previousCount;
@@ -1531,15 +1513,7 @@ CowBuildRelocatedMap(
         if (a > s)
         {
             CowAppendMapping(
-                res,
-                &out,
-                Old[i].extLocation,
-                (a - s) << BSh,
-                flags,
-                BSh,
-                maxExtentLength,
-                s,
-                &lastFileBlockOffset,
+                res, &out, Old[i].extLocation, (a - s) << BSh, flags, BSh, maxExtentLength, s, &lastFileBlockOffset,
                 offsets);
         }
         fr[freed].extLocation = Old[i].extLocation + (a - s);
@@ -1725,10 +1699,9 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         i = low ? low - 1 : 0;
         pos = offsets[i];
     }
-    else if (dloc->CowRelocateCursor.Mapping == map &&
-             dloc->CowRelocateCursorGen == dloc->CowDataGen &&
-        dloc->CowRelocateCursor.Index < oldCount &&
-        first >= dloc->CowRelocateCursor.FileBlockOffset &&
+    else if (
+        dloc->CowRelocateCursor.Mapping == map && dloc->CowRelocateCursorGen == dloc->CowDataGen &&
+        dloc->CowRelocateCursor.Index < oldCount && first >= dloc->CowRelocateCursor.FileBlockOffset &&
         (map[dloc->CowRelocateCursor.Index].extLength & UDF_EXTENT_LENGTH_MASK))
     {
         i = dloc->CowRelocateCursor.Index;
@@ -1788,20 +1761,9 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             MyFreePool__(alloc.Mapping);
         return NULL; // no room for a copy: write in place
     }
-    status = CowBuildRelocatedMap(map,
-                                  first,
-                                  count,
-                                  alloc.Mapping,
-                                  BSh,
-                                  oldCount,
-                                  firstIndex,
-                                  firstPos,
-                                  ExtentCursor,
-                                  &newMap,
-                                  &freed,
-                                  &newMapCount,
-                                  &newOffsets,
-                                  offsets);
+    status = CowBuildRelocatedMap(
+        map, first, count, alloc.Mapping, BSh, oldCount, firstIndex, firstPos, ExtentCursor, &newMap, &freed,
+        &newMapCount, &newOffsets, offsets);
     if (!NT_SUCCESS(status))
     {
         if (ExtentCursor)
