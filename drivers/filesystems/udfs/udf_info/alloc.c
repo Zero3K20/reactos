@@ -1005,6 +1005,9 @@ retry_after_growth:
             UDFSetModified(Vcb);
             ExtInfo->Length = Length;
             UDFReleaseResource(&(Vcb->BitMapResource1));
+            if ((widenAttempted || growthAttempted) &&
+                InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
+                UDFCowMetadataGrowthComplete(Vcb);
             return STATUS_SUCCESS;
         }
     }
@@ -1081,8 +1084,6 @@ retry_after_growth:
         {
             growthAttempted = TRUE;
             widenAttempted = FALSE;
-            if (InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
-                UDFCowMetadataGrowthComplete(Vcb);
             goto retry_after_growth;
         }
         return status;

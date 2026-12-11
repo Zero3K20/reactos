@@ -1321,8 +1321,6 @@ UDFCowWiden(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Blocks)
         if (status != STATUS_RETRY)
             break;
     }
-    if (NT_SUCCESS(status) && InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
-        UDFCowMetadataGrowthComplete(Vcb);
     /* Without copy-on-write the allocation proceeds over the whole area. */
     return STATUS_SUCCESS;
 }
