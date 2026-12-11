@@ -129,6 +129,9 @@ BOOLEAN
 UDFCowDeferMetadataGrowth(IN PVCB Vcb);
 
 VOID
+UDFCowClearMetadataGrowthPending(IN PVCB Vcb);
+
+VOID
 UDFCowMetadataGrowthComplete(IN PVCB Vcb);
 
 BOOLEAN

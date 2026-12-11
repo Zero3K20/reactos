@@ -670,6 +670,7 @@ UDFFlushVolume(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN ULONG FlushFlags)
             UDFCowSetDataMappingsDirty(Vcb, TRUE);
             return IoStatus.Status;
         }
+        UDFCowClearMetadataGrowthPending(Vcb);
 
         if (Vcb->MetadataBitmapModified)
         {

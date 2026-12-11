@@ -71,6 +71,24 @@ UDFCowDeferMetadataGrowth(IN PVCB Vcb)
 }
 
 VOID
+UDFCowClearMetadataGrowthPending(IN PVCB Vcb)
+{
+    PUDF_COW cow;
+
+    CowLock(Vcb, TRUE);
+    if (!InterlockedExchange(&Vcb->CowMetadataGrowthPending, FALSE))
+    {
+        CowUnlock(Vcb);
+        return;
+    }
+
+    cow = Vcb->Cow;
+    if (cow)
+        KeSetEvent(&cow->Wake, IO_NO_INCREMENT, FALSE);
+    CowUnlock(Vcb);
+}
+
+VOID
 UDFCowMetadataGrowthComplete(IN PVCB Vcb)
 {
     PUDF_COW cow;
@@ -762,7 +780,7 @@ CowThread(PVOID Context)
                                &ioStatus,
                                UDF_FLUSH_FLAGS_LITE);
             if (NT_SUCCESS(ioStatus.Status))
-                InterlockedExchange(&Vcb->CowMetadataGrowthPending, FALSE);
+                UDFCowClearMetadataGrowthPending(Vcb);
             else
                 InterlockedExchange(&cow->DataMappingsDirty, 1);
         }
