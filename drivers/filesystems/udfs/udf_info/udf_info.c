@@ -6870,10 +6870,19 @@ NTSTATUS
 UDFFlushFE(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, uint32 PartNum)
 {
     BOOLEAN MappingReadAcquired = FALSE;
+    BOOLEAN MappingReadDeferred = FALSE;
     NTSTATUS status = UDFDrainNewFileData(IrpContext, Vcb, FileInfo);
     if (NT_SUCCESS(status))
+    {
         status = UDFCowAcquireFileMappingRead(Vcb, FileInfo->Fcb, &MappingReadAcquired);
-    if (NT_SUCCESS(status))
+        if (status == STATUS_DEVICE_BUSY && Vcb->Cow && Vcb->Cow->Thread == PsGetCurrentThread())
+        {
+            UDFCowSetDataMappingsDirty(Vcb, TRUE);
+            MappingReadDeferred = TRUE;
+            status = STATUS_SUCCESS;
+        }
+    }
+    if (NT_SUCCESS(status) && !MappingReadDeferred)
     {
         _SEH2_TRY
         {
@@ -6890,12 +6899,13 @@ UDFFlushFE(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, uint32 Pa
 }
 
 NTSTATUS
-UDFStageNewFileEntry(PIRP_CONTEXT IrpContext,
-                     PVCB Vcb,
-                     PUDF_FILE_INFO FileInfo,
-                     uint32 PartNum,
-                     int8 *Buffer,
-                     PBOOLEAN Staged)
+UDFStageNewFileEntry(
+    PIRP_CONTEXT IrpContext,
+    PVCB Vcb,
+    PUDF_FILE_INFO FileInfo,
+    uint32 PartNum,
+    int8 *Buffer,
+    PBOOLEAN Staged)
 {
     BOOLEAN MappingReadAcquired = FALSE;
     NTSTATUS status;

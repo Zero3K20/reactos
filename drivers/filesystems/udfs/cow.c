@@ -90,36 +90,26 @@ UDFCowAcquireFileMappingRead(IN PVCB Vcb, IN PFCB Fcb, OUT PBOOLEAN Acquired)
 
     /* A paging write can wait for this worker to stop while holding the
      * resource exclusively, so the worker must poll and honor Stop. */
-    delay.QuadPart = -10LL * 1000;
+    delay.QuadPart = -10LL * 1000 * 20;
     for (i = 0; i < UDF_COW_QUIESCE_TRIES; i++)
     {
-        if (ExAcquireResourceSharedLite(resource, FALSE))
-        {
-            CowLock(Vcb, FALSE);
-            stopping = Vcb->Cow != workerCow || workerCow->Stop;
-            CowUnlock(Vcb);
-            if (stopping)
-            {
-                ExReleaseResourceLite(resource);
-                KeLeaveCriticalRegion();
-                return STATUS_CANT_WAIT;
-            }
-            *Acquired = TRUE;
-            return STATUS_SUCCESS;
-        }
-
         CowLock(Vcb, FALSE);
         stopping = Vcb->Cow != workerCow || workerCow->Stop;
         CowUnlock(Vcb);
         if (stopping)
         {
             KeLeaveCriticalRegion();
-            return STATUS_CANT_WAIT;
+            return STATUS_DEVICE_BUSY;
+        }
+        if (ExAcquireResourceSharedLite(resource, FALSE))
+        {
+            *Acquired = TRUE;
+            return STATUS_SUCCESS;
         }
         KeDelayExecutionThread(KernelMode, FALSE, &delay);
     }
     KeLeaveCriticalRegion();
-    return STATUS_CANT_WAIT;
+    return STATUS_DEVICE_BUSY;
 }
 
 VOID
@@ -858,7 +848,8 @@ CowThread(PVOID Context)
                                Vcb->RootIndexFcb->FileInfo,
                                &ioStatus,
                                UDF_FLUSH_FLAGS_LITE);
-            if (NT_SUCCESS(ioStatus.Status))
+            if (NT_SUCCESS(ioStatus.Status) &&
+                !InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0))
                 UDFCowClearMetadataGrowthPending(Vcb);
             else
                 InterlockedExchange(&cow->DataMappingsDirty, 1);
