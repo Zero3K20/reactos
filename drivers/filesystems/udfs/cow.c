@@ -64,7 +64,6 @@ UDFCowDeferMetadataGrowth(IN PVCB Vcb)
     if (cow && cow->Thread == PsGetCurrentThread())
     {
         InterlockedExchange(&Vcb->CowMetadataGrowthPending, TRUE);
-        KeSetEvent(&cow->Wake, IO_NO_INCREMENT, FALSE);
         deferred = TRUE;
     }
     CowUnlock(Vcb);
@@ -739,7 +738,6 @@ CowThread(PVOID Context)
         if (cow->Stop)
             break;
         if (Vcb->VcbCondition != VcbMounted || FlagOn(Vcb->VcbState, VCB_STATE_VOLUME_READ_ONLY | UDF_VCB_FLAGS_DEAD) ||
-            InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0) ||
             (!cow->DirtyUnits && !cow->Pending && !cow->Waiting &&
              !InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0)))
             continue;
@@ -752,8 +750,8 @@ CowThread(PVOID Context)
         irpContext.Flags = IRP_CONTEXT_FLAG_ON_STACK | IRP_CONTEXT_FLAG_WAIT;
         KeEnterCriticalRegion();
         held = CowQuiesce(Vcb, cow);
-        if (held && !cow->Stop && !InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0) &&
-            Vcb->RootIndexFcb && Vcb->RootIndexFcb->FileInfo && InterlockedExchange(&cow->DataMappingsDirty, 0))
+        if (held && !cow->Stop && Vcb->RootIndexFcb && Vcb->RootIndexFcb->FileInfo &&
+            InterlockedExchange(&cow->DataMappingsDirty, 0))
         {
             IO_STATUS_BLOCK ioStatus;
             ioStatus.Status = STATUS_SUCCESS;
@@ -763,7 +761,9 @@ CowThread(PVOID Context)
                                Vcb->RootIndexFcb->FileInfo,
                                &ioStatus,
                                UDF_FLUSH_FLAGS_LITE);
-            if (!NT_SUCCESS(ioStatus.Status))
+            if (NT_SUCCESS(ioStatus.Status))
+                InterlockedExchange(&Vcb->CowMetadataGrowthPending, FALSE);
+            else
                 InterlockedExchange(&cow->DataMappingsDirty, 1);
         }
         if (!cow->Stop && !InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0) &&
