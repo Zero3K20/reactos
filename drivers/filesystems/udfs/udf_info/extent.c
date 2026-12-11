@@ -3323,7 +3323,7 @@ UDFReadExtent(IN PIRP_CONTEXT IrpContext,
 
     PEXTENT_MAP Extent = ExtInfo->Mapping; // Extent array
     SIZE_T to_read;
-    uint32 Lba, sect_offs, flags, Index;
+    uint32 Lba, sect_offs, flags;
     uint32 index;
     NTSTATUS status;
     // prevent reading out of data space
