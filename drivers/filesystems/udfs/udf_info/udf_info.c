@@ -6871,7 +6871,18 @@ UDFFlushFE(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, uint32 Pa
 {
     NTSTATUS status = UDFDrainNewFileData(IrpContext, Vcb, FileInfo);
     if (NT_SUCCESS(status))
-        status = UDFFlushFEInternal(IrpContext, Vcb, FileInfo, PartNum, NULL, NULL);
+    {
+        UDFCowDataFeReadBegin(FileInfo->Dloc);
+        _SEH2_TRY
+        {
+            status = UDFFlushFEInternal(IrpContext, Vcb, FileInfo, PartNum, NULL, NULL);
+        }
+        _SEH2_FINALLY
+        {
+            UDFCowDataFeReadEnd(Vcb, FileInfo->Dloc);
+        }
+        _SEH2_END;
+    }
     UDFRememberMetadataWritebackError(IrpContext, Vcb, FileInfo, status);
     return status;
 }

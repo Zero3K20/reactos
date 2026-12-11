@@ -163,6 +163,12 @@ VOID
 UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
 
 VOID
+UDFCowDataFeReadBegin(IN PUDF_DATALOC_INFO Dloc);
+
+VOID
+UDFCowDataFeReadEnd(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
+
+VOID
 UDFCowDataDlocGone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
 
 #endif // _UDF_COW_H_

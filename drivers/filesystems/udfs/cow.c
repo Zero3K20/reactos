@@ -1959,7 +1959,8 @@ CowReleaseDataFrees(PVCB Vcb, PUDF_DATALOC_INFO Dloc, BOOLEAN All)
     for (node = Dloc->CowDataFrees; node; node = next)
     {
         next = node->Next;
-        if (All || node->Gen - Dloc->CowDataGenBuilt <= 0)
+        if (All ||
+            (!InterlockedCompareExchange(&Dloc->CowDataFeReaders, 0, 0) && node->Gen - Dloc->CowDataGenBuilt <= 0))
         {
             node->Next = ready;
             ready = node;
@@ -1988,6 +1989,19 @@ VOID
 UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
 {
     CowReleaseDataFrees(Vcb, Dloc, FALSE);
+}
+
+VOID
+UDFCowDataFeReadBegin(IN PUDF_DATALOC_INFO Dloc)
+{
+    InterlockedIncrement(&Dloc->CowDataFeReaders);
+}
+
+VOID
+UDFCowDataFeReadEnd(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
+{
+    if (!InterlockedDecrement(&Dloc->CowDataFeReaders))
+        CowReleaseDataFrees(Vcb, Dloc, FALSE);
 }
 
 /* The in-memory file is going away. A modified entry has been written by
