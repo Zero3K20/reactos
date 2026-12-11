@@ -6870,19 +6870,14 @@ NTSTATUS
 UDFFlushFE(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, uint32 PartNum)
 {
     BOOLEAN MappingReadAcquired = FALSE;
-    BOOLEAN MappingReadDeferred = FALSE;
     NTSTATUS status = UDFDrainNewFileData(IrpContext, Vcb, FileInfo);
     if (NT_SUCCESS(status))
     {
         status = UDFCowAcquireFileMappingRead(Vcb, FileInfo->Fcb, &MappingReadAcquired);
         if (status == STATUS_DEVICE_BUSY && Vcb->Cow && Vcb->Cow->Thread == PsGetCurrentThread())
-        {
             UDFCowSetDataMappingsDirty(Vcb, TRUE);
-            MappingReadDeferred = TRUE;
-            status = STATUS_SUCCESS;
-        }
     }
-    if (NT_SUCCESS(status) && !MappingReadDeferred)
+    if (NT_SUCCESS(status))
     {
         _SEH2_TRY
         {

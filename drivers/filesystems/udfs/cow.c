@@ -878,12 +878,18 @@ UDFCowSync(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
     if (!Vcb->Cow)
         return STATUS_SUCCESS;
     KeEnterCriticalRegion();
-    if (!ExIsResourceAcquiredSharedLite(&Vcb->VcbResource))
+    if (!ExIsResourceAcquiredExclusiveLite(&Vcb->VcbResource))
     {
+        if (ExIsResourceAcquiredSharedLite(&Vcb->VcbResource))
+        {
+            KeLeaveCriticalRegion();
+            return STATUS_DEVICE_BUSY;
+        }
         ExAcquireResourceExclusiveLite(&Vcb->VcbResource, TRUE);
         held = TRUE;
     }
-    status = UDFCowCheckpoint(IrpContext, Vcb, FALSE);
+    status = UDFCowDataMappingsDirty(Vcb) ? STATUS_DEVICE_BUSY
+                                          : UDFCowCheckpoint(IrpContext, Vcb, FALSE);
     if (held)
         ExReleaseResourceLite(&Vcb->VcbResource);
     KeLeaveCriticalRegion();
