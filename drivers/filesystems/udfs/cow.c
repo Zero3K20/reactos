@@ -58,9 +58,7 @@ UDFCowAcquireFileMappingRead(IN PVCB Vcb, IN PFCB Fcb, OUT PBOOLEAN Acquired)
 {
     PUDF_COW workerCow;
     PERESOURCE resource;
-    LARGE_INTEGER delay;
     BOOLEAN stopping;
-    ULONG i;
 
     *Acquired = FALSE;
     if (!Fcb || !Fcb->FcbNonpaged)
@@ -89,27 +87,18 @@ UDFCowAcquireFileMappingRead(IN PVCB Vcb, IN PFCB Fcb, OUT PBOOLEAN Acquired)
     }
 
     /* A paging write can wait for this worker to stop while holding the
-     * resource exclusively, so the worker must poll and honor Stop. */
-    delay.QuadPart = -10LL * 1000 * 20;
-    for (i = 0; i < UDF_COW_QUIESCE_TRIES; i++)
+     * resource exclusively. Defer this background flush rather than holding
+     * the volume resource while waiting for the paging write to finish. */
+    CowLock(Vcb, FALSE);
+    stopping = Vcb->Cow != workerCow || workerCow->Stop;
+    CowUnlock(Vcb);
+    if (stopping || !ExAcquireResourceSharedLite(resource, FALSE))
     {
-        CowLock(Vcb, FALSE);
-        stopping = Vcb->Cow != workerCow || workerCow->Stop;
-        CowUnlock(Vcb);
-        if (stopping)
-        {
-            KeLeaveCriticalRegion();
-            return STATUS_DEVICE_BUSY;
-        }
-        if (ExAcquireResourceSharedLite(resource, FALSE))
-        {
-            *Acquired = TRUE;
-            return STATUS_SUCCESS;
-        }
-        KeDelayExecutionThread(KernelMode, FALSE, &delay);
+        KeLeaveCriticalRegion();
+        return STATUS_DEVICE_BUSY;
     }
-    KeLeaveCriticalRegion();
-    return STATUS_DEVICE_BUSY;
+    *Acquired = TRUE;
+    return STATUS_SUCCESS;
 }
 
 VOID
@@ -754,7 +743,11 @@ UDFCowCheckpoint(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN ApplyAllFre
     UDFReleaseResource(&(Vcb->BitMapResource1));
 
     CowLock(Vcb, TRUE);
-    status = CowCheckpointLocked(IrpContext, Vcb, cow);
+    if (InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0) &&
+        !(cow->Stop && InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0)))
+        status = STATUS_DEVICE_BUSY;
+    else
+        status = CowCheckpointLocked(IrpContext, Vcb, cow);
     CowUnlock(Vcb);
 
     if (NT_SUCCESS(status))
@@ -872,6 +865,7 @@ CowThread(PVOID Context)
 NTSTATUS
 UDFCowSync(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
 {
+    IO_STATUS_BLOCK ioStatus;
     NTSTATUS status;
     BOOLEAN held = FALSE;
 
@@ -888,8 +882,33 @@ UDFCowSync(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
         ExAcquireResourceExclusiveLite(&Vcb->VcbResource, TRUE);
         held = TRUE;
     }
-    status = UDFCowDataMappingsDirty(Vcb) ? STATUS_DEVICE_BUSY
-                                          : UDFCowCheckpoint(IrpContext, Vcb, FALSE);
+    status = STATUS_SUCCESS;
+    if (InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 0))
+    {
+        ioStatus.Status = STATUS_SUCCESS;
+        ioStatus.Information = 0;
+        if (!Vcb->RootIndexFcb || !Vcb->RootIndexFcb->FileInfo)
+            status = STATUS_FILE_CORRUPT_ERROR;
+        else
+        {
+            UDFFlushADirectory(IrpContext,
+                               Vcb,
+                               Vcb->RootIndexFcb->FileInfo,
+                               &ioStatus,
+                               UDF_FLUSH_FLAGS_LITE);
+            status = ioStatus.Status;
+        }
+        if (!NT_SUCCESS(status) || UDFCowDataMappingsDirty(Vcb))
+        {
+            InterlockedExchange(&Vcb->Cow->DataMappingsDirty, TRUE);
+            if (NT_SUCCESS(status))
+                status = STATUS_DEVICE_BUSY;
+        }
+        else
+            UDFCowClearMetadataGrowthPending(Vcb);
+    }
+    if (NT_SUCCESS(status))
+        status = UDFCowCheckpoint(IrpContext, Vcb, FALSE);
     if (held)
         ExReleaseResourceLite(&Vcb->VcbResource);
     KeLeaveCriticalRegion();
