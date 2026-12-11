@@ -368,6 +368,7 @@ typedef struct _UDF_DATALOC_INFO
     PEXTENT_MAP CowRelocateMapCountMapping;
     uint32 CowRelocateMapCount;
     LONG CowRelocateMapCountGen;
+    uint32 *CowRelocateOffsets;
 } UDF_DATALOC_INFO;
 
 typedef UDF_DATALOC_INFO *PUDF_DATALOC_INFO;

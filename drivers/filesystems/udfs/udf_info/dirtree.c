@@ -1670,6 +1670,8 @@ UDFRemoveDloc(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
     Vcb->DlocFreeHint = min(Vcb->DlocFreeHint, (ULONG)i);
     UDFReleaseResource(&(Vcb->DlocResource));
     UDFReleaseDirectoryFECheckpoint(Vcb, Dloc);
+    if (Dloc->CowRelocateOffsets)
+        MyFreePool__(Dloc->CowRelocateOffsets);
     MyFreePool__(Dloc);
     return STATUS_SUCCESS;
 } // end UDFRemoveDloc()
@@ -1728,6 +1730,8 @@ UDFFreeDloc(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
     }
     UDFReleaseResource(&(Vcb->DlocResource));
     UDFReleaseDirectoryFECheckpoint(Vcb, Dloc);
+    if (Dloc->CowRelocateOffsets)
+        MyFreePool__(Dloc->CowRelocateOffsets);
     MyFreePool__(Dloc);
 } // end UDFFreeDloc()
 
@@ -1766,6 +1770,8 @@ UDFReleaseDlocList(IN PVCB Vcb)
         if (Vcb->DlocList[i].Dloc)
         {
             UDFReleaseDirectoryFECheckpoint(Vcb, Vcb->DlocList[i].Dloc);
+            if (Vcb->DlocList[i].Dloc->CowRelocateOffsets)
+                MyFreePool__(Vcb->DlocList[i].Dloc->CowRelocateOffsets);
             MyFreePool__(Vcb->DlocList[i].Dloc);
         }
     }
