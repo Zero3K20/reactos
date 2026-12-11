@@ -246,7 +246,22 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
 
             ASSERT(!UdfSectorOffset(Vcb, ByteCount));
 
+            // Conversion can replace the extent mapping, so upgrade only for
+            // that operation and restore the caller's lock mode afterwards.
+            BOOLEAN PagingIoExclusive =
+                ExIsResourceAcquiredExclusiveLite(Fcb->Header.PagingIoResource);
+            if (!PagingIoExclusive)
+            {
+                UDFReleasePagingIo(IrpContext, Fcb);
+                UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+            }
+
             Status = UDFConvertToRecorded(IrpContext, Fcb, StartingOffset, ByteCount);
+
+            if (!PagingIoExclusive)
+            {
+                UDFConvertExclusiveToSharedLite(Fcb->Header.PagingIoResource);
+            }
 
             if (!NT_SUCCESS(Status))
             {

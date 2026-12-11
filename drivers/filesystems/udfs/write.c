@@ -775,15 +775,20 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
             }
             Fcb->NtReqFCBFlags |= UDF_NTREQ_FCB_MODIFIED;
 
-            // Acquire PagingIoResource exclusive to serialize with
-            // UDFMarkAllocatedAsRecorded which may free and replace
-            // ExtInfo->Mapping during NOT_RECORDED -> RECORDED conversion.
-            // Without this, a concurrent UDFResizeExtent (holding PagingIoResource
-            // exclusive for file extension) can use a stale Mapping pointer
-            // that was freed by our UDFMarkAllocatedAsRecorded call.
+            // Serialize mapping updates. Recorded extents can be written
+            // concurrently; UDFNonCachedIo upgrades this resource if extent
+            // conversion is needed. COW relocation and embedded data require
+            // exclusive access.
             if (!PagingIoResourceAcquired)
             {
-                UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+                if ((Fcb->FcbState & UDF_FCB_EMBEDDED_DATA) || Vcb->Cow)
+                {
+                    UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+                }
+                else if (!UDFAcquireResourceShared(&Fcb->FcbNonpaged->FcbPagingIoResource, Wait))
+                {
+                    try_return(Status = STATUS_PENDING);
+                }
                 PagingIoResourceAcquired = TRUE;
             }
 
