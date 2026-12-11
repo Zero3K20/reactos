@@ -1048,6 +1048,13 @@ retry_after_growth:
             UDFReleaseResource(&(Vcb->MetadataGrowResource));
             goto retry_after_growth;
         }
+        if (UDFCowDeferMetadataGrowth(Vcb))
+        {
+            UDFReleaseResource(&(Vcb->MetadataGrowResource));
+            if (CanRetryCow)
+                *CanRetryCow = TRUE;
+            return STATUS_DISK_FULL;
+        }
         /* Growth rewrites the Metadata File entries from the home layout,
          * so copy-on-write steps aside and starts again afterwards. */
         {

@@ -53,6 +53,25 @@ UDFCowSetDataMappingsDirty(IN PVCB Vcb, IN BOOLEAN Dirty)
     CowUnlock(Vcb);
 }
 
+BOOLEAN
+UDFCowDeferMetadataGrowth(IN PVCB Vcb)
+{
+    PUDF_COW cow;
+    BOOLEAN deferred = FALSE;
+
+    CowLock(Vcb, TRUE);
+    cow = Vcb->Cow;
+    if (cow && cow->Thread == PsGetCurrentThread())
+    {
+        InterlockedExchange(&Vcb->CowMetadataGrowthPending, TRUE);
+        InterlockedExchange(&cow->Stop, TRUE);
+        KeSetEvent(&cow->Wake, IO_NO_INCREMENT, FALSE);
+        deferred = TRUE;
+    }
+    CowUnlock(Vcb);
+    return deferred;
+}
+
 static __inline BOOLEAN
 CowStale(PUDF_COW Cow, uint32 Unit)
 {
@@ -713,7 +732,9 @@ CowThread(PVOID Context)
         irpContext.Flags = IRP_CONTEXT_FLAG_ON_STACK | IRP_CONTEXT_FLAG_WAIT;
         KeEnterCriticalRegion();
         held = CowQuiesce(Vcb, cow);
-        if (held && !cow->Stop && Vcb->RootIndexFcb && Vcb->RootIndexFcb->FileInfo &&
+        if (held && !cow->Stop &&
+            !InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0) &&
+            Vcb->RootIndexFcb && Vcb->RootIndexFcb->FileInfo &&
             InterlockedExchange(&cow->DataMappingsDirty, 0))
         {
             IO_STATUS_BLOCK ioStatus;
@@ -728,6 +749,7 @@ CowThread(PVOID Context)
                 InterlockedExchange(&cow->DataMappingsDirty, 1);
         }
         if (!cow->Stop &&
+            !InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0) &&
             !InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0))
             (VOID) UDFCowCheckpoint(&irpContext, Vcb, FALSE);
         if (held)
@@ -764,12 +786,15 @@ UDFCowSync(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
 }
 
 static VOID
-CowStopThread(PUDF_COW Cow)
+CowStopThread(PVCB Vcb, PUDF_COW Cow)
 {
+    CowLock(Vcb, TRUE);
+    if (Vcb->Cow == Cow)
+        InterlockedExchange(&Cow->Stop, 1);
+    KeSetEvent(&Cow->Wake, IO_NO_INCREMENT, FALSE);
+    CowUnlock(Vcb);
     if (!Cow->Thread)
         return;
-    InterlockedExchange(&Cow->Stop, 1);
-    KeSetEvent(&Cow->Wake, IO_NO_INCREMENT, FALSE);
     KeWaitForSingleObject(Cow->Thread, Executive, KernelMode, FALSE, NULL);
     ObDereferenceObject(Cow->Thread);
     Cow->Thread = NULL;
@@ -1113,7 +1138,11 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     CowUnlock(Vcb);
     UDFReleaseResource(&(Vcb->BitMapResource1));
 
+    if (InterlockedExchange(&Vcb->CowMetadataGrowthPending, FALSE))
+        InterlockedExchange(&cow->DataMappingsDirty, TRUE);
     CowStartThread(Vcb, cow);
+    if (InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0))
+        KeSetEvent(&cow->Wake, IO_NO_INCREMENT, FALSE);
     MyFreePool__(sector);
     UDFPrint(("UDF COW: on, %lu of %lu metadata blocks in %lu+%lu extents\n",
               (ULONG)cow->Limit,
@@ -1257,8 +1286,14 @@ UDFCowWiden(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 Blocks)
     if (!cow)
         return STATUS_SUCCESS;
     want = cow->Limit + Blocks;
-    if (CowWidenInPlace(IrpContext, Vcb, cow, want))
+    if (CowWidenInPlace(IrpContext, Vcb, cow, want) &&
+        !InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
         return STATUS_SUCCESS;
+    if (cow->Thread == PsGetCurrentThread())
+    {
+        (VOID) UDFCowDeferMetadataGrowth(Vcb);
+        return STATUS_CANT_WAIT;
+    }
     status = UDFCowStop(IrpContext, Vcb);
     if (!NT_SUCCESS(status))
         return status;
@@ -1288,16 +1323,32 @@ UDFCowStop(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
 
     if (!cow)
         return STATUS_SUCCESS;
+    if (cow->Thread == PsGetCurrentThread())
+    {
+        (VOID) UDFCowDeferMetadataGrowth(Vcb);
+        return STATUS_CANT_WAIT;
+    }
     if (ExIsResourceAcquiredExclusiveLite(&Vcb->BitMapResource1))
         return STATUS_CANT_WAIT;
     /* Widening or stopping COW must not commit allocation metadata while
      * a relocated file mapping is still absent from its File Entry. */
-    if (UDFCowDataMappingsDirty(Vcb))
+    if (UDFCowDataMappingsDirty(Vcb) &&
+        !InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
         return STATUS_CANT_WAIT;
-    CowStopThread(cow);
+    CowStopThread(Vcb, cow);
+
+    /* A relocation that passed its final COW-state check must finish the
+     * mapping switch before the checkpoint or teardown can proceed. */
+    {
+        LARGE_INTEGER delay;
+        delay.QuadPart = -10LL * 1000;
+        while (InterlockedCompareExchange(&Vcb->CowRelocateSwitches, 0, 0))
+            KeDelayExecutionThread(KernelMode, FALSE, &delay);
+    }
 
     /* A paging write can relocate data while the thread is stopping. */
-    if (UDFCowDataMappingsDirty(Vcb))
+    if (UDFCowDataMappingsDirty(Vcb) &&
+        !InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
     {
         CowStartThread(Vcb, cow);
         return STATUS_CANT_WAIT;
@@ -1334,7 +1385,8 @@ UDFCowStop(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
 
     UDFAcquireResourceExclusive(&(Vcb->BitMapResource1), TRUE);
     CowLock(Vcb, TRUE);
-    if (InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0))
+    if (InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0) &&
+        !InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
     {
         CowUnlock(Vcb);
         UDFReleaseResource(&(Vcb->BitMapResource1));
@@ -1365,7 +1417,7 @@ UDFCowTeardown(IN PVCB Vcb)
 
     if (!cow)
         return;
-    CowStopThread(cow);
+    CowStopThread(Vcb, cow);
     Vcb->Cow = NULL;
     CowFree(cow);
 }
@@ -1791,19 +1843,31 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     RtlCopyMemory(node->Map, freed, (n + 1) * sizeof(EXTENT_MAP));
     node->Next = NULL;
     MyFreePool__(freed);
-    MyFreePool__(alloc.Mapping);
 
     /* Keep stopping/checkpointing from racing the mapping replacement and
      * the file-entry writeback that records it. */
     CowLock(Vcb, FALSE);
-    if (Vcb->Cow)
+    if (!Vcb->Cow || Vcb->Cow->Stop ||
+        InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
     {
-        InterlockedExchangeAdd((PLONG)&Vcb->Cow->DataBlocksMoved, (LONG)need);
-        InterlockedExchange(&Vcb->Cow->DataMappingsDirty, 1);
+        CowUnlock(Vcb);
+        if (ExtentCursor)
+            RtlZeroMemory(ExtentCursor, sizeof(*ExtentCursor));
+        UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
+        MyFreePool__(alloc.Mapping);
+        MyFreePool__(newMap);
+        if (newOffsets)
+            MyFreePool__(newOffsets);
+        MyFreePool__(node);
+        if (RelocationStatus)
+            *RelocationStatus = STATUS_CANT_WAIT;
+        return NULL;
     }
+    MyFreePool__(alloc.Mapping);
+    InterlockedIncrement(&Vcb->CowRelocateSwitches);
+    InterlockedExchangeAdd((PLONG)&Vcb->Cow->DataBlocksMoved, (LONG)need);
+    InterlockedExchange(&Vcb->Cow->DataMappingsDirty, TRUE);
     CowUnlock(Vcb);
-
-    UDFCowSetDataMappingsDirty(Vcb, TRUE);
 
     /* Switch the mapping; the new generation makes the next file entry
      * flush rebuild its allocation descriptors. */
@@ -1822,6 +1886,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     dloc->DataLoc.Modified = TRUE;
     dloc->AllocLoc.Modified = TRUE;
     UDFCowSetDataMappingsDirty(Vcb, TRUE);
+    InterlockedDecrement(&Vcb->CowRelocateSwitches);
     if (offsets)
         MyFreePool__(offsets);
     return node;

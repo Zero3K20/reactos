@@ -661,6 +661,8 @@ struct VCB
     // copy-on-write of the metadata partition (cow.c)
     ERESOURCE CowResource;
     struct _UDF_COW *Cow;
+    volatile LONG CowMetadataGrowthPending;
+    volatile LONG CowRelocateSwitches;
     // guards UDF_DATALOC_INFO::CowDataFrees lists
     KSPIN_LOCK CowDataLock;
 
