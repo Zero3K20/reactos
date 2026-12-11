@@ -481,10 +481,10 @@ UDFCowDeferFree(IN PVCB Vcb, IN PEXTENT_MAP Map)
         ;
     if (!n)
         return TRUE;
-    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
-                                           sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
+    node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool, sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
     if (!node)
         return FALSE;
+    node->OldMapping = NULL;
     RtlCopyMemory(node->Map, Map, (n + 1) * sizeof(EXTENT_MAP));
     node->Map[n].extLength = 0;
     node->Map[n].extLocation = 0;
@@ -1879,6 +1879,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     }
     RtlCopyMemory(node->Map, freed, (n + 1) * sizeof(EXTENT_MAP));
     node->Next = NULL;
+    node->OldMapping = NULL;
     MyFreePool__(freed);
 
     /* Keep stopping/checkpointing from racing the mapping replacement and
@@ -1908,7 +1909,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     /* Switch the mapping; the new generation makes the next file entry
      * flush rebuild its allocation descriptors. */
     dloc->DataLoc.Mapping = newMap;
-    MyFreePool__(map);
+    node->OldMapping = map;
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
     if (ExtentCursor)
     {
@@ -1927,6 +1928,9 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         MyFreePool__(offsets);
     return node;
 }
+
+static VOID
+CowReleaseDataFrees(PVCB Vcb, PUDF_DATALOC_INFO Dloc, BOOLEAN All);
 
 /* Queue the blocks a relocation replaced on the file until its entry is
  * written with the new mapping. */
@@ -1973,6 +1977,8 @@ CowReleaseDataFrees(PVCB Vcb, PUDF_DATALOC_INFO Dloc, BOOLEAN All)
     {
         next = node->Next;
         UDFMarkSpaceAsXXX(Vcb, 0, node->Map, AS_DISCARDED);
+        if (node->OldMapping)
+            MyFreePool__(node->OldMapping);
         MyFreePool__(node);
     }
 }

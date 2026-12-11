@@ -53,8 +53,9 @@ typedef struct _UDF_COW_RUN
 typedef struct _UDF_COW_FREE
 {
     struct _UDF_COW_FREE *Next;
-    LONG Gen;          // file data: mapping generation that dropped them
-    EXTENT_MAP Map[1]; // terminated copy of a released mapping
+    LONG Gen;               // file data: mapping generation that dropped them
+    PEXTENT_MAP OldMapping; // retained until the FE is written from the new map
+    EXTENT_MAP Map[1];      // terminated copy of a released mapping
 } UDF_COW_FREE, *PUDF_COW_FREE;
 
 typedef struct _UDF_COW
