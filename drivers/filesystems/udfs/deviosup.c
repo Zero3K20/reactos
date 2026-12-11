@@ -262,6 +262,7 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
             ASSERT(!UdfSectorOffset(Vcb, ByteCount));
 
             RtlZeroMemory(&Fcb->FileInfo->Dloc->CowRelocateCursor, sizeof(Fcb->FileInfo->Dloc->CowRelocateCursor));
+            Fcb->FileInfo->Dloc->CowRelocateMapCountMapping = NULL;
             if (PagingIoResourceExclusive && !*PagingIoResourceExclusive)
             {
                 UDFReleasePagingIo(IrpContext, Fcb);

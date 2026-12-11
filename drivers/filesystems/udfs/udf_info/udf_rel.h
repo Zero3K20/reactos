@@ -365,6 +365,9 @@ typedef struct _UDF_DATALOC_INFO
     /* Reuse the last relocation's map position while its generation is current. */
     UDF_EXTENT_MAP_CURSOR CowRelocateCursor;
     LONG CowRelocateCursorGen;
+    PEXTENT_MAP CowRelocateMapCountMapping;
+    uint32 CowRelocateMapCount;
+    LONG CowRelocateMapCountGen;
 } UDF_DATALOC_INFO;
 
 typedef UDF_DATALOC_INFO *PUDF_DATALOC_INFO;

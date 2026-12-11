@@ -1424,7 +1424,8 @@ CowBuildRelocatedMap(
     uint32 FirstPosition,
     PUDF_EXTENT_MAP_CURSOR Cursor,
     PEXTENT_MAP *Result,
-    PEXTENT_MAP *Freed)
+    PEXTENT_MAP *Freed,
+    uint32 *ResultCount)
 {
     uint32 oldCount = OldCount, newCount, i, out = 0, freed = 0, nr = 0, nrUsed = 0;
     uint32 pos = FirstPosition, end = First + Count;
@@ -1562,6 +1563,7 @@ CowBuildRelocatedMap(
         Cursor->Mapping = res;
     *Result = res;
     *Freed = fr;
+    *ResultCount = out;
     return STATUS_SUCCESS;
 }
 
@@ -1602,7 +1604,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     PEXTENT_MAP map, newMap = NULL, freed = NULL;
     EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
-    uint32 first, count, need = 0, pos = 0, i, n, ref, oldCount, firstIndex = 0, firstPos = 0;
+    uint32 first, count, need = 0, pos = 0, i, n, ref, oldCount, newMapCount;
+    uint32 firstIndex = 0, firstPos = 0;
     uint32 BSh = Vcb->SectorShift;
     NTSTATUS status;
     BOOLEAN canRetryCow = FALSE, foundFirst = FALSE;
@@ -1625,7 +1628,22 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     first = (uint32)(Offset >> BSh);
     count = (Length + Vcb->SectorSize - 1) >> BSh;
 
+    if (dloc->CowRelocateMapCountMapping == map &&
+        dloc->CowRelocateMapCountGen == dloc->CowDataGen)
+    {
+        oldCount = dloc->CowRelocateMapCount;
+    }
+    else
+    {
+        for (oldCount = 0; map[oldCount].extLength & UDF_EXTENT_LENGTH_MASK; oldCount++)
+            ;
+        dloc->CowRelocateMapCountMapping = map;
+        dloc->CowRelocateMapCount = oldCount;
+        dloc->CowRelocateMapCountGen = dloc->CowDataGen;
+    }
+
     if (dloc->CowRelocateCursor.Mapping == map && dloc->CowRelocateCursorGen == dloc->CowDataGen &&
+        dloc->CowRelocateCursor.Index < oldCount &&
         first >= dloc->CowRelocateCursor.FileBlockOffset &&
         (map[dloc->CowRelocateCursor.Index].extLength & UDF_EXTENT_LENGTH_MASK))
     {
@@ -1669,9 +1687,6 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     if (!need)
         return NULL;
 
-    for (oldCount = i; map[oldCount].extLength & UDF_EXTENT_LENGTH_MASK; oldCount++)
-        ;
-
     ref = Vcb->MetadataPhysRef;
     status = UDFAllocFreeExtentEx(IrpContext,
                                   Vcb,
@@ -1699,7 +1714,8 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                                   firstPos,
                                   ExtentCursor,
                                   &newMap,
-                                  &freed);
+                                  &freed,
+                                  &newMapCount);
     if (!NT_SUCCESS(status))
     {
         if (ExtentCursor)
@@ -1749,6 +1765,9 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         dloc->CowRelocateCursor = *ExtentCursor;
         dloc->CowRelocateCursorGen = node->Gen;
     }
+    dloc->CowRelocateMapCountMapping = newMap;
+    dloc->CowRelocateMapCount = newMapCount;
+    dloc->CowRelocateMapCountGen = node->Gen;
     dloc->DataLoc.Modified = TRUE;
     dloc->AllocLoc.Modified = TRUE;
     UDFCowSetDataMappingsDirty(Vcb, TRUE);

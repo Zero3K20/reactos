@@ -5318,6 +5318,7 @@ UDFResizeFileUnordered__(IN PIRP_CONTEXT IrpContext,
     if (NewLength == FileInfo->Dloc->DataLoc.Length)
         return STATUS_SUCCESS;
     RtlZeroMemory(&FileInfo->Dloc->CowRelocateCursor, sizeof(FileInfo->Dloc->CowRelocateCursor));
+    FileInfo->Dloc->CowRelocateMapCountMapping = NULL;
     if (FileInfo->ParentFile && (FileInfo->Index >= 2))
     {
         UDFDirIndex(FileInfo->ParentFile->Dloc->DirIndex, FileInfo->Index)->FI_Flags &=
@@ -6483,6 +6484,7 @@ UDFWriteFileData(IN PIRP_CONTEXT IrpContext,
     PUDF_DATALOC_INFO Dloc = FileInfo->Dloc;
 
     RtlZeroMemory(&Dloc->CowRelocateCursor, sizeof(Dloc->CowRelocateCursor));
+    Dloc->CowRelocateMapCountMapping = NULL;
     if (((((PFILE_ENTRY)(Dloc->FileEntry))->icbTag.flags & ICB_FLAG_ALLOC_MASK) !=
          ICB_FLAG_AD_IN_ICB) ||
         (Dloc->DataLoc.Offset != Dloc->FileEntryLen) ||
