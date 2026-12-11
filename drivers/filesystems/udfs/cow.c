@@ -72,6 +72,27 @@ UDFCowDeferMetadataGrowth(IN PVCB Vcb)
     return deferred;
 }
 
+VOID
+UDFCowMetadataGrowthComplete(IN PVCB Vcb)
+{
+    PUDF_COW cow;
+
+    CowLock(Vcb, TRUE);
+    if (!InterlockedExchange(&Vcb->CowMetadataGrowthPending, FALSE))
+    {
+        CowUnlock(Vcb);
+        return;
+    }
+
+    cow = Vcb->Cow;
+    if (cow)
+    {
+        InterlockedExchange(&cow->DataMappingsDirty, TRUE);
+        KeSetEvent(&cow->Wake, IO_NO_INCREMENT, FALSE);
+    }
+    CowUnlock(Vcb);
+}
+
 static __inline BOOLEAN
 CowStale(PUDF_COW Cow, uint32 Unit)
 {
@@ -1135,7 +1156,7 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
     CowUnlock(Vcb);
     UDFReleaseResource(&(Vcb->BitMapResource1));
 
-    if (InterlockedExchange(&Vcb->CowMetadataGrowthPending, FALSE))
+    if (InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
         InterlockedExchange(&cow->DataMappingsDirty, TRUE);
     CowStartThread(Vcb, cow);
     if (InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0))

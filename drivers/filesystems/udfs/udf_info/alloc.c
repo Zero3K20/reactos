@@ -1005,6 +1005,8 @@ retry_after_growth:
             UDFSetModified(Vcb);
             ExtInfo->Length = Length;
             UDFReleaseResource(&(Vcb->BitMapResource1));
+            if (InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
+                UDFCowMetadataGrowthComplete(Vcb);
             return STATUS_SUCCESS;
         }
     }
@@ -1016,6 +1018,12 @@ retry_after_growth:
         NTSTATUS status;
         /* Free space past the copy-on-write limit: cover more of it. */
         widenAttempted = TRUE;
+        if (UDFCowDeferMetadataGrowth(Vcb))
+        {
+            if (CanRetryCow)
+                *CanRetryCow = TRUE;
+            return STATUS_DISK_FULL;
+        }
         if (!UDFAcquireResourceExclusive(&(Vcb->MetadataGrowResource),
                                          !ExIsResourceAcquiredExclusiveLite(
                                              &(Vcb->BitMapResource1))))
@@ -1034,6 +1042,12 @@ retry_after_growth:
     if (!growthAttempted)
     {
         NTSTATUS status;
+        if (UDFCowDeferMetadataGrowth(Vcb))
+        {
+            if (CanRetryCow)
+                *CanRetryCow = TRUE;
+            return STATUS_DISK_FULL;
+        }
         /* Two creates can run out of metadata space at once. Growth swaps
          * and frees the metadata file's extent maps, so only one thread may
          * grow; a thread that waited retries with what the other added.
@@ -1047,13 +1061,6 @@ retry_after_growth:
         {
             UDFReleaseResource(&(Vcb->MetadataGrowResource));
             goto retry_after_growth;
-        }
-        if (UDFCowDeferMetadataGrowth(Vcb))
-        {
-            UDFReleaseResource(&(Vcb->MetadataGrowResource));
-            if (CanRetryCow)
-                *CanRetryCow = TRUE;
-            return STATUS_DISK_FULL;
         }
         /* Growth rewrites the Metadata File entries from the home layout,
          * so copy-on-write steps aside and starts again afterwards. */
@@ -1076,6 +1083,8 @@ retry_after_growth:
         {
             growthAttempted = TRUE;
             widenAttempted = FALSE;
+            if (InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
+                UDFCowMetadataGrowthComplete(Vcb);
             goto retry_after_growth;
         }
         return status;

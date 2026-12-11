@@ -128,6 +128,9 @@ UDFCowSetDataMappingsDirty(IN PVCB Vcb, IN BOOLEAN Dirty);
 BOOLEAN
 UDFCowDeferMetadataGrowth(IN PVCB Vcb);
 
+VOID
+UDFCowMetadataGrowthComplete(IN PVCB Vcb);
+
 BOOLEAN
 UDFCowIo(IN PIRP_CONTEXT IrpContext,
          IN PVCB Vcb,
