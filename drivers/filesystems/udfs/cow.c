@@ -732,10 +732,8 @@ CowThread(PVOID Context)
         irpContext.Flags = IRP_CONTEXT_FLAG_ON_STACK | IRP_CONTEXT_FLAG_WAIT;
         KeEnterCriticalRegion();
         held = CowQuiesce(Vcb, cow);
-        if (held && !cow->Stop &&
-            !InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0) &&
-            Vcb->RootIndexFcb && Vcb->RootIndexFcb->FileInfo &&
-            InterlockedExchange(&cow->DataMappingsDirty, 0))
+        if (held && !cow->Stop && !InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0) &&
+            Vcb->RootIndexFcb && Vcb->RootIndexFcb->FileInfo && InterlockedExchange(&cow->DataMappingsDirty, 0))
         {
             IO_STATUS_BLOCK ioStatus;
             ioStatus.Status = STATUS_SUCCESS;
@@ -748,8 +746,7 @@ CowThread(PVOID Context)
             if (!NT_SUCCESS(ioStatus.Status))
                 InterlockedExchange(&cow->DataMappingsDirty, 1);
         }
-        if (!cow->Stop &&
-            !InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0) &&
+        if (!cow->Stop && !InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0) &&
             !InterlockedCompareExchange(&cow->DataMappingsDirty, 0, 0))
             (VOID) UDFCowCheckpoint(&irpContext, Vcb, FALSE);
         if (held)
@@ -1330,8 +1327,10 @@ UDFCowStop(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb)
     }
     if (ExIsResourceAcquiredExclusiveLite(&Vcb->BitMapResource1))
         return STATUS_CANT_WAIT;
-    /* Widening or stopping COW must not commit allocation metadata while
-     * a relocated file mapping is still absent from its File Entry. */
+    /* A failed background FE flush can require Metadata File growth. After
+     * that worker exits and all mapping switches drain, the old extents stay
+     * allocated until their new FE is written, so this one pending-growth
+     * case may checkpoint safely and retry the FE after growth. */
     if (UDFCowDataMappingsDirty(Vcb) &&
         !InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
         return STATUS_CANT_WAIT;
@@ -1847,8 +1846,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     /* Keep stopping/checkpointing from racing the mapping replacement and
      * the file-entry writeback that records it. */
     CowLock(Vcb, FALSE);
-    if (!Vcb->Cow || Vcb->Cow->Stop ||
-        InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
+    if (!Vcb->Cow || Vcb->Cow->Stop || InterlockedCompareExchange(&Vcb->CowMetadataGrowthPending, 0, 0))
     {
         CowUnlock(Vcb);
         if (ExtentCursor)
