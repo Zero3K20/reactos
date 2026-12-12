@@ -6433,6 +6433,7 @@ UDFWriteFEBlock(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, uint
     PUDF_DATALOC_INFO Dloc = FileInfo->Dloc;
     uint32 WriteLen;
     SIZE_T WrittenBytes = 0;
+    LONG checkpointSerial;
     NTSTATUS status = UDFFlushDirectoryAppend(IrpContext, Vcb, FileInfo);
     if (!NT_SUCCESS(status))
     {
@@ -6443,6 +6444,7 @@ UDFWriteFEBlock(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, uint
     /* A failed or short write may have replaced part of the old sector.
      * It must never leave an eligible old attribute-only checkpoint. */
     UDFDirectoryFEWriteStarting(Dloc);
+    checkpointSerial = InterlockedCompareExchange(&Vcb->CowCheckpointSerial, 0, 0);
     status = UDFWriteExtent(IrpContext,
                             Vcb,
                             &Dloc->FELoc,
@@ -6455,6 +6457,7 @@ UDFWriteFEBlock(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_FILE_INFO FileInfo, uint
         status = STATUS_IO_DEVICE_ERROR;
     if (NT_SUCCESS(status))
     {
+        InterlockedExchange(&Dloc->CowDataFlushSerial, checkpointSerial);
         /* File data copy-on-write: blocks the written mapping dropped. */
         if (Dloc->CowDataFrees)
             UDFCowDataFeWritten(Vcb, Dloc);

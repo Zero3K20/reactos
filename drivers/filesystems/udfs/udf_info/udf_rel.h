@@ -354,6 +354,7 @@ typedef struct _UDF_DATALOC_INFO
     struct _UDF_COW_FREE *CowDataFrees;
     volatile LONG CowDataGen;
     LONG CowDataGenBuilt;
+    volatile LONG CowDataFlushSerial;
 } UDF_DATALOC_INFO;
 
 typedef UDF_DATALOC_INFO *PUDF_DATALOC_INFO;
