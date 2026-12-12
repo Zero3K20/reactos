@@ -819,28 +819,63 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 /* File data copy-on-write: put recorded data being
                  * overwritten in new blocks (cow.c). */
                 {
+                    BOOLEAN FullyRecorded = FALSE;
                     PUDF_COW_FREE Replaced = Vcb->Cow ? UDFCowRelocateData(IrpContext,
                                                                            Vcb,
                                                                            Fcb,
                                                                            StartingOffset,
-                                                                           TruncatedLength)
+                                                                           TruncatedLength,
+                                                                           &FullyRecorded)
                                                       : NULL;
+
+                    /* Once relocation has switched the mapping, disjoint,
+                     * fully recorded writes can share the paging resource
+                     * during device I/O. Keep the exclusive resource for
+                     * conversions, short tails, and paging writes. */
+                    if (Replaced && FullyRecorded && !PagingIo)
+                    {
+                        UDFReleasePagingIo(IrpContext, Fcb);
+                        PagingIoResourceAcquired = FALSE;
+                        if (UDFAcquireResourceShared(Fcb->Header.PagingIoResource, TRUE))
+                            PagingIoResourceAcquired = TRUE;
+                        else
+                        {
+                            UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+                            PagingIoResourceAcquired = TRUE;
+                        }
+                    }
+
                     Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength);
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
                     /* Record the new mapping now so the next checkpoint
                      * carries it, rather than when the file is closed
-                     * (a file can stay open for the whole session). Only
-                     * when the main resource is ours or free: taking it
-                     * after the paging resource must not block. */
+                     * (a file can stay open for the whole session). All
+                     * data I/O using this mapping must finish before the
+                     * file entry can publish it. */
                     if (Replaced && NT_SUCCESS(Status))
                     {
                         PERESOURCE Main = &Fcb->FcbNonpaged->FcbResource;
                         BOOLEAN Owned, Taken;
+
+                        if (PagingIoResourceAcquired)
+                        {
+                            UDFReleasePagingIo(IrpContext, Fcb);
+                            PagingIoResourceAcquired = FALSE;
+                        }
                         KeEnterCriticalRegion();
-                        Owned = ExIsResourceAcquiredSharedLite(Main);
+                        Owned = ExIsResourceAcquiredExclusiveLite(Main);
+                        if (!Owned && MainResourceAcquired)
+                        {
+                            UDFReleaseFcb(IrpContext, Fcb);
+                            MainResourceAcquired = FALSE;
+                        }
                         Taken = !Owned && ExAcquireResourceExclusiveLite(Main, FALSE);
+                        if (Taken)
+                            MainResourceAcquired = TRUE;
                         if (Owned || Taken)
                         {
+                            UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+                            PagingIoResourceAcquired = TRUE;
                             (VOID) UDFFlushFE(IrpContext,
                                               Vcb,
                                               Fcb->FileInfo,
@@ -848,8 +883,13 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                                                         Fcb->FileInfo->Dloc->FELoc
                                                                             .Mapping[0]
                                                                             .extLocation));
+                            UDFReleasePagingIo(IrpContext, Fcb);
+                            PagingIoResourceAcquired = FALSE;
                             if (Taken)
+                            {
                                 ExReleaseResourceLite(Main);
+                                MainResourceAcquired = FALSE;
+                            }
                         }
                         KeLeaveCriticalRegion();
                     }
