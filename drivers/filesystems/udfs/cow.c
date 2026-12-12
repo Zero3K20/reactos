@@ -90,17 +90,25 @@ CowLbnToPhys(PUDF_COW Cow, BOOLEAN Mirror, uint8 Region, uint32 Lbn, uint32 *Ava
 }
 
 static BOOLEAN
-CowInRuns(PUDF_COW Cow, uint32 Lba)
+CowInRuns(PUDF_COW Cow, uint32 Lba, uint32 Blocks)
 {
     uint32 i, r;
 
+    if (!Blocks)
+        return FALSE;
     for (i = 0; i < Cow->MainRuns; i++)
         for (r = 0; r < 2; r++)
-            if (Lba >= Cow->Main[i].Lba[r] && Lba - Cow->Main[i].Lba[r] < Cow->Main[i].Blocks)
+            if ((Lba >= Cow->Main[i].Lba[r] &&
+                 Lba - Cow->Main[i].Lba[r] < Cow->Main[i].Blocks) ||
+                (Cow->Main[i].Lba[r] > Lba &&
+                 Cow->Main[i].Lba[r] - Lba < Blocks))
                 return TRUE;
     for (i = 0; Cow->Duplicated && i < Cow->MirrorRuns; i++)
         for (r = 0; r < 2; r++)
-            if (Lba >= Cow->Mirror[i].Lba[r] && Lba - Cow->Mirror[i].Lba[r] < Cow->Mirror[i].Blocks)
+            if ((Lba >= Cow->Mirror[i].Lba[r] &&
+                 Lba - Cow->Mirror[i].Lba[r] < Cow->Mirror[i].Blocks) ||
+                (Cow->Mirror[i].Lba[r] > Lba &&
+                 Cow->Mirror[i].Lba[r] - Lba < Blocks))
                 return TRUE;
     return FALSE;
 }
@@ -448,7 +456,7 @@ CowTrim(PVCB Vcb, PUDF_COW Cow, PUDF_COW_FREE List)
             len = (node->Map[i].extLength & UDF_EXTENT_LENGTH_MASK) >> Vcb->SectorShift;
             /* Freed metadata blocks share the metadata area; only data
              * blocks outside it are handed back to the device. */
-            if (!len || CowInRuns(Cow, lba) || CowInRuns(Cow, lba + len - 1))
+            if (!len || CowInRuns(Cow, lba, len))
                 continue;
             if (count == UDF_COW_TRIM_RANGES)
                 break;
@@ -1597,8 +1605,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
             covered = overlapEnd;
         if ((map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
             continue;
-        if (!map[i].extLocation || CowInRuns(Vcb->Cow, map[i].extLocation) ||
-            CowInRuns(Vcb->Cow, map[i].extLocation + blocks - 1))
+        if (!map[i].extLocation || CowInRuns(Vcb->Cow, map[i].extLocation, blocks))
         {
             if (Action == UDF_COW_RELOCATE_PREPARE)
                 *Status = STATUS_NOT_SUPPORTED;
