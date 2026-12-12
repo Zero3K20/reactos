@@ -825,7 +825,6 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                                                            StartingOffset,
                                                                            TruncatedLength)
                                                       : NULL;
-
                     Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength);
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
                     /* Record the new mapping now so the next checkpoint
@@ -837,7 +836,6 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                     {
                         PERESOURCE Main = &Fcb->FcbNonpaged->FcbResource;
                         BOOLEAN Owned, Taken;
-
                         KeEnterCriticalRegion();
                         Owned = ExIsResourceAcquiredSharedLite(Main);
                         Taken = !Owned && ExAcquireResourceExclusiveLite(Main, FALSE);
