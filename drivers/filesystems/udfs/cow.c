@@ -579,6 +579,7 @@ CowCheckpointLocked(PIRP_CONTEXT IrpContext, PVCB Vcb, PUDF_COW Cow)
     }
     Cow->DirtyUnits = 0;
     Cow->Checkpoints++;
+    InterlockedIncrement(&Vcb->CowCheckpointSerial);
     return status;
 }
 
@@ -1035,6 +1036,7 @@ CowStartEx(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN uint32 MinLimit)
         goto fail;
     }
     CowLock(Vcb, TRUE);
+    InterlockedIncrement(&Vcb->CowCheckpointSerial);
     Vcb->Cow = cow;
     CowUnlock(Vcb);
     UDFReleaseResource(&(Vcb->BitMapResource1));

@@ -827,12 +827,13 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                                       : NULL;
                     Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength);
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
-                    /* Record the new mapping now so the next checkpoint
-                     * carries it, rather than when the file is closed
-                     * (a file can stay open for the whole session). Only
-                     * when the main resource is ours or free: taking it
-                     * after the paging resource must not block. */
-                    if (Replaced && NT_SUCCESS(Status))
+                    /* Rebuild at most once per checkpoint unless this is a
+                     * write-through request. Taking Main after Paging must
+                     * not block. Unflushed mappings remain dirty. */
+                    if (Replaced && NT_SUCCESS(Status) &&
+                        (FlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH) ||
+                         InterlockedCompareExchange(&Fcb->FileInfo->Dloc->CowDataFlushSerial, 0, 0) !=
+                             InterlockedCompareExchange(&Vcb->CowCheckpointSerial, 0, 0)))
                     {
                         PERESOURCE Main = &Fcb->FcbNonpaged->FcbResource;
                         BOOLEAN Owned, Taken;
