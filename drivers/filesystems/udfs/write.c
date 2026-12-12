@@ -917,7 +917,6 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                     }
 
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
-                    UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
                     /* Record the new mapping now so the next checkpoint
                      * carries it, rather than when the file is closed
                      * (a file can stay open for the whole session). Only
