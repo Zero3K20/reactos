@@ -857,6 +857,7 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                     NumberBytesWritten = CowBytesWritten;
                     ASize = UDFGetFileAllocationSize(Vcb, Fcb->FileInfo);
                     UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo, &ASize);
+                    SetFlag(FileObject->Flags, FO_FILE_MODIFIED);
                     try_return(Status = STATUS_SUCCESS);
                 }
 
