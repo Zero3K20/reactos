@@ -53,6 +53,8 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
     PCCB Ccb = NULL;
     PVCB Vcb = NULL;
     PVOID SystemBuffer = NULL;
+    PUDF_COW_FREE CowTransaction = NULL;
+    PEXTENT_MAP CowIoMapping = NULL;
 
     LONGLONG ASize;
     LONGLONG OldVDL;
@@ -71,6 +73,7 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
     BOOLEAN RecursiveWriteThrough = FALSE;
     BOOLEAN ZeroBlock = FALSE;
     BOOLEAN ZeroBlockDone = FALSE;
+    BOOLEAN CowWriteCandidate = FALSE;
     struct UDF_IO_CONTEXT LocalIoContext;
 
     // Examine our input parameters to determine if this is noncached and/or
@@ -775,15 +778,26 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
             }
             Fcb->NtReqFCBFlags |= UDF_NTREQ_FCB_MODIFIED;
 
-            // Acquire PagingIoResource exclusive to serialize with
-            // UDFMarkAllocatedAsRecorded which may free and replace
-            // ExtInfo->Mapping during NOT_RECORDED -> RECORDED conversion.
-            // Without this, a concurrent UDFResizeExtent (holding PagingIoResource
-            // exclusive for file extension) can use a stale Mapping pointer
-            // that was freed by our UDFMarkAllocatedAsRecorded call.
+            // Recorded COW overwrites can build private replacement mappings
+            // while holding the paging resource shared. Other writes retain
+            // the exclusive resource because extent conversion may replace the
+            // live mapping during UDFMarkAllocatedAsRecorded.
             if (!PagingIoResourceAcquired)
             {
-                UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+                CowWriteCandidate =
+                    Vcb->Cow && !Vcb->MetadataFileInfo && !PagingIo && !WriteToEOF &&
+                    !FileSizesChanged && !ZeroBlock && StartingOffset >= 0 &&
+                    StartingOffset + TruncatedLength <= OldVDL &&
+                    !Fcb->CachedOpenHandleCount &&
+                    !Fcb->FcbNonpaged->SegmentObject.DataSectionObject &&
+                    !FlagOn(Fcb->FcbState,
+                            UDF_FCB_EMBEDDED_DATA | UDF_FCB_DIRECTORY | UDF_FCB_PAGING_FILE) &&
+                    !(StartingOffset & (Vcb->SectorSize - 1)) &&
+                    !(TruncatedLength & (Vcb->SectorSize - 1));
+                if (CowWriteCandidate)
+                    UDFAcquireResourceShared(Fcb->Header.PagingIoResource, TRUE);
+                else
+                    UDFAcquirePagingIoExclusive(IrpContext, Fcb);
                 PagingIoResourceAcquired = TRUE;
             }
 
@@ -819,13 +833,90 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 /* File data copy-on-write: put recorded data being
                  * overwritten in new blocks (cow.c). */
                 {
-                    PUDF_COW_FREE Replaced = Vcb->Cow ? UDFCowRelocateData(IrpContext,
-                                                                           Vcb,
-                                                                           Fcb,
-                                                                           StartingOffset,
-                                                                           TruncatedLength)
-                                                      : NULL;
-                    Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength);
+                    PUDF_COW_FREE Replaced = NULL;
+
+                    if (CowWriteCandidate)
+                    {
+                        CowTransaction = UDFCowRelocateData(IrpContext,
+                                                            Vcb,
+                                                            Fcb,
+                                                            StartingOffset,
+                                                            TruncatedLength,
+                                                            UDF_COW_RELOCATE_PREPARE,
+                                                            NULL,
+                                                            &CowIoMapping,
+                                                            &Status);
+                        if (Status == STATUS_NOT_SUPPORTED)
+                        {
+                            UDFReleasePagingIo(IrpContext, Fcb);
+                            UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+                            CowIoMapping = NULL;
+                            Status = STATUS_SUCCESS;
+                            CowWriteCandidate = FALSE;
+                        }
+                    }
+
+                    if (!CowWriteCandidate && Vcb->Cow)
+                    {
+                        Replaced = UDFCowRelocateData(IrpContext,
+                                                      Vcb,
+                                                      Fcb,
+                                                      StartingOffset,
+                                                      TruncatedLength,
+                                                      UDF_COW_RELOCATE_LEGACY,
+                                                      NULL,
+                                                      &CowIoMapping,
+                                                      &Status);
+                    }
+
+                    if (NT_SUCCESS(Status))
+                    {
+                        Status = UDFNonCachedIo(IrpContext,
+                                                Fcb,
+                                                StartingOffset,
+                                                TruncatedLength,
+                                                CowIoMapping);
+                        NumberBytesWritten = (ULONG)Irp->IoStatus.Information;
+                        if (CowTransaction && NT_SUCCESS(Status) &&
+                            NumberBytesWritten != TruncatedLength)
+                            Status = STATUS_IO_DEVICE_ERROR;
+                    }
+
+                    if (CowTransaction && NT_SUCCESS(Status))
+                    {
+                        UDFReleasePagingIo(IrpContext, Fcb);
+                        PagingIoResourceAcquired = FALSE;
+                        UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+                        PagingIoResourceAcquired = TRUE;
+                        Replaced = UDFCowRelocateData(IrpContext,
+                                                      Vcb,
+                                                      Fcb,
+                                                      StartingOffset,
+                                                      TruncatedLength,
+                                                      UDF_COW_RELOCATE_PUBLISH,
+                                                      CowTransaction,
+                                                      &CowIoMapping,
+                                                      &Status);
+                        if (NT_SUCCESS(Status))
+                            CowTransaction = NULL;
+                    }
+
+                    if (CowTransaction)
+                    {
+                        NTSTATUS AbortStatus;
+                        (VOID)UDFCowRelocateData(IrpContext,
+                                                 Vcb,
+                                                 Fcb,
+                                                 StartingOffset,
+                                                 TruncatedLength,
+                                                 UDF_COW_RELOCATE_ABORT,
+                                                 CowTransaction,
+                                                 &CowIoMapping,
+                                                 &AbortStatus);
+                        CowTransaction = NULL;
+                    }
+
+                    UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
                     /* Record the new mapping now so the next checkpoint
                      * carries it, rather than when the file is closed
@@ -871,6 +962,23 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
     }
     _SEH2_FINALLY
     {
+
+        if (CowTransaction)
+        {
+            NTSTATUS AbortStatus;
+            (VOID)UDFCowRelocateData(IrpContext,
+                                     Vcb,
+                                     Fcb,
+                                     StartingOffset,
+                                     TruncatedLength,
+                                     UDF_COW_RELOCATE_ABORT,
+                                     CowTransaction,
+                                     &CowIoMapping,
+                                     &AbortStatus);
+            CowTransaction = NULL;
+        }
+        if (IrpContext->IoContext == &LocalIoContext)
+            IrpContext->IoContext = NULL;
 
         if (Irp != NULL)
         {

@@ -1402,33 +1402,181 @@ CowDataEligible(PVCB Vcb, PFCB Fcb)
 }
 
 /*
- * Called with the paging resource held exclusive, before a non-cached
- * write of [Offset, Offset + Length). Moves the recorded part of that range
- * to new blocks so the write does not overwrite data the last checkpoint
- * still points to. Returns the replaced blocks, to be handed to
- * UDFCowRelocateDone after the write, or NULL when nothing moved (the
- * write then goes in place as before).
+ * Prepare, publish, or abort a file-data COW replacement. PREPARE requires
+ * the paging resource shared and returns a private extent map for the write.
+ * PUBLISH and LEGACY require it exclusive.
  */
 PUDF_COW_FREE
 UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN PFCB Fcb,
                    IN LONGLONG Offset,
-                   IN ULONG Length)
+                   IN ULONG Length,
+                   IN UDF_COW_RELOCATE_ACTION Action,
+                   IN PUDF_COW_FREE Transaction,
+                   OUT PEXTENT_MAP *IoMapping,
+                   OUT NTSTATUS *Status)
 {
     PUDF_DATALOC_INFO dloc;
-    PEXTENT_MAP map, newMap = NULL, freed = NULL;
+    PEXTENT_MAP map, newMap = NULL, freed = NULL, baseMap = NULL;
     EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
-    uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
-    NTSTATUS status;
+    uint32 first, count, need = 0, pos = 0, covered, i, n, oldCount, ref, moved;
+    uint32 BSh = Vcb->SectorShift;
+    BOOLEAN allRecorded = TRUE, sameMap = FALSE;
+    NTSTATUS status = STATUS_SUCCESS;
 
-    if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
+    *IoMapping = NULL;
+    *Status = STATUS_SUCCESS;
+
+    if (Action != UDF_COW_RELOCATE_LEGACY &&
+        Action != UDF_COW_RELOCATE_PREPARE &&
+        Action != UDF_COW_RELOCATE_PUBLISH &&
+        Action != UDF_COW_RELOCATE_ABORT)
+    {
+        *Status = STATUS_INVALID_PARAMETER;
         return NULL;
+    }
+
+    if (Action == UDF_COW_RELOCATE_ABORT)
+    {
+        if (Transaction)
+        {
+            if (Transaction->AllocMap)
+                UDFMarkSpaceAsXXX(Vcb, 0, Transaction->AllocMap, AS_DISCARDED);
+            if (Transaction->DataMap)
+                MyFreePool__(Transaction->DataMap);
+            if (Transaction->AllocMap)
+                MyFreePool__(Transaction->AllocMap);
+            if (Transaction->BaseMap)
+                MyFreePool__(Transaction->BaseMap);
+            if (Transaction->OldMap)
+                MyFreePool__(Transaction->OldMap);
+            MyFreePool__(Transaction);
+        }
+        return NULL;
+    }
+
+    if (Action == UDF_COW_RELOCATE_PUBLISH)
+    {
+        PEXTENT_MAP released;
+        PUDF_COW_FREE freeNode;
+        ULONG freeCount;
+
+        if (!Transaction || !CowDataEligible(Vcb, Fcb))
+        {
+            *Status = STATUS_INVALID_PARAMETER;
+            return NULL;
+        }
+        dloc = Fcb->FileInfo->Dloc;
+        moved = Transaction->BlockCount;
+        map = dloc->DataLoc.Mapping;
+        for (i = 0;; i++)
+        {
+            if (map[i].extLocation != Transaction->BaseMap[i].extLocation ||
+                map[i].extLength != Transaction->BaseMap[i].extLength)
+                break;
+            if (!(map[i].extLength & UDF_EXTENT_LENGTH_MASK))
+            {
+                sameMap = TRUE;
+                break;
+            }
+        }
+        if (sameMap)
+        {
+            newMap = Transaction->DataMap;
+            released = Transaction->OldMap;
+        }
+        else
+        {
+            status = CowBuildRelocatedMap(map,
+                                          Transaction->FirstBlock,
+                                          Transaction->BlockCount,
+                                          Transaction->AllocMap,
+                                          BSh,
+                                          &newMap,
+                                          &released);
+            if (!NT_SUCCESS(status))
+            {
+                *Status = status;
+                return NULL;
+            }
+        }
+        for (freeCount = 0; released[freeCount].extLength; freeCount++)
+            ;
+        if (freeCount > Transaction->MapCapacity)
+        {
+            freeNode = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
+                                                       sizeof(UDF_COW_FREE) +
+                                                           freeCount * sizeof(EXTENT_MAP));
+            if (!freeNode)
+            {
+                if (!sameMap)
+                {
+                    MyFreePool__(newMap);
+                    MyFreePool__(released);
+                }
+                *Status = STATUS_INSUFFICIENT_RESOURCES;
+                return NULL;
+            }
+            freeNode->MapCapacity = freeCount;
+        }
+        else
+        {
+            freeNode = Transaction;
+            freeNode->MapCapacity = Transaction->MapCapacity;
+        }
+        RtlCopyMemory(freeNode->Map, released, (freeCount + 1) * sizeof(EXTENT_MAP));
+        if (sameMap)
+        {
+            Transaction->DataMap = NULL;
+            Transaction->OldMap = NULL;
+        }
+        else
+        {
+            if (Transaction->DataMap)
+                MyFreePool__(Transaction->DataMap);
+            if (Transaction->OldMap)
+                MyFreePool__(Transaction->OldMap);
+        }
+        if (Transaction->AllocMap)
+            MyFreePool__(Transaction->AllocMap);
+        if (Transaction->BaseMap)
+            MyFreePool__(Transaction->BaseMap);
+        if (freeNode != Transaction)
+            MyFreePool__(Transaction);
+        if (sameMap)
+            MyFreePool__(released);
+
+        dloc->DataLoc.Mapping = newMap;
+        MyFreePool__(map);
+        UDFPackMapping(Vcb, &dloc->DataLoc);
+        freeNode->Next = NULL;
+        freeNode->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
+        freeNode->DataMap = NULL;
+        freeNode->AllocMap = NULL;
+        freeNode->BaseMap = NULL;
+        freeNode->OldMap = NULL;
+        dloc->DataLoc.Modified = TRUE;
+        dloc->AllocLoc.Modified = TRUE;
+        if (Vcb->Cow)
+            Vcb->Cow->DataBlocksMoved += moved;
+        return freeNode;
+    }
+
+    if (!Length || Offset < 0 || (Offset & (Vcb->SectorSize - 1)) ||
+        (Action == UDF_COW_RELOCATE_PREPARE && (Length & (Vcb->SectorSize - 1))) ||
+        !CowDataEligible(Vcb, Fcb))
+    {
+        if (Action == UDF_COW_RELOCATE_PREPARE)
+            *Status = STATUS_NOT_SUPPORTED;
+        return NULL;
+    }
     dloc = Fcb->FileInfo->Dloc;
     map = dloc->DataLoc.Mapping;
     first = (uint32)(Offset >> BSh);
     count = (Length + Vcb->SectorSize - 1) >> BSh;
+    covered = first;
 
     /* How much recorded data the range covers; data kept inside the
      * metadata area (old layouts) is left alone. */
@@ -1437,17 +1585,40 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         uint32 bytes = map[i].extLength & UDF_EXTENT_LENGTH_MASK;
         uint32 blocks = (bytes + Vcb->SectorSize - 1) >> BSh;
         uint32 s = pos, e = pos + blocks;
+        uint32 overlapStart = max(s, first);
+        uint32 overlapEnd = min(e, first + count);
         pos = e;
-        if (e <= first || s >= first + count ||
+        if (e <= first || s >= first + count)
+            continue;
+        if (overlapStart != covered ||
             (map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
+            allRecorded = FALSE;
+        if (overlapEnd > covered)
+            covered = overlapEnd;
+        if ((map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
             continue;
         if (!map[i].extLocation || CowInRuns(Vcb->Cow, map[i].extLocation) ||
             CowInRuns(Vcb->Cow, map[i].extLocation + blocks - 1))
+        {
+            if (Action == UDF_COW_RELOCATE_PREPARE)
+                *Status = STATUS_NOT_SUPPORTED;
             return NULL;
+        }
         need += min(e, first + count) - max(s, first);
     }
-    if (!need)
+    if (covered != first + count)
+        allRecorded = FALSE;
+    if (Action == UDF_COW_RELOCATE_PREPARE && (!allRecorded || need != count))
+    {
+        *Status = STATUS_NOT_SUPPORTED;
         return NULL;
+    }
+    if (!need)
+    {
+        if (Action == UDF_COW_RELOCATE_PREPARE)
+            *Status = STATUS_NOT_SUPPORTED;
+        return NULL;
+    }
 
     ref = Vcb->MetadataPhysRef;
     status = UDFAllocFreeExtent(IrpContext,
@@ -1461,17 +1632,55 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     {
         if (alloc.Mapping)
             MyFreePool__(alloc.Mapping);
-        return NULL; // no room for a copy: write in place
+        *Status = NT_SUCCESS(status) ? STATUS_DISK_FULL : status;
+        return NULL;
     }
     status = CowBuildRelocatedMap(map, first, count, alloc.Mapping, BSh, &newMap, &freed);
     if (!NT_SUCCESS(status))
     {
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
+        *Status = status;
         return NULL;
     }
     for (n = 0; freed[n].extLength; n++)
         ;
+
+    if (Action == UDF_COW_RELOCATE_PREPARE)
+    {
+        for (oldCount = 0; map[oldCount].extLength & UDF_EXTENT_LENGTH_MASK; oldCount++)
+            ;
+        baseMap = (PEXTENT_MAP)MyAllocatePool__(NonPagedPool,
+                                                (oldCount + 1) * sizeof(EXTENT_MAP));
+        node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
+                                               sizeof(UDF_COW_FREE) +
+                                                   n * sizeof(EXTENT_MAP));
+        if (!baseMap || !node)
+        {
+            if (baseMap)
+                MyFreePool__(baseMap);
+            if (node)
+                MyFreePool__(node);
+            UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
+            MyFreePool__(alloc.Mapping);
+            MyFreePool__(newMap);
+            MyFreePool__(freed);
+            *Status = STATUS_INSUFFICIENT_RESOURCES;
+            return NULL;
+        }
+        RtlCopyMemory(baseMap, map, (oldCount + 1) * sizeof(EXTENT_MAP));
+        node->Next = NULL;
+        node->DataMap = newMap;
+        node->AllocMap = alloc.Mapping;
+        node->BaseMap = baseMap;
+        node->OldMap = freed;
+        node->FirstBlock = first;
+        node->BlockCount = count;
+        node->MapCapacity = n;
+        *IoMapping = newMap;
+        return node;
+    }
+
     node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
                                            sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
     if (!node)
@@ -1480,10 +1689,16 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         MyFreePool__(alloc.Mapping);
         MyFreePool__(newMap);
         MyFreePool__(freed);
+        *Status = STATUS_INSUFFICIENT_RESOURCES;
         return NULL;
     }
     RtlCopyMemory(node->Map, freed, (n + 1) * sizeof(EXTENT_MAP));
     node->Next = NULL;
+    node->DataMap = NULL;
+    node->AllocMap = NULL;
+    node->BaseMap = NULL;
+    node->OldMap = NULL;
+    node->MapCapacity = n;
     MyFreePool__(freed);
     MyFreePool__(alloc.Mapping);
 

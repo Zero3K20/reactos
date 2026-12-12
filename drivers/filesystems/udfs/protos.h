@@ -1181,7 +1181,8 @@ NTSTATUS
 UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
                _In_ PFCB Fcb,
                _In_ LONGLONG StartingOffset,
-               _In_ ULONG ByteCount);
+               _In_ ULONG ByteCount,
+               _In_opt_ PEXTENT_MAP MappingOverride);
 
 NTSTATUS
 NTAPI

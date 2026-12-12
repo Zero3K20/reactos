@@ -42,6 +42,7 @@ static BOOLEAN
 UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
                     _In_ PFCB Fcb,
                     _In_ LONGLONG FileOffset,
+                    _In_opt_ PEXTENT_MAP MappingOverride,
                     _Out_ PLONGLONG DiskOffset,
                     _Out_ PULONG ByteCount);
 
@@ -53,6 +54,7 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
                   _In_ ULONG UserBufferOffset,
                   _In_ LONGLONG StartingOffset,
                   _In_ ULONG ByteCount,
+                  _In_opt_ PEXTENT_MAP MappingOverride,
                   _Inout_ PIO_RUN IoRuns,
                   _Out_ PULONG RunCount,
                   _Out_ PULONG ThisByteCount,
@@ -106,7 +108,8 @@ NTSTATUS
 UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
                _In_ PFCB Fcb,
                _In_ LONGLONG StartingOffset,
-               _In_ ULONG ByteCount)
+               _In_ ULONG ByteCount,
+               _In_opt_ PEXTENT_MAP MappingOverride)
 {
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -174,7 +177,7 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
     //  Embedded (in-ICB) data must be handled by the caller before
     //  reaching this point.  Assert that we have a real disk mapping.
 
-    ASSERT(ExtInfo->Offset == 0 && ExtInfo->Mapping != NULL);
+    ASSERT(ExtInfo->Offset == 0 && (MappingOverride || ExtInfo->Mapping != NULL));
 
     //  Get the mapped system address for the user buffer.
 
@@ -194,7 +197,7 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
     //  if needed.  This must happen before building I/O runs.
     //
 
-    if (IsWrite)
+    if (IsWrite && !MappingOverride)
     {
 
         LONGLONG ScanOffset = StartingOffset;
@@ -208,7 +211,12 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
         {
 
             BOOLEAN Recorded =
-                UDFLookupAllocation(IrpContext, Fcb, ScanOffset, &DiskOffset, &CurrentByteCount);
+                UDFLookupAllocation(IrpContext,
+                                    Fcb,
+                                    ScanOffset,
+                                    NULL,
+                                    &DiskOffset,
+                                    &CurrentByteCount);
 
             if (CurrentByteCount > ScanRemaining)
             {
@@ -285,6 +293,7 @@ UDFNonCachedIo(_In_ PIRP_CONTEXT IrpContext,
                                           UserBufferOffset,
                                           CurrentOffset,
                                           RemainingByteCount,
+                                          MappingOverride,
                                           IoRuns,
                                           &CleanupRunCount,
                                           &ThisByteCount,
@@ -452,13 +461,14 @@ static BOOLEAN
 UDFLookupAllocation(_In_ PIRP_CONTEXT IrpContext,
                     _In_ PFCB Fcb,
                     _In_ LONGLONG FileOffset,
+                    _In_opt_ PEXTENT_MAP MappingOverride,
                     _Out_ PLONGLONG DiskOffset,
                     _Out_ PULONG ByteCount)
 {
     PVCB Vcb = Fcb->Vcb;
     PUDF_FILE_INFO FileInfo = Fcb->FileInfo;
     PEXTENT_INFO ExtInfo = &FileInfo->Dloc->DataLoc;
-    PEXTENT_MAP Extent = ExtInfo->Mapping;
+    PEXTENT_MAP Extent = MappingOverride ? MappingOverride : ExtInfo->Mapping;
 
     uint32 SectorOff, Flags, Index;
     SIZE_T AvailLength;
@@ -687,7 +697,12 @@ UDFPrepareBuffers(_In_ PIRP_CONTEXT IrpContext,
         //
 
         Recorded =
-            UDFLookupAllocation(IrpContext, Fcb, CurrentFileOffset, &DiskOffset, &CurrentByteCount);
+            UDFLookupAllocation(IrpContext,
+                                Fcb,
+                                CurrentFileOffset,
+                                MappingOverride,
+                                &DiskOffset,
+                                &CurrentByteCount);
 
         //
         //  Limit to the data requested.
@@ -1483,7 +1498,7 @@ UDFPagingFileIo(_In_ PIRP_CONTEXT IrpContext,
     IrpContext->IoContext = &ioContext;
     ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_ALLOC_IO);
     SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
-    status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, ByteCount);
+    status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, ByteCount, NULL);
     IrpContext->IoContext = NULL;
     return status;
 }

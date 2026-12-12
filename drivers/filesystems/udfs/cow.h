@@ -54,8 +54,23 @@ typedef struct _UDF_COW_FREE
 {
     struct _UDF_COW_FREE *Next;
     LONG Gen;          // file data: mapping generation that dropped them
+    PEXTENT_MAP DataMap; // private request mapping while a COW write is in flight
+    PEXTENT_MAP AllocMap; // blocks owned by the private request mapping
+    PEXTENT_MAP BaseMap; // mapping snapshot used to build DataMap
+    PEXTENT_MAP OldMap; // blocks replaced in the BaseMap snapshot
+    uint32 FirstBlock;
+    uint32 BlockCount;
+    uint32 MapCapacity;
     EXTENT_MAP Map[1]; // terminated copy of a released mapping
 } UDF_COW_FREE, *PUDF_COW_FREE;
+
+typedef enum _UDF_COW_RELOCATE_ACTION
+{
+    UDF_COW_RELOCATE_LEGACY,
+    UDF_COW_RELOCATE_PREPARE,
+    UDF_COW_RELOCATE_PUBLISH,
+    UDF_COW_RELOCATE_ABORT
+} UDF_COW_RELOCATE_ACTION;
 
 typedef struct _UDF_COW
 {
@@ -133,7 +148,11 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN struct FCB *Fcb,
                    IN LONGLONG Offset,
-                   IN ULONG Length);
+                   IN ULONG Length,
+                   IN UDF_COW_RELOCATE_ACTION Action,
+                   IN PUDF_COW_FREE Transaction,
+                   OUT PEXTENT_MAP *IoMapping,
+                   OUT NTSTATUS *Status);
 
 VOID
 UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old);
