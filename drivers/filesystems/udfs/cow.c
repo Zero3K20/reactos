@@ -1502,6 +1502,11 @@ UDFCowPrepareData(IN PIRP_CONTEXT IrpContext,
         CowUnlock(Vcb);
         return FALSE;
     }
+    if (Dloc->CommonFcb != Fcb || Dloc->LinkRefCount > 1)
+    {
+        CowUnlock(Vcb);
+        return FALSE;
+    }
 
     for (i = 0; Map[i].extLength & UDF_EXTENT_LENGTH_MASK; i++)
     {
