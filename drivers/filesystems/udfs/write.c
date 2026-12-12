@@ -59,6 +59,7 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
 
     BOOLEAN PagingIoResourceAcquired = FALSE;
     BOOLEAN CowWriteRangeAcquired = FALSE;
+    BOOLEAN CowPrivateBufferLocked = FALSE;
     BOOLEAN MainResourceAcquired = FALSE;
     BOOLEAN VcbAcquired = FALSE;
     ULONG CowWriteLockMask = 0;
@@ -801,6 +802,7 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 UDFAcquireResourceShared(Fcb->Header.PagingIoResource, TRUE);
                 PagingIoResourceAcquired = TRUE;
 
+                CowPrivateBufferLocked = TRUE;
                 if (UDFCowPrepareData(IrpContext,
                                       Vcb,
                                       Fcb,
@@ -810,7 +812,11 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                       &CowStatus))
                 {
                     if (!NT_SUCCESS(CowStatus))
+                    {
+                        UDFUnlockCallersBuffer(IrpContext, Irp, SystemBuffer);
+                        CowPrivateBufferLocked = FALSE;
                         try_return(Status = CowStatus);
+                    }
 
                     Status = UDFWriteExtent(IrpContext,
                                             Vcb,
@@ -825,6 +831,8 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                         UDFCowAbortData(Vcb, &NewData);
                         if (NT_SUCCESS(Status))
                             Status = STATUS_IO_DEVICE_ERROR;
+                        UDFUnlockCallersBuffer(IrpContext, Irp, SystemBuffer);
+                        CowPrivateBufferLocked = FALSE;
                         try_return(Status);
                     }
 
@@ -842,7 +850,11 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                                 &NewData,
                                                 &Replaced);
                     if (!NT_SUCCESS(Status))
+                    {
+                        UDFUnlockCallersBuffer(IrpContext, Irp, SystemBuffer);
+                        CowPrivateBufferLocked = FALSE;
                         try_return(Status);
+                    }
 
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
                     Status = UDFFlushFE(IrpContext,
@@ -852,15 +864,22 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                             Vcb,
                                             Fcb->FileInfo->Dloc->FELoc.Mapping[0].extLocation));
                     if (!NT_SUCCESS(Status))
+                    {
+                        UDFUnlockCallersBuffer(IrpContext, Irp, SystemBuffer);
+                        CowPrivateBufferLocked = FALSE;
                         try_return(Status);
+                    }
 
                     NumberBytesWritten = CowBytesWritten;
                     ASize = UDFGetFileAllocationSize(Vcb, Fcb->FileInfo);
                     UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo, &ASize);
                     SetFlag(FileObject->Flags, FO_FILE_MODIFIED);
+                    UDFUnlockCallersBuffer(IrpContext, Irp, SystemBuffer);
+                    CowPrivateBufferLocked = FALSE;
                     try_return(Status = STATUS_SUCCESS);
                 }
 
+                CowPrivateBufferLocked = FALSE;
                 UDFReleasePagingIo(IrpContext, Fcb);
                 PagingIoResourceAcquired = FALSE;
                 UDFCowReleaseWriteRange(Fcb, CowWriteLockMask);
@@ -1019,6 +1038,11 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
         }
 
         // Release any resources acquired here ...
+
+        if (CowPrivateBufferLocked)
+        {
+            UDFUnlockCallersBuffer(IrpContext, Irp, SystemBuffer);
+        }
 
         if (PagingIoResourceAcquired)
         {
