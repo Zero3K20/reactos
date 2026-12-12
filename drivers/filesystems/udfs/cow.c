@@ -1631,7 +1631,10 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     if (!NT_SUCCESS(status) || !alloc.Mapping)
     {
         if (alloc.Mapping)
+        {
+            UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
             MyFreePool__(alloc.Mapping);
+        }
         *Status = NT_SUCCESS(status) ? STATUS_DISK_FULL : status;
         return NULL;
     }
