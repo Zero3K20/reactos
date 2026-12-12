@@ -121,6 +121,8 @@ Return Value:
     FcbNonpaged->NodeByteSize = sizeof(struct FCB_NONPAGED);
 
     ExInitializeResourceLite(&FcbNonpaged->FcbPagingIoResource);
+    for (ULONG i = 0; i < UDF_COW_WRITE_LOCKS; i++)
+        ExInitializeResourceLite(&FcbNonpaged->FcbCowWriteResource[i]);
     ExInitializeResourceLite(&FcbNonpaged->FcbResource);
     ExInitializeFastMutex(&FcbNonpaged->FcbMutex);
     ExInitializeFastMutex(&FcbNonpaged->AdvancedFcbHeaderMutex);
@@ -154,6 +156,8 @@ Return Value:
     UNREFERENCED_PARAMETER(IrpContext);
 
     ExDeleteResourceLite(&FcbNonpaged->FcbResource);
+    for (ULONG i = 0; i < UDF_COW_WRITE_LOCKS; i++)
+        ExDeleteResourceLite(&FcbNonpaged->FcbCowWriteResource[i]);
     ExDeleteResourceLite(&FcbNonpaged->FcbPagingIoResource);
 
     UDFDeallocateFcbNonpaged(FcbNonpaged);
@@ -1711,6 +1715,8 @@ UDFCreateBitmapStream(IN PIRP_CONTEXT IrpContext,
 
     ExInitializeResourceLite(&FcbNonpaged->FcbResource);
     ExInitializeResourceLite(&FcbNonpaged->FcbPagingIoResource);
+    for (ULONG i = 0; i < UDF_COW_WRITE_LOCKS; i++)
+        ExInitializeResourceLite(&FcbNonpaged->FcbCowWriteResource[i]);
     ExInitializeFastMutex(&FcbNonpaged->FcbMutex);
     ExInitializeFastMutex(&FcbNonpaged->AdvancedFcbHeaderMutex);
     ExInitializeFastMutex(&FcbNonpaged->FcbFastMutex);
@@ -1757,6 +1763,8 @@ UDFCreateBitmapStream(IN PIRP_CONTEXT IrpContext,
         Status = _SEH2_GetExceptionCode();
         FsRtlUninitializeLargeMcb(&Vcb->BitmapMcb);
         ExDeleteResourceLite(&FcbNonpaged->FcbResource);
+        for (ULONG i = 0; i < UDF_COW_WRITE_LOCKS; i++)
+            ExDeleteResourceLite(&FcbNonpaged->FcbCowWriteResource[i]);
         ExDeleteResourceLite(&FcbNonpaged->FcbPagingIoResource);
         ExFreePoolWithTag(Fcb, TAG_FCB);
         return Status;
@@ -1770,6 +1778,8 @@ UDFCreateBitmapStream(IN PIRP_CONTEXT IrpContext,
     {
         FsRtlUninitializeLargeMcb(&Vcb->BitmapMcb);
         ExDeleteResourceLite(&FcbNonpaged->FcbResource);
+        for (ULONG i = 0; i < UDF_COW_WRITE_LOCKS; i++)
+            ExDeleteResourceLite(&FcbNonpaged->FcbCowWriteResource[i]);
         ExDeleteResourceLite(&FcbNonpaged->FcbPagingIoResource);
         ExFreePoolWithTag(Fcb, TAG_FCB);
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -1853,6 +1863,8 @@ UDFDeleteBitmapStream(IN PVCB Vcb)
     // Cleanup resources (nonpaged is inline in VCB, don't free struct)
 
     ExDeleteResourceLite(&Vcb->BitmapNonpaged.FcbResource);
+    for (ULONG i = 0; i < UDF_COW_WRITE_LOCKS; i++)
+        ExDeleteResourceLite(&Vcb->BitmapNonpaged.FcbCowWriteResource[i]);
     ExDeleteResourceLite(&Vcb->BitmapNonpaged.FcbPagingIoResource);
 
     // Free the FCB

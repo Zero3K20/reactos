@@ -58,8 +58,10 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
     LONGLONG OldVDL;
 
     BOOLEAN PagingIoResourceAcquired = FALSE;
+    BOOLEAN CowWriteRangeAcquired = FALSE;
     BOOLEAN MainResourceAcquired = FALSE;
     BOOLEAN VcbAcquired = FALSE;
+    ULONG CowWriteLockMask = 0;
 
     BOOLEAN Wait = FALSE;
     BOOLEAN PagingIo = FALSE;
@@ -775,6 +777,95 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
             }
             Fcb->NtReqFCBFlags |= UDF_NTREQ_FCB_MODIFIED;
 
+            /*
+             * For eligible recorded overwrites, stage the data in newly
+             * allocated blocks while holding shared paging I/O. Only publish
+             * the new mapping after the private data write has completed.
+             * Striped range locks serialize overlapping writes but let
+             * independent ranges perform their data I/O concurrently.
+             */
+            if (!PagingIo && Vcb->Cow && !WriteToEOF && !FileSizesChanged && !ZeroBlock &&
+                StartingOffset >= 0 && StartingOffset + TruncatedLength <= OldVDL &&
+                !Fcb->CachedOpenHandleCount && !Fcb->FcbNonpaged->SegmentObject.DataSectionObject &&
+                !((ULONG_PTR)SystemBuffer & (Vcb->SectorSize - 1)) &&
+                !FlagOn(Fcb->FcbState, UDF_FCB_EMBEDDED_DATA | UDF_FCB_DIRECTORY |
+                                           UDF_FCB_PAGING_FILE) &&
+                !PagingIoResourceAcquired)
+            {
+                EXTENT_INFO NewData;
+                NTSTATUS CowStatus;
+                SIZE_T CowBytesWritten = 0;
+
+                UDFCowAcquireWriteRange(Fcb, StartingOffset, TruncatedLength, &CowWriteLockMask);
+                CowWriteRangeAcquired = TRUE;
+                UDFAcquireResourceShared(Fcb->Header.PagingIoResource, TRUE);
+                PagingIoResourceAcquired = TRUE;
+
+                if (UDFCowPrepareData(IrpContext,
+                                      Vcb,
+                                      Fcb,
+                                      StartingOffset,
+                                      TruncatedLength,
+                                      &NewData,
+                                      &CowStatus))
+                {
+                    if (!NT_SUCCESS(CowStatus))
+                        try_return(Status = CowStatus);
+
+                    Status = UDFWriteExtent(IrpContext,
+                                            Vcb,
+                                            &NewData,
+                                            0,
+                                            TruncatedLength,
+                                            FALSE,
+                                            (int8 *)SystemBuffer,
+                                            &CowBytesWritten);
+                    if (!NT_SUCCESS(Status) || CowBytesWritten != TruncatedLength)
+                    {
+                        UDFCowAbortData(Vcb, &NewData);
+                        if (NT_SUCCESS(Status))
+                            Status = STATUS_IO_DEVICE_ERROR;
+                        try_return(Status);
+                    }
+
+                    UDFReleasePagingIo(IrpContext, Fcb);
+                    PagingIoResourceAcquired = FALSE;
+                    UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+                    PagingIoResourceAcquired = TRUE;
+
+                    PUDF_COW_FREE Replaced = NULL;
+                    Status = UDFCowPublishData(IrpContext,
+                                                Vcb,
+                                                Fcb,
+                                                StartingOffset,
+                                                TruncatedLength,
+                                                &NewData,
+                                                &Replaced);
+                    if (!NT_SUCCESS(Status))
+                        try_return(Status);
+
+                    UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
+                    Status = UDFFlushFE(IrpContext,
+                                        Vcb,
+                                        Fcb->FileInfo,
+                                        UDFGetRefPartNumByPhysLba(
+                                            Vcb,
+                                            Fcb->FileInfo->Dloc->FELoc.Mapping[0].extLocation));
+                    if (!NT_SUCCESS(Status))
+                        try_return(Status);
+
+                    NumberBytesWritten = CowBytesWritten;
+                    ASize = UDFGetFileAllocationSize(Vcb, Fcb->FileInfo);
+                    UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo, &ASize);
+                    try_return(Status = STATUS_SUCCESS);
+                }
+
+                UDFReleasePagingIo(IrpContext, Fcb);
+                PagingIoResourceAcquired = FALSE;
+                UDFCowReleaseWriteRange(Fcb, CowWriteLockMask);
+                CowWriteRangeAcquired = FALSE;
+            }
+
             // Acquire PagingIoResource exclusive to serialize with
             // UDFMarkAllocatedAsRecorded which may free and replace
             // ExtInfo->Mapping during NOT_RECORDED -> RECORDED conversion.
@@ -931,6 +1022,11 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
         if (PagingIoResourceAcquired)
         {
             UDFReleasePagingIo(IrpContext, Fcb);
+        }
+
+        if (CowWriteRangeAcquired)
+        {
+            UDFCowReleaseWriteRange(Fcb, CowWriteLockMask);
         }
 
         if (MainResourceAcquired)
