@@ -33,7 +33,9 @@
  * leaves the old data in place until the file entry that points to the new
  * blocks is committed. The old blocks are released only after a file entry
  * built from the new mapping has been written, and then wait two
- * checkpoints like any other free.
+ * checkpoints like any other free. Replaced in-memory maps remain alive
+ * until paging I/O has quiesced, so concurrent writes can finish using the
+ * mapping generation they observed.
  */
 
 #define UDF_COW_UNIT_BLOCKS 8     // 4 KB units with 512-byte blocks

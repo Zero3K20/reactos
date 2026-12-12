@@ -58,6 +58,7 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
     LONGLONG OldVDL;
 
     BOOLEAN PagingIoResourceAcquired = FALSE;
+    BOOLEAN CowPagingIoShared = FALSE;
     BOOLEAN MainResourceAcquired = FALSE;
     BOOLEAN VcbAcquired = FALSE;
 
@@ -775,16 +776,27 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
             }
             Fcb->NtReqFCBFlags |= UDF_NTREQ_FCB_MODIFIED;
 
-            // Acquire PagingIoResource exclusive to serialize with
-            // UDFMarkAllocatedAsRecorded which may free and replace
-            // ExtInfo->Mapping during NOT_RECORDED -> RECORDED conversion.
-            // Without this, a concurrent UDFResizeExtent (holding PagingIoResource
-            // exclusive for file extension) can use a stale Mapping pointer
-            // that was freed by our UDFMarkAllocatedAsRecorded call.
             if (!PagingIoResourceAcquired)
             {
-                UDFAcquirePagingIoExclusive(IrpContext, Fcb);
-                PagingIoResourceAcquired = TRUE;
+                if (Vcb->Cow && !PagingIo)
+                {
+                    UDFAcquirePagingIoShared(IrpContext, Fcb);
+                    PagingIoResourceAcquired = TRUE;
+                    CowPagingIoShared = UDFCowDataCanSharePagingIo(Vcb,
+                                                                   Fcb,
+                                                                   StartingOffset,
+                                                                   TruncatedLength);
+                    if (!CowPagingIoShared)
+                    {
+                        UDFReleasePagingIo(IrpContext, Fcb);
+                        PagingIoResourceAcquired = FALSE;
+                    }
+                }
+                if (!PagingIoResourceAcquired)
+                {
+                    UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+                    PagingIoResourceAcquired = TRUE;
+                }
             }
 
             if (Fcb->FcbState & UDF_FCB_EMBEDDED_DATA)
@@ -827,6 +839,16 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                                                       : NULL;
                     Status = UDFNonCachedIo(IrpContext, Fcb, StartingOffset, TruncatedLength);
                     UDFCowRelocateDone(Vcb, Fcb->FileInfo->Dloc, Replaced);
+                    if (CowPagingIoShared)
+                    {
+                        /* Wait for every concurrent data I/O to finish before
+                         * publishing the latest mapping in the file entry. */
+                        UDFReleasePagingIo(IrpContext, Fcb);
+                        PagingIoResourceAcquired = FALSE;
+                        UDFAcquirePagingIoExclusive(IrpContext, Fcb);
+                        PagingIoResourceAcquired = TRUE;
+                    }
+                    UDFCowDataMapsQuiesced(Vcb, Fcb->FileInfo->Dloc);
                     /* Record the new mapping now so the next checkpoint
                      * carries it, rather than when the file is closed
                      * (a file can stay open for the whole session). Only
@@ -860,8 +882,11 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
 
             UDFUnlockCallersBuffer(IrpContext, Irp, SystemBuffer);
 
-            ASize = UDFGetFileAllocationSize(Vcb, Fcb->FileInfo);
-            UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo, &ASize);
+            if (!CowPagingIoShared || FileSizesChanged)
+            {
+                ASize = UDFGetFileAllocationSize(Vcb, Fcb->FileInfo);
+                UDFSetFileSizeInDirNdx(Vcb, Fcb->FileInfo, &ASize);
+            }
 
             try_return(Status);
         }
@@ -909,14 +934,26 @@ UDFCommonWrite(PIRP_CONTEXT IrpContext, PIRP Irp)
                 // Update ValidDataLength
                 if (!IsLazyWriteThread)
                 {
+                    LONGLONG NewVDL =
+                        min(Fcb->Header.FileSize.QuadPart, StartingOffset + NumberBytesWritten);
+                    LONGLONG CurrentVDL = Fcb->Header.ValidDataLength.QuadPart;
+                    BOOLEAN VDLChanged = FALSE;
 
-                    if (Fcb->Header.ValidDataLength.QuadPart <
-                        (StartingOffset + NumberBytesWritten))
+                    while (CurrentVDL < NewVDL)
                     {
-
-                        Fcb->Header.ValidDataLength.QuadPart =
-                            min(Fcb->Header.FileSize.QuadPart, StartingOffset + NumberBytesWritten);
-
+                        LONGLONG Observed =
+                            InterlockedCompareExchange64(&Fcb->Header.ValidDataLength.QuadPart,
+                                                         NewVDL,
+                                                         CurrentVDL);
+                        if (Observed == CurrentVDL)
+                        {
+                            VDLChanged = TRUE;
+                            break;
+                        }
+                        CurrentVDL = Observed;
+                    }
+                    if (VDLChanged)
+                    {
                         if (NonCachedIo && CcIsFileCached(FileObject))
                         {
                             CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);

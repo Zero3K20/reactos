@@ -1402,24 +1402,24 @@ CowDataEligible(PVCB Vcb, PFCB Fcb)
 }
 
 /*
- * Called with the paging resource held exclusive, before a non-cached
- * write of [Offset, Offset + Length). Moves the recorded part of that range
- * to new blocks so the write does not overwrite data the last checkpoint
- * still points to. Returns the replaced blocks, to be handed to
- * UDFCowRelocateDone after the write, or NULL when nothing moved (the
- * write then goes in place as before).
+ * Called before a non-cached write of [Offset, Offset + Length). The
+ * per-file COW data resource serializes mapping changes. Replaced maps are
+ * retained until paging I/O quiesces; old data blocks are queued for release
+ * after the write completes. Returns NULL when nothing moved.
  */
 PUDF_COW_FREE
-UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
-                   IN PVCB Vcb,
-                   IN PFCB Fcb,
-                   IN LONGLONG Offset,
-                   IN ULONG Length)
+CowRelocateDataLocked(IN PIRP_CONTEXT IrpContext,
+                      IN PVCB Vcb,
+                      IN PFCB Fcb,
+                      IN LONGLONG Offset,
+                      IN ULONG Length)
 {
     PUDF_DATALOC_INFO dloc;
     PEXTENT_MAP map, newMap = NULL, freed = NULL;
     EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
+    PUDF_COW_MAP retired;
+    EXTENT_INFO newDataLoc;
     uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
     NTSTATUS status;
 
@@ -1474,8 +1474,13 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         ;
     node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
                                            sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
-    if (!node)
+    retired = (PUDF_COW_MAP)MyAllocatePool__(NonPagedPool, sizeof(UDF_COW_MAP));
+    if (!node || !retired)
     {
+        if (node)
+            MyFreePool__(node);
+        if (retired)
+            MyFreePool__(retired);
         UDFMarkSpaceAsXXX(Vcb, 0, alloc.Mapping, AS_DISCARDED);
         MyFreePool__(alloc.Mapping);
         MyFreePool__(newMap);
@@ -1487,17 +1492,104 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     MyFreePool__(freed);
     MyFreePool__(alloc.Mapping);
 
+    /* Pack the replacement before publishing it; otherwise pack may free a
+     * map that another concurrent write has already started reading. */
+    newDataLoc = dloc->DataLoc;
+    newDataLoc.Mapping = newMap;
+    UDFPackMapping(Vcb, &newDataLoc);
+    newMap = newDataLoc.Mapping;
+
     /* Switch the mapping; the new generation makes the next file entry
      * flush rebuild its allocation descriptors. */
+    retired->Mapping = map;
+    KeMemoryBarrier();
     dloc->DataLoc.Mapping = newMap;
-    MyFreePool__(map);
-    UDFPackMapping(Vcb, &dloc->DataLoc);
+    {
+        KIRQL irql;
+        KeAcquireSpinLock(&Vcb->CowDataLock, &irql);
+        retired->Next = dloc->CowDataMaps;
+        dloc->CowDataMaps = retired;
+        KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+    }
     node->Gen = InterlockedIncrement((PLONG)&dloc->CowDataGen);
     dloc->DataLoc.Modified = TRUE;
     dloc->AllocLoc.Modified = TRUE;
     if (Vcb->Cow)
-        Vcb->Cow->DataBlocksMoved += need;
+        InterlockedAdd((volatile LONG *)&Vcb->Cow->DataBlocksMoved, need);
     return node;
+}
+
+PUDF_COW_FREE
+UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
+                   IN PVCB Vcb,
+                   IN PFCB Fcb,
+                   IN LONGLONG Offset,
+                   IN ULONG Length)
+{
+    PUDF_COW_FREE replaced;
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&Fcb->FcbNonpaged->FcbCowDataResource, TRUE);
+    replaced = CowRelocateDataLocked(IrpContext, Vcb, Fcb, Offset, Length);
+    ExReleaseResourceLite(&Fcb->FcbNonpaged->FcbCowDataResource);
+    KeLeaveCriticalRegion();
+    return replaced;
+}
+
+BOOLEAN
+UDFCowDataCanSharePagingIo(IN PVCB Vcb,
+                           IN PFCB Fcb,
+                           IN LONGLONG Offset,
+                           IN ULONG Length)
+{
+    PUDF_DATALOC_INFO dloc;
+    PEXTENT_MAP map;
+    uint32 first, count, pos = 0, i, covered = 0;
+    BOOLEAN canShare = FALSE;
+
+    if (!Length || Offset < 0 || !CowDataEligible(Vcb, Fcb) ||
+        (Offset & (Vcb->SectorSize - 1)) || (Length & (Vcb->SectorSize - 1)))
+        return FALSE;
+
+    dloc = Fcb->FileInfo->Dloc;
+    first = (uint32)(Offset >> Vcb->SectorShift);
+    count = Length >> Vcb->SectorShift;
+    if (count > MAXULONG - first)
+        return FALSE;
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceSharedLite(&Fcb->FcbNonpaged->FcbCowDataResource, TRUE);
+    map = dloc->DataLoc.Mapping;
+    if (!map)
+        goto Exit;
+
+    for (i = 0; map[i].extLength & UDF_EXTENT_LENGTH_MASK; i++)
+    {
+        uint32 bytes = map[i].extLength & UDF_EXTENT_LENGTH_MASK;
+        uint32 blocks = (bytes + Vcb->SectorSize - 1) >> Vcb->SectorShift;
+        uint32 start = pos, end = pos + blocks;
+        uint32 overlapStart, overlapEnd;
+
+        pos = end;
+        if (end <= first)
+            continue;
+        if (start >= first + count)
+            break;
+        if ((map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED ||
+            !map[i].extLocation || CowInRuns(Vcb->Cow, map[i].extLocation) ||
+            CowInRuns(Vcb->Cow, map[i].extLocation + blocks - 1))
+            goto Exit;
+
+        overlapStart = max(start, first);
+        overlapEnd = min(end, first + count);
+        covered += overlapEnd - overlapStart;
+    }
+    canShare = (covered == count);
+
+Exit:
+    ExReleaseResourceLite(&Fcb->FcbNonpaged->FcbCowDataResource);
+    KeLeaveCriticalRegion();
+    return canShare;
 }
 
 /* Queue the blocks a relocation replaced on the file until its entry is
@@ -1562,4 +1654,24 @@ VOID
 UDFCowDataDlocGone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
 {
     CowReleaseDataFrees(Vcb, Dloc, TRUE);
+    UDFCowDataMapsQuiesced(Vcb, Dloc);
+}
+
+VOID
+UDFCowDataMapsQuiesced(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc)
+{
+    PUDF_COW_MAP ready, node, next;
+    KIRQL irql;
+
+    KeAcquireSpinLock(&Vcb->CowDataLock, &irql);
+    ready = Dloc->CowDataMaps;
+    Dloc->CowDataMaps = NULL;
+    KeReleaseSpinLock(&Vcb->CowDataLock, irql);
+
+    for (node = ready; node; node = next)
+    {
+        next = node->Next;
+        MyFreePool__(node->Mapping);
+        MyFreePool__(node);
+    }
 }

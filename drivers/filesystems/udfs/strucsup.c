@@ -121,6 +121,7 @@ Return Value:
     FcbNonpaged->NodeByteSize = sizeof(struct FCB_NONPAGED);
 
     ExInitializeResourceLite(&FcbNonpaged->FcbPagingIoResource);
+    ExInitializeResourceLite(&FcbNonpaged->FcbCowDataResource);
     ExInitializeResourceLite(&FcbNonpaged->FcbResource);
     ExInitializeFastMutex(&FcbNonpaged->FcbMutex);
     ExInitializeFastMutex(&FcbNonpaged->AdvancedFcbHeaderMutex);
@@ -154,6 +155,7 @@ Return Value:
     UNREFERENCED_PARAMETER(IrpContext);
 
     ExDeleteResourceLite(&FcbNonpaged->FcbResource);
+    ExDeleteResourceLite(&FcbNonpaged->FcbCowDataResource);
     ExDeleteResourceLite(&FcbNonpaged->FcbPagingIoResource);
 
     UDFDeallocateFcbNonpaged(FcbNonpaged);
@@ -1711,6 +1713,7 @@ UDFCreateBitmapStream(IN PIRP_CONTEXT IrpContext,
 
     ExInitializeResourceLite(&FcbNonpaged->FcbResource);
     ExInitializeResourceLite(&FcbNonpaged->FcbPagingIoResource);
+    ExInitializeResourceLite(&FcbNonpaged->FcbCowDataResource);
     ExInitializeFastMutex(&FcbNonpaged->FcbMutex);
     ExInitializeFastMutex(&FcbNonpaged->AdvancedFcbHeaderMutex);
     ExInitializeFastMutex(&FcbNonpaged->FcbFastMutex);
@@ -1758,6 +1761,7 @@ UDFCreateBitmapStream(IN PIRP_CONTEXT IrpContext,
         FsRtlUninitializeLargeMcb(&Vcb->BitmapMcb);
         ExDeleteResourceLite(&FcbNonpaged->FcbResource);
         ExDeleteResourceLite(&FcbNonpaged->FcbPagingIoResource);
+        ExDeleteResourceLite(&FcbNonpaged->FcbCowDataResource);
         ExFreePoolWithTag(Fcb, TAG_FCB);
         return Status;
     }
@@ -1771,6 +1775,7 @@ UDFCreateBitmapStream(IN PIRP_CONTEXT IrpContext,
         FsRtlUninitializeLargeMcb(&Vcb->BitmapMcb);
         ExDeleteResourceLite(&FcbNonpaged->FcbResource);
         ExDeleteResourceLite(&FcbNonpaged->FcbPagingIoResource);
+        ExDeleteResourceLite(&FcbNonpaged->FcbCowDataResource);
         ExFreePoolWithTag(Fcb, TAG_FCB);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -1854,6 +1859,7 @@ UDFDeleteBitmapStream(IN PVCB Vcb)
 
     ExDeleteResourceLite(&Vcb->BitmapNonpaged.FcbResource);
     ExDeleteResourceLite(&Vcb->BitmapNonpaged.FcbPagingIoResource);
+    ExDeleteResourceLite(&Vcb->BitmapNonpaged.FcbCowDataResource);
 
     // Free the FCB
 
