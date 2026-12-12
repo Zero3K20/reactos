@@ -57,6 +57,12 @@ typedef struct _UDF_COW_FREE
     EXTENT_MAP Map[1]; // terminated copy of a released mapping
 } UDF_COW_FREE, *PUDF_COW_FREE;
 
+typedef struct _UDF_COW_MAP
+{
+    struct _UDF_COW_MAP *Next;
+    PEXTENT_MAP Mapping;
+} UDF_COW_MAP, *PUDF_COW_MAP;
+
 typedef struct _UDF_COW
 {
     uint32 UnitBlocks;
@@ -143,5 +149,14 @@ UDFCowDataFeWritten(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
 
 VOID
 UDFCowDataDlocGone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
+
+BOOLEAN
+UDFCowDataCanSharePagingIo(IN PVCB Vcb,
+                           IN PFCB Fcb,
+                           IN LONGLONG Offset,
+                           IN ULONG Length);
+
+VOID
+UDFCowDataMapsQuiesced(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc);
 
 #endif // _UDF_COW_H_

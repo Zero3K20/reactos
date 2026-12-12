@@ -352,6 +352,7 @@ typedef struct _UDF_DATALOC_INFO
     the cached file entry's allocation descriptors were built from.
 */
     struct _UDF_COW_FREE *CowDataFrees;
+    struct _UDF_COW_MAP *CowDataMaps;
     volatile LONG CowDataGen;
     LONG CowDataGenBuilt;
 } UDF_DATALOC_INFO;

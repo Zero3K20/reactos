@@ -250,6 +250,9 @@ struct FCB_NONPAGED
 
     ERESOURCE FcbPagingIoResource;
 
+    // Serializes file-data COW mapping updates while writes share PagingIoResource.
+    ERESOURCE FcbCowDataResource;
+
     // This is the FastMutex for this Fcb.
 
     FAST_MUTEX FcbMutex;
