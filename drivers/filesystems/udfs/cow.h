@@ -133,8 +133,7 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN struct FCB *Fcb,
                    IN LONGLONG Offset,
-                   IN ULONG Length,
-                   OUT PBOOLEAN FullyRecorded);
+                   IN ULONG Length);
 
 VOID
 UDFCowRelocateDone(IN PVCB Vcb, IN PUDF_DATALOC_INFO Dloc, IN PUDF_COW_FREE Old);

@@ -1414,25 +1414,21 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
                    IN PVCB Vcb,
                    IN PFCB Fcb,
                    IN LONGLONG Offset,
-                   IN ULONG Length,
-                   OUT PBOOLEAN FullyRecorded)
+                   IN ULONG Length)
 {
     PUDF_DATALOC_INFO dloc;
     PEXTENT_MAP map, newMap = NULL, freed = NULL;
     EXTENT_INFO alloc = {0};
     PUDF_COW_FREE node;
-    uint32 first, count, need = 0, pos = 0, covered, i, n, ref, BSh = Vcb->SectorShift;
-    BOOLEAN allRecorded = TRUE;
+    uint32 first, count, need = 0, pos = 0, i, n, ref, BSh = Vcb->SectorShift;
     NTSTATUS status;
 
-    *FullyRecorded = FALSE;
     if (!Length || (Offset & (Vcb->SectorSize - 1)) || !CowDataEligible(Vcb, Fcb))
         return NULL;
     dloc = Fcb->FileInfo->Dloc;
     map = dloc->DataLoc.Mapping;
     first = (uint32)(Offset >> BSh);
     count = (Length + Vcb->SectorSize - 1) >> BSh;
-    covered = first;
 
     /* How much recorded data the range covers; data kept inside the
      * metadata area (old layouts) is left alone. */
@@ -1441,25 +1437,15 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
         uint32 bytes = map[i].extLength & UDF_EXTENT_LENGTH_MASK;
         uint32 blocks = (bytes + Vcb->SectorSize - 1) >> BSh;
         uint32 s = pos, e = pos + blocks;
-        uint32 overlapStart = max(s, first);
-        uint32 overlapEnd = min(e, first + count);
         pos = e;
-        if (e <= first || s >= first + count)
-            continue;
-        if (overlapStart > covered ||
+        if (e <= first || s >= first + count ||
             (map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
-            allRecorded = FALSE;
-        if (overlapEnd > covered)
-            covered = overlapEnd;
-        if ((map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED)
             continue;
         if (!map[i].extLocation || CowInRuns(Vcb->Cow, map[i].extLocation) ||
             CowInRuns(Vcb->Cow, map[i].extLocation + blocks - 1))
             return NULL;
         need += min(e, first + count) - max(s, first);
     }
-    if (covered < first + count)
-        allRecorded = FALSE;
     if (!need)
         return NULL;
 
@@ -1511,8 +1497,6 @@ UDFCowRelocateData(IN PIRP_CONTEXT IrpContext,
     dloc->AllocLoc.Modified = TRUE;
     if (Vcb->Cow)
         Vcb->Cow->DataBlocksMoved += need;
-    *FullyRecorded = allRecorded &&
-                     !(Length & (Vcb->SectorSize - 1));
     return node;
 }
 
