@@ -116,6 +116,36 @@ UDFCowTeardown(IN PVCB Vcb);
 NTSTATUS
 UDFCowCheckpoint(IN PIRP_CONTEXT IrpContext, IN PVCB Vcb, IN BOOLEAN ApplyAllFrees);
 
+VOID
+UDFCowAcquireWriteRange(IN PFCB Fcb,
+                        IN LONGLONG Offset,
+                        IN ULONG Length,
+                        OUT PULONG LockMask);
+
+VOID
+UDFCowReleaseWriteRange(IN PFCB Fcb, IN ULONG LockMask);
+
+BOOLEAN
+UDFCowPrepareData(IN PIRP_CONTEXT IrpContext,
+                  IN PVCB Vcb,
+                  IN PFCB Fcb,
+                  IN LONGLONG Offset,
+                  IN ULONG Length,
+                  OUT PEXTENT_INFO NewData,
+                  OUT PNTSTATUS Status);
+
+NTSTATUS
+UDFCowPublishData(IN PIRP_CONTEXT IrpContext,
+                  IN PVCB Vcb,
+                  IN PFCB Fcb,
+                  IN LONGLONG Offset,
+                  IN ULONG Length,
+                  IN PEXTENT_INFO NewData,
+                  OUT PUDF_COW_FREE *Replaced);
+
+VOID
+UDFCowAbortData(IN PVCB Vcb, IN PEXTENT_INFO NewData);
+
 BOOLEAN
 UDFCowIo(IN PIRP_CONTEXT IrpContext,
          IN PVCB Vcb,

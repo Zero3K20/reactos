@@ -228,6 +228,8 @@ typedef struct CCB *PCCB;
 #define CCB_FLAG_OPEN_RELATIVE_BY_ID (0x02000000)
 #define CCB_FLAG_SENT_FORMAT_UNIT (0x10000000)
 
+#define UDF_COW_WRITE_LOCKS 16
+
 struct FCB_NONPAGED
 {
 
@@ -249,6 +251,8 @@ struct FCB_NONPAGED
     ERESOURCE FcbResource;
 
     ERESOURCE FcbPagingIoResource;
+
+    ERESOURCE FcbCowWriteResource[UDF_COW_WRITE_LOCKS];
 
     // This is the FastMutex for this Fcb.
 

@@ -1391,7 +1391,8 @@ CowDataEligible(PVCB Vcb, PFCB Fcb)
     PUDF_FILE_INFO fi = Fcb->FileInfo;
     PUDF_DATALOC_INFO dloc;
 
-    if (!Vcb->Cow || !fi || !(dloc = fi->Dloc) || !dloc->DataLoc.Mapping || dloc->DataLoc.Offset ||
+    if (!Vcb->Cow || !fi || fi == Vcb->MetadataFileInfo || fi == Vcb->MetadataMirrorFileInfo ||
+        !(dloc = fi->Dloc) || !dloc->DataLoc.Mapping || dloc->DataLoc.Offset ||
         !dloc->FileEntry || Fcb == Vcb->VolumeDasdFcb ||
         FlagOn(Fcb->FcbState, UDF_FCB_DIRECTORY | UDF_FCB_EMBEDDED_DATA | UDF_FCB_PAGING_FILE) ||
         /* a new file has no committed old contents to keep */
@@ -1399,6 +1400,254 @@ CowDataEligible(PVCB Vcb, PFCB Fcb)
         (((PFILE_ENTRY)dloc->FileEntry)->icbTag.flags & ICB_FLAG_ALLOC_MASK) == ICB_FLAG_AD_IN_ICB)
         return FALSE;
     return TRUE;
+}
+
+static BOOLEAN
+CowPhysicalRangeOverlaps(PUDF_COW Cow, uint32 Lba, uint32 Blocks)
+{
+    ULONGLONG Start = Lba;
+    ULONGLONG End = Start + Blocks;
+    uint32 i, r;
+
+    for (i = 0; i < Cow->MainRuns; i++)
+        for (r = 0; r < 2; r++)
+            if (Cow->Main[i].Blocks && Cow->Main[i].Lba[r] < End &&
+                Start < (ULONGLONG)Cow->Main[i].Lba[r] + Cow->Main[i].Blocks)
+                return TRUE;
+    for (i = 0; i < Cow->MirrorRuns && Cow->Duplicated; i++)
+        for (r = 0; r < 2; r++)
+            if (Cow->Mirror[i].Blocks && Cow->Mirror[i].Lba[r] < End &&
+                Start < (ULONGLONG)Cow->Mirror[i].Lba[r] + Cow->Mirror[i].Blocks)
+                return TRUE;
+    return FALSE;
+}
+
+VOID
+UDFCowAcquireWriteRange(IN PFCB Fcb,
+                        IN LONGLONG Offset,
+                        IN ULONG Length,
+                        OUT PULONG LockMask)
+{
+    ULONGLONG First, Sectors;
+    ULONG i, Start;
+
+    *LockMask = 0;
+    if (Length && Offset >= 0)
+    {
+        First = (ULONGLONG)Offset >> Fcb->Vcb->SectorShift;
+        Sectors = ((ULONGLONG)Length + Fcb->Vcb->SectorSize - 1) >> Fcb->Vcb->SectorShift;
+        Start = (ULONG)(First % UDF_COW_WRITE_LOCKS);
+        if (Sectors >= UDF_COW_WRITE_LOCKS)
+        {
+            *LockMask = (1u << UDF_COW_WRITE_LOCKS) - 1;
+        }
+        else
+        {
+            for (i = 0; i < (ULONG)Sectors; i++)
+                *LockMask |= 1u << ((Start + i) % UDF_COW_WRITE_LOCKS);
+        }
+    }
+
+    KeEnterCriticalRegion();
+    for (i = 0; i < UDF_COW_WRITE_LOCKS; i++)
+        if (*LockMask & (1u << i))
+            ExAcquireResourceExclusiveLite(&Fcb->FcbNonpaged->FcbCowWriteResource[i], TRUE);
+}
+
+VOID
+UDFCowReleaseWriteRange(IN PFCB Fcb, IN ULONG LockMask)
+{
+    ULONG i;
+
+    for (i = UDF_COW_WRITE_LOCKS; i > 0; i--)
+        if (LockMask & (1u << (i - 1)))
+            ExReleaseResourceLite(&Fcb->FcbNonpaged->FcbCowWriteResource[i - 1]);
+    KeLeaveCriticalRegion();
+}
+
+BOOLEAN
+UDFCowPrepareData(IN PIRP_CONTEXT IrpContext,
+                  IN PVCB Vcb,
+                  IN PFCB Fcb,
+                  IN LONGLONG Offset,
+                  IN ULONG Length,
+                  OUT PEXTENT_INFO NewData,
+                  OUT PNTSTATUS Status)
+{
+    PUDF_DATALOC_INFO Dloc;
+    PEXTENT_MAP Map;
+    uint32 First, Count, Need = 0, Position = 0, i;
+    BOOLEAN Eligible = TRUE;
+
+    RtlZeroMemory(NewData, sizeof(*NewData));
+    *Status = STATUS_NOT_SUPPORTED;
+
+    if (!Length || Offset < 0 || (Offset & (Vcb->SectorSize - 1)) ||
+        (Length & (Vcb->SectorSize - 1)) ||
+        Vcb->SparingTable || Vcb->Vat || Vcb->CDR_Mode)
+        return FALSE;
+
+    if (!Fcb->FileInfo || !Fcb->FileInfo->Dloc)
+        return FALSE;
+    Dloc = Fcb->FileInfo->Dloc;
+    Map = Dloc->DataLoc.Mapping;
+    First = (uint32)((ULONGLONG)Offset >> Vcb->SectorShift);
+    Count = Length >> Vcb->SectorShift;
+    if (!Map || !Count || Count > MAXULONG - First)
+        return FALSE;
+
+    CowLock(Vcb, FALSE);
+    if (!CowDataEligible(Vcb, Fcb))
+    {
+        CowUnlock(Vcb);
+        return FALSE;
+    }
+    if (Dloc->CommonFcb != Fcb || Dloc->LinkRefCount > 1)
+    {
+        CowUnlock(Vcb);
+        return FALSE;
+    }
+
+    for (i = 0; Map[i].extLength & UDF_EXTENT_LENGTH_MASK; i++)
+    {
+        uint32 Bytes = Map[i].extLength & UDF_EXTENT_LENGTH_MASK;
+        uint32 Blocks = (Bytes + Vcb->SectorSize - 1) >> Vcb->SectorShift;
+        uint32 Start = Position, End = Position + Blocks;
+        uint32 OverlapStart, OverlapEnd, Lba, OverlapBlocks;
+
+        Position = End;
+        if (End <= First)
+            continue;
+        if (Start >= First + Count)
+            break;
+        if ((Map[i].extLength >> 30) != EXTENT_RECORDED_ALLOCATED || !Map[i].extLocation)
+        {
+            Eligible = FALSE;
+            break;
+        }
+
+        OverlapStart = max(Start, First);
+        OverlapEnd = min(End, First + Count);
+        OverlapBlocks = OverlapEnd - OverlapStart;
+        Lba = Map[i].extLocation + (OverlapStart - Start);
+        if (CowPhysicalRangeOverlaps(Vcb->Cow, Lba, OverlapBlocks))
+        {
+            Eligible = FALSE;
+            break;
+        }
+        Need += OverlapBlocks;
+    }
+    if (Need != Count)
+        Eligible = FALSE;
+    CowUnlock(Vcb);
+    if (!Eligible)
+        return FALSE;
+
+    *Status = UDFAllocFreeExtent(IrpContext,
+                                 Vcb,
+                                 ((int64)Need) << Vcb->SectorShift,
+                                 UDFPartStart(Vcb, Vcb->MetadataPhysRef),
+                                 UDFPartEnd(Vcb, Vcb->MetadataPhysRef),
+                                 NewData,
+                                 Dloc->DataLoc.Flags);
+    if (!NT_SUCCESS(*Status) || !NewData->Mapping)
+    {
+        if (NewData->Mapping)
+        {
+            UDFMarkSpaceAsXXX(Vcb, 0, NewData->Mapping, AS_DISCARDED);
+            MyFreePool__(NewData->Mapping);
+            NewData->Mapping = NULL;
+        }
+        if (NT_SUCCESS(*Status))
+            *Status = STATUS_INSUFFICIENT_RESOURCES;
+        return TRUE;
+    }
+
+    return TRUE;
+}
+
+VOID
+UDFCowAbortData(IN PVCB Vcb, IN PEXTENT_INFO NewData)
+{
+    if (!NewData || !NewData->Mapping)
+        return;
+    UDFMarkSpaceAsXXX(Vcb, 0, NewData->Mapping, AS_DISCARDED);
+    MyFreePool__(NewData->Mapping);
+    NewData->Mapping = NULL;
+}
+
+NTSTATUS
+UDFCowPublishData(IN PIRP_CONTEXT IrpContext,
+                  IN PVCB Vcb,
+                  IN PFCB Fcb,
+                  IN LONGLONG Offset,
+                  IN ULONG Length,
+                  IN PEXTENT_INFO NewData,
+                  OUT PUDF_COW_FREE *Replaced)
+{
+    PUDF_DATALOC_INFO Dloc = Fcb->FileInfo->Dloc;
+    PEXTENT_MAP NewMap = NULL, Freed = NULL, OldMap = Dloc->DataLoc.Mapping;
+    PUDF_COW_FREE Node = NULL;
+    EXTENT_INFO Packed;
+    uint32 First = (uint32)((ULONGLONG)Offset >> Vcb->SectorShift);
+    uint32 Count = Length >> Vcb->SectorShift;
+    uint32 n;
+    NTSTATUS Status;
+
+    *Replaced = NULL;
+    if (!NewData || !NewData->Mapping || !OldMap)
+    {
+        UDFCowAbortData(Vcb, NewData);
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Status = CowBuildRelocatedMap(OldMap, First, Count, NewData->Mapping, Vcb->SectorShift,
+                                  &NewMap, &Freed);
+    if (!NT_SUCCESS(Status))
+        goto Failed;
+
+    for (n = 0; Freed[n].extLength; n++)
+        ;
+    Node = (PUDF_COW_FREE)MyAllocatePool__(NonPagedPool,
+                                           sizeof(UDF_COW_FREE) + n * sizeof(EXTENT_MAP));
+    if (!Node)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Failed;
+    }
+    RtlCopyMemory(Node->Map, Freed, (n + 1) * sizeof(EXTENT_MAP));
+    Node->Next = NULL;
+    MyFreePool__(Freed);
+    Freed = NULL;
+
+    Packed = Dloc->DataLoc;
+    Packed.Mapping = NewMap;
+    UDFPackMapping(Vcb, &Packed);
+    Dloc->DataLoc.Mapping = Packed.Mapping;
+    MyFreePool__(OldMap);
+    MyFreePool__(NewData->Mapping);
+    NewData->Mapping = NULL;
+
+    Node->Gen = InterlockedIncrement((PLONG)&Dloc->CowDataGen);
+    Dloc->DataLoc.Modified = TRUE;
+    Dloc->AllocLoc.Modified = TRUE;
+    CowLock(Vcb, FALSE);
+    if (Vcb->Cow)
+        InterlockedAdd((volatile LONG *)&Vcb->Cow->DataBlocksMoved, Count);
+    CowUnlock(Vcb);
+    *Replaced = Node;
+    return STATUS_SUCCESS;
+
+Failed:
+    if (Node)
+        MyFreePool__(Node);
+    if (Freed)
+        MyFreePool__(Freed);
+    if (NewMap)
+        MyFreePool__(NewMap);
+    UDFCowAbortData(Vcb, NewData);
+    UNREFERENCED_PARAMETER(IrpContext);
+    return Status;
 }
 
 /*
