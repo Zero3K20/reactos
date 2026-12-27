@@ -396,6 +396,52 @@ KdpPrompt(
     return ResponseBuffer.Length;
 }
 
+/* Keep the capture buffer off the kernel-mode print path. */
+static
+VOID
+KdpLogUserServicePrint(PSTRING Message)
+{
+    CHAR Captured[KD_PRINT_MAX_BYTES];
+
+    /* Never fault on a user address while holding the ring lock. */
+    _SEH2_TRY
+    {
+        ProbeForRead(Message->Buffer, Message->Length, 1);
+        RtlCopyMemory(Captured, Message->Buffer, Message->Length);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return);
+    }
+    _SEH2_END;
+
+    Message->Buffer = Captured;
+    KdLogDbgPrint(Message);
+}
+
+VOID
+NTAPI
+KdpLogServicePrint(
+    _In_ ULONG ComponentId,
+    _In_ ULONG Level,
+    _In_reads_bytes_(Length) PCHAR Buffer,
+    _In_ ULONG Length,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    STRING Message;
+
+    if (!Buffer || !Length ||
+        NtQueryDebugFilterState(ComponentId, Level) != (NTSTATUS)TRUE)
+        return;
+
+    Message.Buffer = Buffer;
+    Message.Length = Message.MaximumLength = (USHORT)min(Length, KD_PRINT_MAX_BYTES);
+    if (PreviousMode == KernelMode)
+        KdLogDbgPrint(&Message);
+    else if (PreviousMode == UserMode && KeGetCurrentIrql() <= APC_LEVEL)
+        KdpLogUserServicePrint(&Message);
+}
+
 static
 NTSTATUS
 NTAPI

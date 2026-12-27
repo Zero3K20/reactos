@@ -505,6 +505,15 @@ KdpPrintString(
 
 VOID
 NTAPI
+KdpLogServicePrint(
+    _In_ ULONG ComponentId,
+    _In_ ULONG Level,
+    _In_reads_bytes_(Length) PCHAR Buffer,
+    _In_ ULONG Length,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+VOID
+NTAPI
 KdLogDbgPrint(
     _In_ PSTRING String);
 
