@@ -18,6 +18,7 @@
 /* GLOBALS ********************************************************************/
 
 CPPORT KdComPort;
+BOOLEAN KdpComPortReady;
 #ifdef KDDEBUG
 CPPORT KdDebugComPort;
 #endif
@@ -100,11 +101,17 @@ KdpPortInitialize(
 {
     NTSTATUS Status;
 
+    KdpComPortReady = FALSE;
+    KdComPortInUse = NULL;
     Status = CpInitialize(&KdComPort, PortAddress, BaudRate);
+    /* Distinguish an absent UART from an invalid port or baud rate. */
+    if (Status == STATUS_NOT_FOUND)
+        return STATUS_DEVICE_DOES_NOT_EXIST;
     if (!NT_SUCCESS(Status))
         return STATUS_INVALID_PARAMETER;
 
     KdComPortInUse = KdComPort.Address;
+    KdpComPortReady = TRUE;
     return STATUS_SUCCESS;
 }
 
@@ -123,12 +130,14 @@ KdDebuggerInitialize0(IN PLOADER_PARAMETER_BLOCK LoaderBlock OPTIONAL)
     ULONG ComPortNumber   = DEFAULT_DEBUG_PORT;
     ULONG ComPortBaudRate = DEFAULT_DEBUG_BAUD_RATE;
     PUCHAR ComPortAddress = NULL;
+    BOOLEAN NumberedPort = FALSE;
+    NTSTATUS Status;
 
     PSTR CommandLine, PortString, BaudString;
     ULONG Value;
 
     /* Check if we have a LoaderBlock */
-    if (LoaderBlock)
+    if (LoaderBlock && LoaderBlock->LoadOptions)
     {
         /* Get the Command Line */
         CommandLine = LoaderBlock->LoadOptions;
@@ -163,6 +172,9 @@ KdDebuggerInitialize0(IN PLOADER_PARAMETER_BLOCK LoaderBlock OPTIONAL)
                 // if (Value > 0 && Value <= MAX_COM_PORTS)
                 /* Set the port to use */
                 ComPortNumber = Value;
+                NumberedPort = (Value > 0 && PortString[0] >= '1' &&
+                                (!PortString[1] || PortString[1] == ' ' ||
+                                 PortString[1] == '\t' || PortString[1] == '/'));
             }
             else
             {
@@ -222,7 +234,10 @@ KdDebuggerInitialize0(IN PLOADER_PARAMETER_BLOCK LoaderBlock OPTIONAL)
 #endif
 
     /* Initialize the port */
-    return KdpPortInitialize(ComPortAddress, ComPortBaudRate);
+    Status = KdpPortInitialize(ComPortAddress, ComPortBaudRate);
+    if (Status == STATUS_DEVICE_DOES_NOT_EXIST && !NumberedPort)
+        return STATUS_INVALID_PARAMETER;
+    return Status;
 }
 
 /******************************************************************************

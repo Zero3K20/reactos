@@ -37,7 +37,7 @@ KdpPollBreakInWithPortLock(VOID)
     BOOLEAN DoBreak = FALSE;
 
     /* First make sure that KD is enabled */
-    if (KdDebuggerEnabled)
+    if (KdDebuggerEnabled && !KdpPrintOnly)
     {
         /* Check if a CTRL-C is in the queue */
         if (KdpContext.KdpControlCPending)
@@ -77,7 +77,7 @@ KdPollBreakIn(VOID)
     BOOLEAN DoBreak = FALSE, Enable;
 
     /* First make sure that KD is enabled */
-    if (KdDebuggerEnabled)
+    if (KdDebuggerEnabled && !KdpPrintOnly)
     {
         /* Disable interrupts */
         Enable = KeDisableInterrupts();

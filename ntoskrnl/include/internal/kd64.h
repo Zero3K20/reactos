@@ -527,6 +527,7 @@ extern BOOLEAN KdBlockEnable;
 extern BOOLEAN KdIgnoreUmExceptions;
 extern BOOLEAN KdPreviouslyEnabled;
 extern BOOLEAN KdpDebuggerStructuresInitialized;
+extern BOOLEAN KdpPrintOnly;
 extern BOOLEAN KdEnteredDebugger;
 extern KDPC KdpTimeSlipDpc;
 extern KTIMER KdpTimeSlipTimer;
