@@ -52,7 +52,8 @@ KdpGetTerminalSettings(
 
 static PSTR
 KdpGetDebugMode(
-    _In_ PCSTR DebugPort)
+    _In_ PCSTR DebugPort,
+    _Inout_ PBOOLEAN NumberedPort)
 {
     PCSTR p2 = DebugPort;
     ULONG Value;
@@ -69,6 +70,7 @@ KdpGetDebugMode(
     {
         /* Check for a valid serial port */
         p2 += CONST_STR_LEN("COM");
+        *NumberedPort = FALSE;
         if (*p2 != ':')
         {
             Value = (ULONG)atol(p2);
@@ -77,6 +79,8 @@ KdpGetDebugMode(
                 /* Valid port found, enable it and set the port to use */
                 KdpDebugMode.Serial = TRUE;
                 SerialPortNumber = Value;
+                *NumberedPort = (p2[0] >= '1' && p2[0] <= '9' &&
+                                 (!p2[1] || p2[1] == ' ' || p2[1] == '\t' || p2[1] == '/'));
             }
         }
         else
@@ -117,6 +121,8 @@ KdDebuggerInitialize0(
     PSTR CommandLine, Port = NULL, BaudRate = NULL;
     ULONG i;
     BOOLEAN Success = FALSE;
+    BOOLEAN SerialMissing = FALSE;
+    BOOLEAN NumberedPort = FALSE;
 
     if (LoaderBlock)
     {
@@ -146,7 +152,7 @@ KdDebuggerInitialize0(
         if (*Port) ++Port;
 
         /* Get the debug mode and wrapper */
-        Port = KdpGetDebugMode(Port);
+        Port = KdpGetDebugMode(Port, &NumberedPort);
         Port = strstr(Port, "DEBUGPORT");
     }
 
@@ -174,10 +180,18 @@ KdDebuggerInitialize0(
     for (i = 0; i < RTL_NUMBER_OF(DispatchTable); i++)
     {
         DispatchTable[i].InitStatus = InitRoutines[i](&DispatchTable[i], 0);
+        if (InitRoutines[i] == KdpSerialInit &&
+            DispatchTable[i].InitStatus == STATUS_DEVICE_DOES_NOT_EXIST)
+        {
+            SerialMissing = TRUE;
+        }
         Success = (Success || NT_SUCCESS(DispatchTable[i].InitStatus));
     }
 
-    /* Return success if at least one of the providers succeeded */
+    /* A working screen, file or KDBG provider always takes precedence. */
+    if (!Success && SerialMissing && NumberedPort)
+        return STATUS_DEVICE_DOES_NOT_EXIST;
+
     return (Success ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL);
 }
 
@@ -348,6 +362,10 @@ KdDebuggerInitialize1(
     PKDP_INIT_ROUTINE KdpInitRoutine;
     BOOLEAN Success = FALSE;
     BOOLEAN ReinitForPhase2 = FALSE;
+
+    /* No providers to start or debugger to stop on exceptions. */
+    if (KdpPrintOnly)
+        return STATUS_SUCCESS;
 
     /* Make space for the displayed providers' signons */
     HalDisplayString("\r\n");

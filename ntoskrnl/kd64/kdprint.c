@@ -113,6 +113,10 @@ KdpPrintString(
     DBGKD_DEBUG_IO DebugIo;
     USHORT Length;
 
+    /* KdpDprintf also calls this directly when refreshing KD state. */
+    if (KdpPrintOnly)
+        return FALSE;
+
     /* Copy the string */
     KdpMoveMemory(KdpMessageBuffer,
                   Output->Buffer,
@@ -495,7 +499,7 @@ KdpPrint(
     KdLogDbgPrint(&OutputString);
 
     /* Check for a debugger */
-    if (KdDebuggerNotPresent)
+    if (KdpPrintOnly || KdDebuggerNotPresent)
     {
         /* Fail */
         *Handled = TRUE;
