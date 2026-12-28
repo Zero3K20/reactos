@@ -929,6 +929,12 @@ ExpLoadBootSymbols(
     STRING ImageName;
     CHAR NameBuffer[256];
 
+#ifndef CONFIG_SMP
+    /* Print-only KD cannot consume symbol notifications. */
+    if (KdpPrintOnly)
+        return;
+#endif
+
     /* Loop over the boot modules list */
     for (NextEntry = LoaderBlock->LoadOrderListHead.Flink, i = 0;
          NextEntry != &LoaderBlock->LoadOrderListHead;
@@ -942,6 +948,21 @@ ExpLoadBootSymbols(
         LdrEntry = CONTAINING_RECORD(NextEntry,
                                      LDR_DATA_TABLE_ENTRY,
                                      InLoadOrderLinks);
+
+#ifdef CONFIG_SMP
+        /* Check that the image is safe to use if we have more than one CPU */
+        if (!MmVerifyImageIsOkForMpUse(LdrEntry->DllBase))
+        {
+            KeBugCheckEx(UP_DRIVER_ON_MP_SYSTEM,
+                         (ULONG_PTR)LdrEntry->DllBase,
+                         0, 0, 0);
+        }
+
+        /* Keep the MP image check even without a debugger transport. */
+        if (KdpPrintOnly)
+            continue;
+#endif // CONFIG_SMP
+
         if (LdrEntry->FullDllName.Buffer[0] == L'\\')
         {
             /* We have a name, read its data */
@@ -988,16 +1009,6 @@ ExpLoadBootSymbols(
                                 LdrEntry->DllBase,
                                 (ULONG_PTR)PsGetCurrentProcessId());
         }
-
-#ifdef CONFIG_SMP
-        /* Check that the image is safe to use if we have more than one CPU */
-        if (!MmVerifyImageIsOkForMpUse(LdrEntry->DllBase))
-        {
-            KeBugCheckEx(UP_DRIVER_ON_MP_SYSTEM,
-                         (ULONG_PTR)LdrEntry->DllBase,
-                         0, 0, 0);
-        }
-#endif // CONFIG_SMP
     }
 }
 
