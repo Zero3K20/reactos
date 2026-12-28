@@ -159,6 +159,33 @@ KdRegisterDebuggerDataBlock(IN ULONG Tag,
     return TRUE;
 }
 
+/* A missing serial transport must not prevent local DbgPrint capture. */
+BOOLEAN KdpPrintOnly;
+
+static
+BOOLEAN
+KdpInitializeDebugOutput(
+    _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    NTSTATUS Status;
+
+    /* Re-enabling without boot options must not probe a different port. */
+    if (!LoaderBlock && KdpPrintOnly)
+        return TRUE;
+
+    KdpPrintOnly = FALSE;
+    Status = KdDebuggerInitialize0(LoaderBlock);
+    if (NT_SUCCESS(Status))
+        return TRUE;
+
+    /* Serial providers distinguish a missing numbered UART from bad options. */
+    if (!LoaderBlock || Status != STATUS_DEVICE_DOES_NOT_EXIST)
+        return FALSE;
+
+    KdpPrintOnly = TRUE;
+    return TRUE;
+}
+
 BOOLEAN
 NTAPI
 KdInitSystem(
@@ -364,8 +391,11 @@ KdInitSystem(
     KdDebuggerDataBlock.KernBase = (ULONG_PTR)KdVersionBlock.KernBase;
 
     /* Initialize the debugger if requested */
-    if (EnableKd && (NT_SUCCESS(KdDebuggerInitialize0(LoaderBlock))))
+    if (EnableKd && KdpInitializeDebugOutput(LoaderBlock))
     {
+        if (KdpPrintOnly)
+            KdDebuggerNotPresent = TRUE;
+
         /* Now set our real KD routine */
         KiDebugRoutine = KdpTrap;
 
@@ -404,7 +434,8 @@ KdInitSystem(
         SharedUserData->KdDebuggerEnabled = TRUE;
 
         /* Display separator + ReactOS version at the start of the debug log */
-        KdpPrintBanner();
+        if (!KdpPrintOnly)
+            KdpPrintBanner();
 
         /* Check if the debugger should be disabled initially */
         if (DisableKdAfterInit)
@@ -420,8 +451,8 @@ KdInitSystem(
             return TRUE;
         }
 
-        /* Check if we have a loader block */
-        if (LoaderBlock)
+        /* Symbol notifications and break-in polling require a transport. */
+        if (LoaderBlock && !KdpPrintOnly)
         {
             PLIST_ENTRY NextEntry;
             ULONG j, Length;
