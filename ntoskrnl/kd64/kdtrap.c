@@ -145,6 +145,17 @@ KdpTrap(IN PKTRAP_FRAME TrapFrame,
     NTSTATUS ReturnStatus;
     USHORT ReturnLength;
 
+    /* Only print services may use KD without a transport. Preserve the
+     * normal stub behavior for symbols, commands and real exceptions. */
+    if (KdpPrintOnly &&
+        (ExceptionRecord->ExceptionCode != STATUS_BREAKPOINT ||
+         ExceptionRecord->NumberParameters < 3 ||
+         ExceptionRecord->ExceptionInformation[0] != BREAKPOINT_PRINT))
+    {
+        return KdpStub(TrapFrame, ExceptionFrame, ExceptionRecord,
+                       ContextRecord, PreviousMode, SecondChanceException);
+    }
+
     /*
      * Check if we got a STATUS_BREAKPOINT with a SubID for Print, Prompt or
      * Load/Unload symbols. Make sure it isn't a software breakpoint as those

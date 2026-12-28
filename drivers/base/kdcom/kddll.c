@@ -10,6 +10,8 @@
 
 /* GLOBALS ********************************************************************/
 
+extern BOOLEAN KdpComPortReady;
+
 ULONG CurrentPacketId = INITIAL_PACKET_ID | SYNC_PACKET_ID;
 ULONG RemotePacketId  = INITIAL_PACKET_ID;
 
@@ -88,6 +90,9 @@ KdReceivePacket(
     KDP_STATUS KdStatus;
     KD_PACKET Packet;
     ULONG Checksum;
+
+    if (!KdpComPortReady)
+        return KDP_PACKET_TIMEOUT;
 
     /* Special handling for breakin packet */
     if (PacketType == PACKET_TYPE_KD_POLL_BREAKIN)
@@ -320,6 +325,10 @@ KdSendPacket(
     KD_PACKET Packet;
     KDP_STATUS KdStatus;
     ULONG Retries;
+
+    /* Never enter the acknowledgement loop without a usable UART. */
+    if (!KdpComPortReady)
+        return;
 
     /* Initialize a KD_PACKET */
     Packet.PacketLeader = PACKET_LEADER;

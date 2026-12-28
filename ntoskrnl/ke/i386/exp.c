@@ -790,35 +790,6 @@ KeInvalidAccessAllowed(IN PVOID TrapInformation OPTIONAL)
     return (TrapFrame->Eip == Eip) ? TRUE : FALSE;
 }
 
-static
-BOOLEAN
-KiFirstChanceDebug(
-    PKTRAP_FRAME TrapFrame,
-    PKEXCEPTION_FRAME ExceptionFrame,
-    PEXCEPTION_RECORD ExceptionRecord,
-    PCONTEXT Context,
-    KPROCESSOR_MODE PreviousMode)
-{
-    /* Dispatch through the same routine we checked. KdpTrap logs on its own. */
-    PKDEBUG_ROUTINE Routine = KiDebugRoutine;
-
-    if (Routine == KdpStub &&
-        ExceptionRecord->ExceptionCode == STATUS_BREAKPOINT &&
-        ExceptionRecord->NumberParameters == 3 &&
-        ExceptionRecord->ExceptionInformation[0] == BREAKPOINT_PRINT)
-    {
-        /* INT 2D supplies ComponentId and Level in EBX and EDI on i386. */
-        KdpLogServicePrint(Context->Ebx,
-                           Context->Edi,
-                           (PCHAR)ExceptionRecord->ExceptionInformation[1],
-                           ExceptionRecord->ExceptionInformation[2],
-                           PreviousMode);
-    }
-
-    return Routine(TrapFrame, ExceptionFrame, ExceptionRecord, Context,
-                   PreviousMode, FALSE);
-}
-
 VOID
 NTAPI
 KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
@@ -886,11 +857,12 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
         if (FirstChance != FALSE)
         {
             /* Break into the debugger for the first time */
-            if (KiFirstChanceDebug(TrapFrame,
-                                   ExceptionFrame,
-                                   ExceptionRecord,
-                                   &Context,
-                                   PreviousMode))
+            if (KiDebugRoutine(TrapFrame,
+                               ExceptionFrame,
+                               ExceptionRecord,
+                               &Context,
+                               PreviousMode,
+                               FALSE))
             {
                 /* Exception was handled */
                 goto Handled;
@@ -936,11 +908,12 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
                                   PreviousMode)))
             {
                 /* Call the kernel debugger */
-                if (KiFirstChanceDebug(TrapFrame,
-                                       ExceptionFrame,
-                                       ExceptionRecord,
-                                       &Context,
-                                       PreviousMode))
+                if (KiDebugRoutine(TrapFrame,
+                                   ExceptionFrame,
+                                   ExceptionRecord,
+                                   &Context,
+                                   PreviousMode,
+                                   FALSE))
                 {
                     /* Exception was handled */
                     goto Handled;
