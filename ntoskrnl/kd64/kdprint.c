@@ -71,7 +71,7 @@ KdLogDbgPrint(
         return;
 
     /* If no log buffer available, bail out */
-    if (!KdPrintCircularBuffer /*|| (KdPrintBufferSize == 0)*/)
+    if (!KdPrintCircularBuffer || !KdPrintBufferSize)
         return;
 
     /* Acquire the log spinlock without waiting at raised IRQL */
@@ -499,6 +499,10 @@ KdpPrint(
     {
         /* Fail */
         *Handled = TRUE;
+        /* The fixed KD ring still received the message if it fit in full. */
+        if (!Length || (String && KdPrintCircularBuffer && Length <= KdPrintBufferSize))
+            return STATUS_SUCCESS;
+
         return STATUS_DEVICE_NOT_CONNECTED;
     }
 
